@@ -1120,6 +1120,10 @@ bool StickerPackManager::canSave(const QString &url) const
 
 QVariantList StickerPackManager::reactionEmoticons() const
 {
+    // The emoji picker's custom strip re-reads this on every state change;
+    // the rows only change with the revision, which every mutation bumps.
+    if (m_reactionRowsRevision == m_revision)
+        return m_reactionRows;
     stalltrace::Scope stallScope("pack-reaction-rows");
     QElapsedTimer timer;
     if (packsTraceEnabled()) timer.start();
@@ -1141,6 +1145,8 @@ QVariantList StickerPackManager::reactionEmoticons() const
         qCInfo(lcStickers).nospace() << "packs_trace phase=reaction_rows packs="
             << m_packs->count() << " rows=" << rows.size()
             << " ms=" << timer.elapsed();
+    m_reactionRows = rows;
+    m_reactionRowsRevision = m_revision;
     return rows;
 }
 
@@ -2308,6 +2314,7 @@ QVariantMap StickerPackManager::comparePack(const QString &packId,
 void StickerPackManager::setLocalStatePath(const QString &path)
 {
     m_localStatePath = path;
+    m_localMemory.clear();
 }
 
 QString StickerPackManager::localGroupFor(const QString &userId)
@@ -2347,10 +2354,17 @@ QVariantList StickerPackManager::readLocalList(const QString &name) const
     const QString group = localGroup();
     if (group.isEmpty())
         return {};
+    const QString key = group + QLatin1Char('/') + name;
+    // Delegates ask per row (isFavourite), so the parsed INI is cached here;
+    // writeLocalList is the only writer and keeps the cache current.
+    if (const auto it = m_localMemory.constFind(key); it != m_localMemory.constEnd())
+        return it.value();
     if (m_localStatePath.isEmpty())
-        return m_localMemory.value(group + QLatin1Char('/') + name);
+        return {};
     QSettings settings(m_localStatePath, QSettings::IniFormat);
-    return settings.value(group + QLatin1Char('/') + name).toList();
+    QVariantList list = settings.value(key).toList();
+    m_localMemory.insert(key, list);
+    return list;
 }
 
 void StickerPackManager::writeLocalList(const QString &name, const QVariantList &list)
@@ -2358,10 +2372,9 @@ void StickerPackManager::writeLocalList(const QString &name, const QVariantList 
     const QString group = localGroup();
     if (group.isEmpty())
         return;
-    if (m_localStatePath.isEmpty()) {
-        m_localMemory.insert(group + QLatin1Char('/') + name, list);
+    m_localMemory.insert(group + QLatin1Char('/') + name, list);
+    if (m_localStatePath.isEmpty())
         return;
-    }
     QSettings settings(m_localStatePath, QSettings::IniFormat);
     settings.setValue(group + QLatin1Char('/') + name, list);
 }

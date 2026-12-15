@@ -4670,6 +4670,19 @@ if(BUILD_TESTING)
     set_tests_properties(gif-saved-tab-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # Picker latency sweep: open/reopen/typing/tab-switch timings (printed)
+    # plus structural asserts (memory-served local lists, one catalogue
+    # reset per picker open).
+    qt_add_executable(picker-perf-qml-test
+        tests/PickerPerfQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(picker-perf-qml-test)
+    target_link_libraries(picker-perf-qml-test PRIVATE Qt6::Test)
+    add_test(NAME picker-perf-qml COMMAND picker-perf-qml-test)
+    set_tests_properties(picker-perf-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # Startup lifecycle: Boot/RestoringSession, no login UI for valid sessions,
     # the no-account and failed-restore login states.
     qt_add_executable(startup-session-test
