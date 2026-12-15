@@ -207,6 +207,20 @@ async fn poll_relations(
     relations
 }
 
+// The timeline menu's rule: only the poll's creator may end it.
+fn can_end_poll(creator: &UserId, own: Option<&UserId>, ended: bool) -> bool {
+    !ended && own.is_some_and(|own| own == creator)
+}
+
+fn has_more_polls(
+    budget_exhausted: bool,
+    error: bool,
+    stopped_covered_with_end: bool,
+    saw_pre_cutoff_poll: bool,
+) -> bool {
+    budget_exhausted || error || stopped_covered_with_end || saw_pre_cutoff_poll
+}
+
 fn window_cutoff(window_days: u32) -> u64 {
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -235,6 +249,7 @@ pub(crate) fn fetch_room_polls(
     let window_days = window_days.max(1);
     bridge.spawn_room_action(async move {
         let cutoff = window_cutoff(window_days);
+        let mut saw_pre_cutoff_poll = false;
         let mut starts: HashMap<String, ParsedStart> = HashMap::new();
         if let Ok((cache, _drop_handles)) = crate::sdk_room_cache(&room).await {
             if let Ok(cached) = cache.events().await {
@@ -242,13 +257,17 @@ pub(crate) fn fetch_room_polls(
                     if let Some(start) = parse_poll_start(event.raw()) {
                         if start.ts >= cutoff {
                             starts.insert(start.event_id.to_string(), start);
+                        } else {
+                            saw_pre_cutoff_poll = true;
                         }
                     }
                 }
             }
         }
 
-        let mut has_more = false;
+        let mut error = false;
+        let mut stopped_covered_with_end = false;
+        let mut broke = false;
         let mut from: Option<String> = None;
         let mut covered = false;
         for _ in 0..scan_pages(window_days) {
@@ -266,7 +285,8 @@ pub(crate) fn fetch_room_polls(
             let page = match page {
                 Ok(Ok(page)) => page,
                 _ => {
-                    has_more = true;
+                    error = true;
+                    broke = true;
                     break;
                 }
             };
@@ -290,6 +310,8 @@ pub(crate) fn fetch_room_polls(
                         starts
                             .entry(start.event_id.to_string())
                             .or_insert(start);
+                    } else {
+                        saw_pre_cutoff_poll = true;
                     }
                 }
                 if let Some(ts) = value
@@ -306,18 +328,24 @@ pub(crate) fn fetch_room_polls(
                 Some(end) if !page.chunk.is_empty() => {
                     from = Some(end);
                     if covered {
+                        stopped_covered_with_end = true;
+                        broke = true;
                         break;
                     }
                 }
                 _ => {
                     covered = true;
+                    broke = true;
                     break;
                 }
             }
         }
-        if from.is_some() && !covered {
-            has_more = true;
-        }
+        let has_more = has_more_polls(
+            !broke,
+            error,
+            stopped_covered_with_end,
+            saw_pre_cutoff_poll,
+        );
 
         let mut ordered: Vec<ParsedStart> = starts.into_values().collect();
         ordered.sort_by(|a, b| {
@@ -344,14 +372,8 @@ pub(crate) fn fetch_room_polls(
                 }, own),
                 None => (0, false, false),
             };
-            let can_end_poll = !ended
-                && own_id.as_deref().is_some_and(|own| {
-                    crate::timeline::end_is_authorized(
-                        &creator,
-                        own,
-                        levels.as_ref(),
-                    )
-                });
+            let can_end_poll =
+                can_end_poll(&creator, own_id.as_deref(), ended);
             let member = room
                 .get_member_no_sync(&start.sender)
                 .await
@@ -518,6 +540,30 @@ mod tests {
             tally(&start, &relations, |user| user.as_str() == "@alice:x", &own);
         assert!(ended);
         assert_eq!(voters, 1);
+    }
+
+    #[test]
+    fn has_more_covers_each_stop_reason() {
+        // Covered the window while older history remains.
+        assert!(has_more_polls(false, false, true, false));
+        // Room start reached, but a poll older than the window was seen.
+        assert!(has_more_polls(false, false, false, true));
+        // Room start reached and no older poll exists.
+        assert!(!has_more_polls(false, false, false, false));
+        assert!(has_more_polls(true, false, false, false));
+        assert!(has_more_polls(false, true, false, false));
+    }
+
+    #[test]
+    fn only_the_creator_of_an_active_poll_may_end_it() {
+        let creator = UserId::parse("@alice:x").unwrap();
+        let moderator = UserId::parse("@mod:x").unwrap();
+        let stranger = UserId::parse("@bob:x").unwrap();
+        assert!(can_end_poll(&creator, Some(&creator), false));
+        assert!(!can_end_poll(&creator, Some(&creator), true));
+        assert!(!can_end_poll(&creator, Some(&moderator), false));
+        assert!(!can_end_poll(&creator, Some(&stranger), false));
+        assert!(!can_end_poll(&creator, None, false));
     }
 
     #[test]
