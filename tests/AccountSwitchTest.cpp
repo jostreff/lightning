@@ -224,6 +224,9 @@ private Q_SLOTS:
         qInfo() << "ACCTSWITCH_MEASURE setup openRows=" << openRows
                 << "rooms=" << mock->rooms().size();
 
+        QStringList measured;
+        measured.append(QStringLiteral("setup openRows=%1 rooms=%2")
+                            .arg(openRows).arg(mock->rooms().size()));
         QElapsedTimer hookTimer;
         qint64 hookMs = -1;
         connect(client, &MatrixClient::loginSucceeded, this,
@@ -266,6 +269,23 @@ private Q_SLOTS:
                     << "s4=" << rec.step(lightning::switchtrace::Step::S4)
                     << "s6=" << rec.step(lightning::switchtrace::Step::S6)
                     << "s10=" << rec.step(lightning::switchtrace::Step::S10);
+            measured.append(QStringLiteral(
+                                "%1 sync=%2 hook=%3 settled=%4 tokenReads=%5 "
+                                "timelineCloses=%6 viewCloses=%7 viewOpens=%8 "
+                                "s6Runs=%9 s1=%10 s2=%11 s3=%12 s4=%13 s6=%14 s10=%15")
+                                .arg(QLatin1String(label))
+                                .arg(syncMs).arg(hookMs).arg(settledMs)
+                                .arg(secrets.accessTokenReads() - tokenReadsBefore)
+                                .arg(mock->roomTimelineClosesForTest())
+                                .arg(mock->roomViewClosesForTest())
+                                .arg(mock->roomViewOpensForTest())
+                                .arg(rec.s6Runs)
+                                .arg(rec.step(lightning::switchtrace::Step::S1))
+                                .arg(rec.step(lightning::switchtrace::Step::S2))
+                                .arg(rec.step(lightning::switchtrace::Step::S3))
+                                .arg(rec.step(lightning::switchtrace::Step::S4))
+                                .arg(rec.step(lightning::switchtrace::Step::S6))
+                                .arg(rec.step(lightning::switchtrace::Step::S10)));
         };
 
         lightning::switchtrace::setEnabledForTest(true);
@@ -287,6 +307,9 @@ private Q_SLOTS:
                     << "loginSyncMs=" << loginSyncMs
                     << "loginHookMs=" << hookMs
                     << "totalMs=" << timer.elapsed();
+            measured.append(QStringLiteral("addAccount showLogin=%1 loginSync=%2 hook=%3 total=%4")
+                                .arg(showLoginMs).arg(loginSyncMs).arg(hookMs)
+                                .arg(timer.elapsed()));
         }
 
         {
@@ -298,10 +321,14 @@ private Q_SLOTS:
             qInfo() << "ACCTSWITCH_MEASURE reopenBigRoom syncMs=" << openMs
                     << "rows=" << app.timeline()->rowCount()
                     << "totalMs=" << timer.elapsed();
+            measured.append(QStringLiteral("reopenBigRoom sync=%1 rows=%2 total=%3")
+                                .arg(openMs).arg(app.timeline()->rowCount())
+                                .arg(timer.elapsed()));
         }
 
         lightning::switchtrace::setEnabledForTest(false);
         lightning::switchtrace::resetForTest();
+        QVERIFY2(false, qPrintable(measured.join(QStringLiteral("\n"))));
     }
 
     void switchingRoomsEndsAMessageSelection()
