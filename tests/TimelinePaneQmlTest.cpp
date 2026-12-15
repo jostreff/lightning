@@ -10,6 +10,7 @@
 
 #include <limits>
 
+#include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QClipboard>
 #include <QWheelEvent>
@@ -2098,6 +2099,129 @@ private Q_SLOTS:
             }
         }
         return t.nsecsElapsed() / 1000.0 / events;
+    }
+
+    void roomSwitchLatencySweep()
+    {
+        LogCapture logs;
+        AppController controller(AppController::MockBackend);
+        const QString roomA = loginAndRoomIdAt(controller, 0);
+        QVERIFY(!roomA.isEmpty());
+        const QString roomB = QStringLiteral("!devs:mock.local");
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        const QList<TimelineEvent> eventsA =
+            textFixture(roomA, 1200, "swA", "switch probe");
+        auto *root = paneWithEvents(controller, engine, window, roomA,
+                                     eventsA, 0, 700, &timeline);
+        QVERIFY(root != nullptr);
+        QVERIFY(timeline != nullptr);
+        QVERIFY2(waitForRowsToStopArriving(controller),
+                 "the seeded room never settled");
+        mock->resetTimelineForTest(
+            roomB, textFixture(roomB, 24, "swB", "small room"), 0);
+        QTest::qWait(50);
+        auto *proxy = qobject_cast<ReverseListProxyModel *>(
+            controller.timelineView());
+        QVERIFY(proxy);
+        QCOMPARE(controller.currentRoomId(), roomA);
+        QCOMPARE(proxy->rowCount(), eventsA.size());
+
+        struct Sweep {
+            qint64 syncMs = -1;
+            qint64 settleMs = -1;
+            int exposed = -1;
+            int source = -1;
+            bool settled = false;
+        };
+        const auto measureSwitch = [&](const char *label, const QString &room,
+                                       bool viaOpenRoom) {
+            QElapsedTimer t;
+            t.start();
+            if (viaOpenRoom)
+                controller.openRoom(room);
+            else
+                controller.setCurrentRoomId(room);
+            Sweep out;
+            out.syncMs = t.elapsed();
+            out.exposed = proxy->rowCount();
+            out.source = controller.timeline()->rowCount();
+            out.settled = QTest::qWaitFor(
+                [&] {
+                    return timeline->property("presentationReady").toBool()
+                        && proxy->revealIdle();
+                },
+                30000);
+            out.settleMs = t.elapsed();
+            qInfo("room-switch-sweep label=%s syncMs=%lld settleMs=%lld "
+                  "exposed=%d source=%d settled=%d",
+                  label, static_cast<long long>(out.syncMs),
+                  static_cast<long long>(out.settleMs), out.exposed,
+                  out.source, out.settled ? 1 : 0);
+            return out;
+        };
+
+        Sweep s = measureSwitch("A-to-B-first", roomB, false);
+        QVERIFY(s.settled);
+        QCOMPARE(controller.timeline()->roomId(), roomB);
+        QCOMPARE(proxy->rowCount(), 24);
+
+        s = measureSwitch("B-to-A-reopen", roomA, false);
+        QVERIFY(s.settled);
+        QCOMPARE(proxy->rowCount(), eventsA.size());
+        QCOMPARE(controller.timeline()->eventIdAt(eventsA.size() - 1),
+                 eventsA.last().eventId);
+
+        s = measureSwitch("A-to-B-again", roomB, false);
+        QVERIFY(s.settled);
+
+        s = measureSwitch("B-to-A-openRoom", roomA, true);
+        QVERIFY(s.settled);
+        QCOMPARE(proxy->rowCount(), eventsA.size());
+
+        // Historical-anchor reopen: park on an old row, leave, come back.
+        TimelineModel *model = controller.timeline();
+        const QString anchorId = eventsA.at(300).eventId;
+        QCOMPARE(model->rowForStableId(anchorId), 300);
+        controller.pagination()->saveScrollAnchor(roomA, anchorId, 4.0, false);
+        QVERIFY(controller.pagination()->hasHistoricalScrollAnchor(roomA));
+        s = measureSwitch("A-to-B-anchorSaved", roomB, false);
+        QVERIFY(s.settled);
+        const int landingsBefore =
+            timeline->property("diagNavigationLandings").toInt();
+        s = measureSwitch("B-to-A-historical", roomA, false);
+        QVERIFY(s.settled);
+        QVERIFY(QTest::qWaitFor(
+            [&] {
+                return timeline->property("diagNavigationLandings").toInt()
+                    > landingsBefore;
+            },
+            30000));
+
+        // Jump to the oldest loaded event (permalink/find segment).
+        QElapsedTimer jumpTimer;
+        jumpTimer.start();
+        const int jumpLandings =
+            timeline->property("diagNavigationLandings").toInt();
+        controller.pagination()->jumpToEvent(eventsA.first().eventId);
+        const qint64 jumpSyncMs = jumpTimer.elapsed();
+        const bool jumpLanded = QTest::qWaitFor(
+            [&] {
+                return timeline->property("diagNavigationLandings").toInt()
+                    > jumpLandings;
+            },
+            30000);
+        qInfo("room-switch-sweep label=jump-oldest syncMs=%lld settleMs=%lld "
+              "landed=%d",
+              static_cast<long long>(jumpSyncMs),
+              static_cast<long long>(jumpTimer.elapsed()),
+              jumpLanded ? 1 : 0);
+        QVERIFY(jumpLanded);
+
+        QCOMPARE(realWarnings(logs.messages()), QStringList{});
     }
 
     void pointerDeliveryCostDoesNotGrowWithLoadedRows()
