@@ -10,6 +10,7 @@
   leptonica,
   libarchive,
   openblas,
+  curl,
   llama-cpp,
   perl, # openssl-src runs OpenSSL's perl Configure
   gcc,
@@ -122,6 +123,7 @@ stdenv.mkDerivation {
     # Transitive tesseract/leptonica deps: direct buildInputs so patchelf keeps them in RUNPATH.
     libarchive
     openblas
+    curl
     llama-cpp
   ]
   ++ lib.optionals bergamotLane [ bergamot ];

@@ -308,17 +308,16 @@ build-ai-runtimes:
         cp "$src" out/ai-runtimes/
         test -x "out/ai-runtimes/lightning-ai-$engine"
         echo "== lightning-ai-$engine"
-        nix develop -c ldd "out/ai-runtimes/lightning-ai-$engine" || true
         timeout 5 "out/ai-runtimes/lightning-ai-$engine" </dev/null >"out/$engine-startup.stdout" 2>"out/$engine-startup.stderr" || true
         echo "lightning-ai-$engine startup stderr:"
         cat "out/$engine-startup.stderr"
+        test ! -s "out/$engine-startup.stderr"
       done
       union=""
       for engine in $engines; do
-        ldd_out=$(nix develop -c ldd "$pkg/libexec/lightning/lightning-ai-$engine")
-        echo "$ldd_out"
-        if echo "$ldd_out" | grep -q "not found"; then echo "lightning-ai-$engine: missing library (see ldd above)"; exit 1; fi
-        roots=$(printf '%s\n' "$ldd_out" | awk '/=> \//{p=$3} !/=>/ && $1 ~ /^\//{p=$1} p!=""{n=split(p,a,"/"); print "/"a[2]"/"a[3]"/"a[4]; p=""}' | sort -u)
+        readelf_out=$(nix develop -c readelf -d "$pkg/libexec/lightning/lightning-ai-$engine")
+        echo "$readelf_out"
+        roots=$(printf '%s\n' "$readelf_out" | grep -E '\((RUNPATH|RPATH)\)' | grep -o '/nix/store/[^:/]*' | sort -u)
         test -n "$roots"
         echo "lightning-ai-$engine closure roots: $roots"
         union="$union $roots"

@@ -207,9 +207,10 @@ check(sorted(_ai_paths) == sorted(["out/ai-runtimes/", "out/ai-runtimes.closure.
 _ai_script = "\n".join(str(x) for x in (_ai or {}).get("script", []))
 for _needle in ('".#lightning-matrix-client"', "nix-store --export", "nix-store -qR",
                 "zstd -19 -T0", "out/ai-runtimes.closure.zst",
-                "nix develop -c ldd", "out/$engine-startup.stderr",
-                'grep -q "not found"', 'test -n "$roots"', 'test -n "$union"',
-                "test -s out/ai-runtimes.closure.zst", '!/=>/ && $1 ~ /^\\//',
+                "nix develop -c readelf -d", "out/$engine-startup.stderr",
+                'test ! -s "out/$engine-startup.stderr"',
+                'test -n "$roots"', 'test -n "$union"',
+                "test -s out/ai-runtimes.closure.zst",
                 "LIGHTNING_AI_RUNTIME_DIR", "--ai-status",
                 "out/ai-status.txt", "installed=yes",
                 'engines="whisper tesseract llama"',

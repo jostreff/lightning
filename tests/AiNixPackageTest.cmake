@@ -11,6 +11,7 @@ foreach(_needle IN ITEMS
         "leptonica"
         "libarchive"
         "openblas"
+        "curl"
         "llama-cpp"
         "LIGHTNING_AI_WHISPER\" \"ON\""
         "LIGHTNING_AI_TESSERACT\" \"ON\""
