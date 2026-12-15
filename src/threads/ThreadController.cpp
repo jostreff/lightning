@@ -507,7 +507,10 @@ void ThreadController::openThread(const QString &roomId,
     restoreDraft();
     m_attachments->restoreEntries(m_parkedAttachments.take(timelineId()));
     clearNavigation(true);
-    m_model.setRoomId(timelineId());
+    if (m_model.roomId() == timelineId())
+        m_model.reloadFromBackend();
+    else
+        m_model.setRoomId(timelineId());
     resetFollowState();
     m_lastMarkedReadEventId.clear();
     setState(Opening);
@@ -545,7 +548,13 @@ void ThreadController::close()
     m_slashJoinOp = 0;
     m_rootEventId.clear();
     m_failureCategory.clear();
-    m_model.setRoomId(QString{});
+    // Clearing the model destroys every reply delegate; the panel is
+    // already hidden by the Closed state, so let the next turn do it.
+    const QString modelId = m_model.roomId();
+    QTimer::singleShot(0, this, [this, modelId] {
+        if (m_state == Closed && m_model.roomId() == modelId)
+            m_model.setRoomId(QString{});
+    });
     cancelReply();
     clearComposerText();
     clearNavigation(true);
