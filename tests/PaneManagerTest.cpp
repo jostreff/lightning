@@ -15,6 +15,7 @@
 #include "notifications/NotificationContextBuilder.h"
 #include "threads/ThreadController.h"
 
+#include <QElapsedTimer>
 #include <QFile>
 #include <QPointer>
 #include <QQuickWindow>
@@ -1284,6 +1285,128 @@ private Q_SLOTS:
         QVERIFY(app.showMain());
         QVERIFY(pane->isVisible());
         QCOMPARE(focused.count(), 1);
+    }
+
+    void settingsOpenCloseKeepsTimelineScrollAndBackendView()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        app.setCurrentRoomId(kRoomA);
+        ConversationPane *pane = app.focusedPane();
+        QVERIFY(pane);
+        QTRY_VERIFY_WITH_TIMEOUT(pane->timeline()->rowCount() > 2, 3000);
+        const QStringList bodies = paneBodies(pane);
+        const QString anchor =
+            pane->timeline()->eventIdAt(pane->timeline()->rowCount() / 2);
+        QVERIFY(!anchor.isEmpty());
+        pane->pagination()->saveScrollAnchor(kRoomA, anchor, 4.0, false);
+        pane->readReceipts()->setTimelineVisible(true);
+
+        QSignalSpy resets(pane->timeline(), &QAbstractItemModel::modelReset);
+        QSignalSpy located(pane->pagination(),
+                           &PaginationController::targetLocated);
+        QSignalSpy latest(pane->pagination(),
+                          &PaginationController::restoreLatestRequested);
+        mock->clearViewCallLogForTest();
+
+        QElapsedTimer cycle;
+        cycle.start();
+        app.showSettings();
+        QCOMPARE(app.currentScreen(), AppController::SettingsScreen);
+        QVERIFY(!pane->isVisible());
+        QCOMPARE(pane->timeline()->roomId(), kRoomA);
+        QCOMPARE(pane->timeline()->rowCount(), int(bodies.size()));
+        QCOMPARE(paneBodies(pane), bodies);
+        QVERIFY(!pane->readReceipts()->timelineVisible());
+        QVERIFY(app.panes()->visibleRoomsAtLatest().isEmpty());
+        QCOMPARE(mock->roomViewOpensForTest(), 0);
+        QCOMPARE(mock->roomViewClosesForTest(), 0);
+        QCOMPARE(mock->roomTimelineClosesForTest(), 0);
+
+        located.clear();
+        latest.clear();
+        QVERIFY(app.showMain());
+        qInfo() << "settings-close-single-ms=" << cycle.elapsed();
+        QCOMPARE(app.currentScreen(), AppController::MainScreen);
+        QVERIFY(pane->isVisible());
+        QCOMPARE(pane->timeline()->roomId(), kRoomA);
+        QCOMPARE(paneBodies(pane), bodies);
+        QVERIFY(pane->pagination()->hasHistoricalScrollAnchor(kRoomA));
+        QCOMPARE(resets.count(), 0);
+        QCOMPARE(located.count(), 0);
+        QCOMPARE(latest.count(), 0);
+        QCOMPARE(mock->roomViewOpensForTest(), 0);
+        QCOMPARE(mock->roomViewClosesForTest(), 0);
+        QCOMPARE(mock->roomTimelineClosesForTest(), 0);
+
+        app.setActiveRoomAtLatest(true);
+        QCOMPARE(app.panes()->visibleRoomsAtLatest(),
+                 QStringList{ kRoomA });
+        app.showSettings();
+        QVERIFY(app.panes()->visibleRoomsAtLatest().isEmpty());
+        QVERIFY(app.showMain());
+        QCOMPARE(app.panes()->visibleRoomsAtLatest(),
+                 QStringList{ kRoomA });
+        QCOMPARE(resets.count(), 0);
+        QCOMPARE(mock->roomViewOpensForTest(), 0);
+        QCOMPARE(mock->roomViewClosesForTest(), 0);
+        QCOMPARE(mock->roomTimelineClosesForTest(), 0);
+    }
+
+    void settingsOpenCloseKeepsEveryPaneTimelineAndView()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        app.setCurrentRoomId(kRoomA);
+        app.workspaces()->openInNewPane(kRoomB);
+        QTRY_COMPARE_WITH_TIMEOUT(app.panes()->rowCount(), 2, 3000);
+        ConversationPane *a = app.panes()->paneForRoom(kRoomA);
+        ConversationPane *b = app.panes()->paneForRoom(kRoomB);
+        QVERIFY(a && b);
+        QTRY_VERIFY_WITH_TIMEOUT(a->timeline()->rowCount() > 0, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(b->timeline()->rowCount() > 0, 3000);
+        const QStringList bodiesA = paneBodies(a);
+        const QStringList bodiesB = paneBodies(b);
+        app.panes()->setPaneAtLatest(a->paneId(), true);
+        app.panes()->setPaneAtLatest(b->paneId(), true);
+        QCOMPARE(app.panes()->visibleRoomsAtLatest().size(), 2);
+
+        QSignalSpy resetsA(a->timeline(), &QAbstractItemModel::modelReset);
+        QSignalSpy resetsB(b->timeline(), &QAbstractItemModel::modelReset);
+        mock->clearViewCallLogForTest();
+
+        QElapsedTimer cycle;
+        cycle.start();
+        app.showSettings();
+        QVERIFY(!a->isVisible());
+        QVERIFY(!b->isVisible());
+        QCOMPARE(a->timeline()->roomId(), kRoomA);
+        QCOMPARE(b->timeline()->roomId(), kRoomB);
+        QCOMPARE(paneBodies(a), bodiesA);
+        QCOMPARE(paneBodies(b), bodiesB);
+        QVERIFY(app.panes()->visibleRoomsAtLatest().isEmpty());
+        QCOMPARE(mock->openRoomViews().size(), 2);
+        QCOMPARE(mock->roomViewOpensForTest(), 0);
+        QCOMPARE(mock->roomViewClosesForTest(), 0);
+        QCOMPARE(mock->roomTimelineClosesForTest(), 0);
+
+        QVERIFY(app.showMain());
+        qInfo() << "settings-close-multi-ms=" << cycle.elapsed();
+        QVERIFY(a->isVisible());
+        QVERIFY(b->isVisible());
+        QCOMPARE(paneBodies(a), bodiesA);
+        QCOMPARE(paneBodies(b), bodiesB);
+        QCOMPARE(app.panes()->visibleRoomsAtLatest().size(), 2);
+        QCOMPARE(resetsA.count(), 0);
+        QCOMPARE(resetsB.count(), 0);
+        QCOMPARE(mock->openRoomViews().size(), 2);
+        QCOMPARE(mock->roomViewOpensForTest(), 0);
+        QCOMPARE(mock->roomViewClosesForTest(), 0);
+        QCOMPARE(mock->roomTimelineClosesForTest(), 0);
     }
 
     void narrowPaneChangesReleaseAndReopenTheOnlyRenderedView()

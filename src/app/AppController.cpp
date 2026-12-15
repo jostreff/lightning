@@ -11689,9 +11689,12 @@ void AppController::setCurrentScreen(Screen s)
         return;
     qCInfo(lcApp) << "screen change" << int(m_currentScreen) << "->" << int(s)
                   << "(0=Login, 1=Main, 2=Settings, 3=Boot)";
+    const Screen previous = m_currentScreen;
     m_currentScreen = s;
     if (m_panes)
-        m_panes->setMainScreenShown(s == MainScreen);
+        m_panes->setScreenVisibility(
+            s == MainScreen || (s == SettingsScreen && previous == MainScreen),
+            s == SettingsScreen);
     Q_EMIT currentScreenChanged();
     if (s == MainScreen)
         scheduleStartupComposerFocus();
