@@ -256,8 +256,10 @@ Linux container. It is therefore the only job in this project that uses a
 **shell executor on bare metal** rather than a pinned image.
 
 That has consequences the pipeline is explicit about. The toolchain is installed
-on the host (Homebrew Qt 6.11.1, CMake, Ninja; rustup 1.98.1 in the `runner`
-account; clang and the macOS SDK from Xcode/CLT), so it is not pinned by an
+on the host (Homebrew Qt 6.11.1, CMake, Ninja; rustup 1.93.0 in the `runner`
+account — raising it to the pinned 1.98.1 is pending and required, as
+matrix-sdk 0.20 needs rustc ≥ 1.96; clang and the macOS SDK from Xcode/CLT),
+so it is not pinned by an
 image digest — `build-macos.sh` therefore *records* the versions it actually
 used into `build-info.json`. The working directory persists between jobs, so
 every output path is explicitly removed rather than assumed clean. The `runner`

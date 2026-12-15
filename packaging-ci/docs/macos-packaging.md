@@ -44,7 +44,7 @@ Installed on the Mac, not by this pipeline:
 | OpenSSL 3 | Homebrew `openssl@3` (`/opt/homebrew/opt/openssl@3`) | **required** since the update-manifest verifier; keg-only, so it is passed explicitly (see below) |
 | CMake, Ninja, pkg-config | Homebrew | |
 | GStreamer 1.28.6 | official framework, unpacked into `~/opt/gstreamer` by `scripts/install-macos-gstreamer.sh` | **required** — without it voice and video calls are compiled out; deliberately NOT Homebrew, see below |
-| Rust 1.98.1 | rustup, in the `runner` account (`~/.cargo`) | matches the pinned toolchain the Linux `deb`/`rpm` builds use |
+| Rust 1.93.0 on the host, upgrade pending | rustup, in the `runner` account (`~/.cargo`) | must be raised to the pinned 1.98.1 the Linux `deb`/`rpm` builds use (matrix-sdk 0.20 needs rustc ≥ 1.96) |
 | clang + macOS SDK | Xcode / Command Line Tools | either works; see below |
 | `jq`, `iconutil`, `sips`, `codesign`, `ditto`, `lipo`, `otool`, `spctl` | macOS 26 base system | `jq` ships with macOS 26 |
 
