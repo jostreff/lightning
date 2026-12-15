@@ -258,7 +258,7 @@ private Q_SLOTS:
         }
 
         QStringList problems;
-        const auto run = [&b, &problems](const char *label,
+        const auto run = [this, &b, &problems](const char *label,
                                          auto &&action) {
             QSignalSpy resetSpy(b.controller.timeline(),
                                 SIGNAL(modelAboutToBeReset()));
