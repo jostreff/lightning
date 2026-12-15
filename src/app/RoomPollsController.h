@@ -42,6 +42,7 @@ public:
 
     Q_INVOKABLE bool canEndPoll(const QString &eventId) const;
     Q_INVOKABLE void endPoll(const QString &eventId);
+    Q_INVOKABLE void ensureLoaded();
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void loadFurtherBack();
 
@@ -60,6 +61,7 @@ private:
     QString m_roomId;
     quint64 m_fetchOp = 0;
     bool m_refreshOwed = false;
+    bool m_loaded = false;
     bool m_pending = false;
     QVariantList m_active;
     QVariantList m_past;

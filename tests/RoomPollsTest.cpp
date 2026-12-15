@@ -15,6 +15,7 @@ public:
 
     quint64 nextOp = 1;
     bool pollsSupported = true;
+    bool refuseFetches = false;
     int fetchCalls = 0;
     int endCalls = 0;
     QList<int> fetchWindows;
@@ -59,7 +60,7 @@ public:
     bool supportsRoomPolls() const override { return pollsSupported; }
     quint64 requestRoomPolls(const QString &, int windowDays) override
     {
-        if (!pollsSupported)
+        if (!pollsSupported || refuseFetches)
             return 0;
         ++fetchCalls;
         fetchWindows.append(windowDays);
@@ -135,6 +136,7 @@ private Q_SLOTS:
         RoomPollsController ctl;
         ctl.setClient(&client);
         ctl.setRoomId(kRoom);
+        ctl.ensureLoaded();
 
         Q_EMIT client.roomPollsReceived(
             client.lastFetchOp, kRoom,
@@ -162,6 +164,7 @@ private Q_SLOTS:
         RoomPollsController ctl;
         ctl.setClient(&client);
         ctl.setRoomId(kRoom);
+        ctl.ensureLoaded();
         Q_EMIT client.roomPollsReceived(
             client.lastFetchOp, kRoom,
             snapshot({ pollEntry(kPollA, 1000, false, true) }));
@@ -185,6 +188,7 @@ private Q_SLOTS:
         RoomPollsController ctl;
         ctl.setClient(&client);
         ctl.setRoomId(kRoom);
+        ctl.ensureLoaded();
         Q_EMIT client.roomPollsReceived(
             client.lastFetchOp, kRoom,
             snapshot({
@@ -218,6 +222,7 @@ private Q_SLOTS:
         RoomPollsController ctl;
         ctl.setClient(&client);
         ctl.setRoomId(kRoom);
+        ctl.ensureLoaded();
         Q_EMIT client.roomPollsReceived(
             client.lastFetchOp, kRoom,
             snapshot({ pollEntry(kPollA, 1000, false, true) }, 30, true));
@@ -240,6 +245,7 @@ private Q_SLOTS:
         RoomPollsController ctl;
         ctl.setClient(&client);
         ctl.setRoomId(kRoom);
+        ctl.ensureLoaded();
         const quint64 staleOp = client.lastFetchOp;
 
         ctl.setRoomId(kOther);
@@ -272,6 +278,7 @@ private Q_SLOTS:
         RoomPollsController ctl;
         ctl.setClient(&client);
         ctl.setRoomId(kRoom);
+        ctl.ensureLoaded();
         Q_EMIT client.roomPollsReceived(
             client.lastFetchOp, kRoom,
             snapshot({ pollEntry(kPollA, 1000, false, true) }, 60, true));
@@ -282,6 +289,68 @@ private Q_SLOTS:
         QCOMPARE(ctl.pastPolls().size(), 0);
         QVERIFY(!ctl.hasMore());
         QVERIFY(!ctl.canEndPoll(kPollA));
+    }
+
+    void firstLoadIsLazyAndEnsureLoadedFetchesOnce()
+    {
+        FakeClient client;
+        RoomPollsController ctl;
+        ctl.setClient(&client);
+        ctl.setRoomId(kRoom);
+        QCOMPARE(client.fetchCalls, 0);
+
+        Q_EMIT client.roomPollsChanged(kRoom);
+        QTest::qWait(700);
+        QCOMPARE(client.fetchCalls, 0);
+
+        ctl.ensureLoaded();
+        QCOMPARE(client.fetchCalls, 1);
+        ctl.ensureLoaded();
+        QCOMPARE(client.fetchCalls, 1);
+
+        Q_EMIT client.roomPollsReceived(
+            client.lastFetchOp, kRoom,
+            snapshot({ pollEntry(kPollA, 1000, false, true) }));
+        ctl.ensureLoaded();
+        QCOMPARE(client.fetchCalls, 1);
+        QCOMPARE(ctl.activePolls().size(), 1);
+    }
+
+    void failedSnapshotReportsErrorAndKeepsTheLists()
+    {
+        FakeClient client;
+        RoomPollsController ctl;
+        ctl.setClient(&client);
+        ctl.setRoomId(kRoom);
+        ctl.ensureLoaded();
+        Q_EMIT client.roomPollsReceived(
+            client.lastFetchOp, kRoom,
+            snapshot({ pollEntry(kPollA, 1000, false, true) }));
+        QCOMPARE(ctl.activePolls().size(), 1);
+
+        ctl.refresh();
+        QVariantMap failed = snapshot({}, 30, false, false);
+        failed.insert(QStringLiteral("category"),
+                      QStringLiteral("rate_limited"));
+        Q_EMIT client.roomPollsReceived(client.lastFetchOp, kRoom, failed);
+
+        QVERIFY(!ctl.error().isEmpty());
+        QVERIFY(!ctl.loading());
+        QCOMPARE(idsOf(ctl.activePolls()), QStringList({ kPollA }));
+    }
+
+    void synchronousRefusalReportsError()
+    {
+        FakeClient client;
+        client.refuseFetches = true;
+        RoomPollsController ctl;
+        ctl.setClient(&client);
+        ctl.setRoomId(kRoom);
+        ctl.ensureLoaded();
+
+        QVERIFY(!ctl.error().isEmpty());
+        QVERIFY(!ctl.loading());
+        QCOMPARE(client.fetchCalls, 0);
     }
 
     void unsupportedBackendOffersNothing()

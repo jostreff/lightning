@@ -1,8 +1,5 @@
 
-// Room-info Polls tab against the mock backend: the seeded polls render in
-// the Active/Past segments, a thread poll is labelled, End poll is offered
-// only where the controller allows it, confirming moves the poll to Past,
-// and a row jumps to its event.
+// Room-info Polls tab against the mock backend.
 
 #include <QtTest/QtTest>
 
@@ -175,7 +172,7 @@ private Q_SLOTS:
         m_quick->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(m_quick));
         reopen();
-        QTRY_VERIFY(!m_controller->roomPolls()->loading());
+        showPolls();
         QTRY_COMPARE(m_controller->roomPolls()->activePolls().size(), 2);
     }
 
@@ -188,15 +185,33 @@ private Q_SLOTS:
 
     void pollsTabIsInTheStripBetweenPinnedAndPeople()
     {
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        mock->mockSupportsPinnedMessages = true;
+        Q_EMIT m_controller->pinned()->supportedChanged();
+        m_controller->roomInfo()->setRoomId(kRoom);
+        m_controller->pinned()->setRoomId(kRoom);
         reopen();
-        const QVariantList tabs = m_panel->property("tabModel").toList();
-        QStringList values;
-        for (const QVariant &tab : tabs)
-            values.append(tab.toMap().value(QStringLiteral("value")).toString());
-        const int polls = values.indexOf(QStringLiteral("polls"));
-        QVERIFY2(polls >= 0, qPrintable(values.join(QLatin1Char(','))));
-        QVERIFY(polls + 1 < values.size()
-                && values.at(polls + 1) == QStringLiteral("people"));
+
+        const auto values = [&]() {
+            QStringList values;
+            for (const QVariant &tab :
+                 m_panel->property("tabModel").toList())
+                values.append(
+                    tab.toMap().value(QStringLiteral("value")).toString());
+            return values;
+        };
+        QTRY_VERIFY(values().indexOf(QStringLiteral("polls")) >= 0);
+        const QStringList inStrip = values();
+        const int pinned = inStrip.indexOf(QStringLiteral("pinned"));
+        const int polls = inStrip.indexOf(QStringLiteral("polls"));
+        const int people = inStrip.indexOf(QStringLiteral("people"));
+        QVERIFY2(pinned >= 0 && polls > pinned && polls < people,
+                 qPrintable(inStrip.join(QLatin1Char(','))));
+
+        mock->mockSupportsPinnedMessages = false;
+        Q_EMIT m_controller->pinned()->supportedChanged();
+        m_controller->pinned()->setRoomId(QString());
     }
 
     void activeSegmentShowsSeededPollsAndTheWindowLabel()

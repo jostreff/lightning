@@ -1855,6 +1855,7 @@ Rectangle {
         ColumnLayout {
             objectName: "roomPollsSection"
             visible: root.section === "polls" && root.pollsAvailable
+            onVisibleChanged: if (visible) app.roomPolls.ensureLoaded()
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: AppTheme.spacing8

@@ -2,9 +2,22 @@
 
 #include "matrix/MatrixClient.h"
 
+#include <QCoreApplication>
 #include <algorithm>
 
 namespace {
+QString messageForCategory(const QString &category)
+{
+    if (category == QLatin1String("rate_limited")) {
+        return QCoreApplication::translate(
+            "PinnedMessagesController",
+            "The server is rate limiting this action. Try again shortly.");
+    }
+    return QCoreApplication::translate(
+        "PinnedMessagesController",
+        "Could not reach the server. Try again.");
+}
+
 bool byTimestampDesc(const QVariantMap &a, const QVariantMap &b)
 {
     const qlonglong ta = a.value(QStringLiteral("timestampMs")).toLongLong();
@@ -54,10 +67,13 @@ void RoomPollsController::setClient(MatrixClient *client)
             return;
         m_fetchOp = 0;
         if (!snapshot.value(QStringLiteral("ok")).toBool()) {
+            m_error = messageForCategory(
+                snapshot.value(QStringLiteral("category")).toString());
             emitStateChanged();
             settleOwedRefresh();
             return;
         }
+        m_loaded = true;
         m_active.clear();
         m_past.clear();
         const QVariantList entries =
@@ -91,7 +107,7 @@ void RoomPollsController::setClient(MatrixClient *client)
 
     connect(m_client, &MatrixClient::roomPollsChanged, this,
             [this](const QString &roomId) {
-        if (roomId == m_roomId && !m_roomId.isEmpty())
+        if (m_loaded && roomId == m_roomId && !m_roomId.isEmpty())
             m_liveRefetch.start();
     });
 
@@ -100,8 +116,6 @@ void RoomPollsController::setClient(MatrixClient *client)
     });
 
     Q_EMIT supportedChanged();
-    if (!m_roomId.isEmpty())
-        refresh();
 }
 
 void RoomPollsController::emitStateChanged()
@@ -131,8 +145,13 @@ void RoomPollsController::setRoomId(const QString &roomId)
     m_windowDays = 30;
     clearSnapshot();
     Q_EMIT roomIdChanged();
-    if (!m_roomId.isEmpty())
-        refresh();
+}
+
+void RoomPollsController::ensureLoaded()
+{
+    if (!supported() || m_roomId.isEmpty() || m_loaded || loading())
+        return;
+    fetch();
 }
 
 void RoomPollsController::clearSnapshot()
@@ -141,6 +160,7 @@ void RoomPollsController::clearSnapshot()
     m_endRefetch.stop();
     m_fetchOp = 0;
     m_refreshOwed = false;
+    m_loaded = false;
     m_pending = false;
     m_active.clear();
     m_past.clear();
@@ -172,8 +192,11 @@ void RoomPollsController::fetch()
         return;
     }
     const quint64 opId = m_client->requestRoomPolls(m_roomId, m_windowDays);
-    if (opId == 0)
+    if (opId == 0) {
+        m_error = messageForCategory(QStringLiteral("network"));
+        emitStateChanged();
         return;
+    }
     m_fetchOp = opId;
     emitStateChanged();
 }
