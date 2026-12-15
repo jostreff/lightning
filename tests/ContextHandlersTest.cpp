@@ -71,6 +71,38 @@ private Q_SLOTS:
         QCOMPARE(resets.count(), 0);
     }
 
+    void openingTheLiveTimelineForTheContextRoomKeepsItsResetAdoptable()
+    {
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        const QString room = QStringLiteral("!r:example.org");
+        const QString event = QStringLiteral("$e:example.org");
+        const QString id = MatrixClient::contextTimelineId(room, event);
+
+        client.m_contextTracker.request(id);
+        client.retireContextUnlessInRoom(room);
+        QSignalSpy resets(&client, &MatrixClient::timelineReset);
+        client.handleRustEventForTest(reset(room, event, 1));
+        QCOMPARE(resets.count(), 1);
+        QVERIFY(client.m_contextTracker.accepts(id, 1));
+    }
+
+    void openingTheLiveTimelineForAnotherRoomRetiresTheContext()
+    {
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        const QString room = QStringLiteral("!r:example.org");
+        const QString event = QStringLiteral("$e:example.org");
+        const QString id = MatrixClient::contextTimelineId(room, event);
+
+        client.m_contextTracker.request(id);
+        client.retireContextUnlessInRoom(QStringLiteral("!other:example.org"));
+        QSignalSpy resets(&client, &MatrixClient::timelineReset);
+        client.handleRustEventForTest(reset(room, event, 1));
+        QCOMPARE(resets.count(), 0);
+        QVERIFY(!client.m_contextTracker.hasActiveTimeline());
+    }
+
     void aProfileFieldWriteWithNoSessionStillReportsAResult()
     {
         SettingsManager settings;

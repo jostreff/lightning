@@ -256,6 +256,12 @@ int adoptKeys(SecretStore *store, const AccountBinding &from,
     return adopted;
 }
 
+bool canCustodyNewKeys(SecretStore *store)
+{
+    return store && store->isAvailable() && store->unlockedForWriting()
+        && !store->missesAreInconclusive() && store->isSecure();
+}
+
 Resolution resolve(SecretStore *store, const AccountBinding &account,
                    StoreKeyKind kind, bool freshOwnership)
 {

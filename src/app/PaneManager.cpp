@@ -48,10 +48,13 @@ void PaneManager::setClient(MatrixClient *client)
     if (m_client)
         m_client->disconnect(this);
     m_client = client;
+    m_offlineCachedRooms.clear();
     if (m_client) {
         connect(m_client, &MatrixClient::roomsChanged,
                 this, &PaneManager::refreshAvailability);
         connect(m_client, &MatrixClient::initialSyncDoneChanged,
+                this, &PaneManager::refreshAvailability);
+        connect(m_client, &MatrixClient::connectionStateChanged,
                 this, &PaneManager::refreshAvailability);
         connect(m_client, &MatrixClient::roomUpdated,
                 this, &PaneManager::refreshAvailability);
@@ -363,11 +366,20 @@ void PaneManager::evaluateAvailability(Entry &entry)
         entry.pane->setAvailability(ConversationPane::Available);
         return;
     }
-    if (!m_client || !m_client->initialSyncDone()) {
+    const RoomInfo info = m_client ? m_client->roomInfo(room) : RoomInfo{};
+    if (m_client && m_client->initialSyncDone())
+        m_offlineCachedRooms.clear();
+    // A session restored offline reads its cached rooms until the first sync completes.
+    const bool offlineCached = m_client && !info.id.isEmpty()
+        && info.membership == RoomInfo::Joined
+        && (m_client->connectionState() == MatrixClient::Offline
+            || m_offlineCachedRooms.contains(room));
+    if (offlineCached && !m_client->initialSyncDone())
+        m_offlineCachedRooms.insert(room);
+    if (!m_client || (!m_client->initialSyncDone() && !offlineCached)) {
         entry.pane->setAvailability(ConversationPane::Loading);
         return;
     }
-    const RoomInfo info = m_client->roomInfo(room);
     if (!info.id.isEmpty() && info.membership == RoomInfo::Joined)
         entry.membershipLoss.clear();
     if (!entry.membershipLoss.isEmpty()) {
@@ -933,6 +945,7 @@ QString PaneManager::paneLimitReason() const
 
 void PaneManager::clearForAccountSwitch()
 {
+    m_offlineCachedRooms.clear();
     m_suppressRefresh = true;
     ConversationPane *oldFocused = focusedPane();
     for (Entry &entry : m_entries) {

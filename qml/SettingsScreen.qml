@@ -12969,9 +12969,10 @@ Item {
                                         checked: typeof app !== "undefined" && app
                                                  && app.settings
                                                  && app.settings.labsProtectFreshStores === true
-                                        enabled: root.storeProtectionAvailable
-                                                 && typeof app !== "undefined" && app
+                                        enabled: typeof app !== "undefined" && app
                                                  && !!app.settings
+                                                 && (root.storeProtectionAvailable
+                                                     || app.settings.labsProtectFreshStores === true)
                                         Accessible.name: qsTr("Protect storage for new accounts")
                                         onToggled: app.settings.labsProtectFreshStores =
                                             !(app.settings.labsProtectFreshStores === true)
@@ -13030,9 +13031,12 @@ Item {
                                     visible: !root.storeProtectionAvailable
                                     color: AppTheme.stormTextMuted
                                     font.pixelSize: AppTheme.settingsHintSize
-                                    text: qsTr("Not available in this session. A secure "
-                                               + "credential store or the passphrase vault "
-                                               + "is needed.")
+                                    text: qsTr("Not available in this session. "
+                                               + "Protecting a new account's storage "
+                                               + "needs a secure credential store to "
+                                               + "keep its store keys; without one, "
+                                               + "Lightning cannot create a protected "
+                                               + "account here.")
                                     Accessible.name: text
                                 }
                                 AppButton {

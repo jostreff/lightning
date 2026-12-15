@@ -1299,12 +1299,25 @@ AppController::AppController(Backend backend, bool screenshotDemo,
         if (!userId.isEmpty() && m_settings->resolveSavedIdentity(userId, &identity)
             && !identity.accountRoot.isEmpty() && !homeserver.isEmpty()
             && !deviceId.isEmpty()) {
+            // A vault enrolled before a divergent store slug was recorded
+            // sits under the canonical root, bound to the canonical slug.
+            const QString vaultName = QStringLiteral("passphrase-vault.age");
+            QString vaultRoot = identity.accountRoot;
+            QString vaultRecordId = identity.effectiveStoreSlug();
+            const QString canonicalRoot =
+                matrix::app_data::accountRoot(identity.userId);
+            if (!canonicalRoot.isEmpty() && canonicalRoot != vaultRoot
+                && !m_settings->isRecordedRootOfAnotherAccount(userId,
+                                                               canonicalRoot)
+                && !QFile::exists(QDir(vaultRoot).filePath(vaultName))
+                && QFile::exists(QDir(canonicalRoot).filePath(vaultName))) {
+                vaultRoot = canonicalRoot;
+                vaultRecordId = identity.slug;
+            }
             PassphraseVaultCodec::Account account{
-                identity.effectiveStoreSlug(), homeserver, userId, deviceId,
-                userId};
+                vaultRecordId, homeserver, userId, deviceId, userId};
             auto store = std::make_unique<PassphraseSecretStore>(
-                QDir(identity.accountRoot).filePath(QStringLiteral("passphrase-vault.age")),
-                account);
+                QDir(vaultRoot).filePath(vaultName), account);
             backend = std::make_unique<PassphraseStoreUnlockBackend>(
                 std::move(store), createPassphraseVaultCodec());
         }
@@ -5284,10 +5297,9 @@ bool AppController::storeProtectionAvailable() const
         || (m_client && qobject_cast<RustSdkMatrixClient *>(m_client.get()));
 #endif
     const bool secureBackend = m_settings && m_settings->secretsAreSecure();
-    const bool passphrasePathAvailable =
-        m_storeUnlock && m_storeUnlock->available();
+    // New accounts' keys go to the configured secret store, not the active account's vault.
     return SettingsManager::storeProtectionCapabilityAvailable(
-        rustBackend, secureBackend, passphrasePathAvailable);
+        rustBackend, secureBackend, false);
 }
 
 void AppController::refreshStoreProtectionState()
@@ -9740,19 +9752,16 @@ void AppController::routeNotificationOpen(const QString &roomId,
 
 void AppController::openRoom(const QString &roomId)
 {
-    // Do not reopen the room that is already open: that restarts the SDK
-    // subscription and forces a full timeline reset. Explicit refresh goes
-    // through reloadCurrentRoomTimeline().
-    const bool alreadyOpen = (m_currentRoomId == roomId)
-        || (!m_currentRoomId.isEmpty() && m_panes
-            && m_panes->paneForRoom(roomId));
+    // An already-open backend view is not reopened below (that would restart
+    // the SDK subscription); a pane restored before its view opened still gets one.
     setCurrentRoomId(roomId);
     if (m_currentScreen == SettingsScreen)
         setCurrentScreen(MainScreen);
 #ifdef ENABLE_RUST_SDK_BACKEND
     ConversationPane *pane = focusedPane();
-    if (m_backend == RustBackend && !roomId.isEmpty() && !alreadyOpen
+    if (m_backend == RustBackend && !roomId.isEmpty()
         && pane && pane->roomId() == roomId && pane->isVisible()
+        && pane->threadRootId().isEmpty()
         && pane->availability() == ConversationPane::Available) {
         if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get());
             rust && !rust->openRoomViews().contains(roomId)) {
@@ -9762,8 +9771,6 @@ void AppController::openRoom(const QString &roomId)
                 rust->openRoomTimeline(roomId);
         }
     }
-#else
-    Q_UNUSED(alreadyOpen);
 #endif
 }
 

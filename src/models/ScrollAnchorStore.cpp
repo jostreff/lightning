@@ -79,27 +79,38 @@ void ScrollAnchorStore::flush()
             QFile::remove(path);
             continue;
         }
+        const QByteArray bytes =
+            QJsonDocument(QJsonObject{ { QLatin1String("rooms"), rooms } })
+                .toJson(QJsonDocument::Compact);
+        QFile existing(path);
+        if (existing.open(QIODevice::ReadOnly)
+            && existing.readAll() == bytes)
+            continue;
         QDir().mkpath(QFileInfo(path).absolutePath());
         QSaveFile out(path);
         if (!out.open(QIODevice::WriteOnly))
             continue;
         out.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-        out.write(QJsonDocument(QJsonObject{ { QLatin1String("rooms"), rooms } })
-                      .toJson(QJsonDocument::Compact));
+        out.write(bytes);
         out.commit();
     }
 }
 
 void ScrollAnchorStore::save(const QString &key, const Anchor &anchor)
 {
-    if (m_anchors.size() >= kMaxAnchors && !m_anchors.contains(key))
+    const auto known = m_anchors.constFind(key);
+    if (known != m_anchors.cend() && known->eventId == anchor.eventId
+        && known->pixelOffset == anchor.pixelOffset
+        && known->followingLatest == anchor.followingLatest
+        && known->rowsFromNewest == anchor.rowsFromNewest)
+        return;
+    if (m_anchors.size() >= kMaxAnchors && known == m_anchors.cend())
         m_anchors.erase(m_anchors.begin());
     m_anchors.insert(key, anchor);
     const QString account = key.section(kSeparator, 0, 0);
     if (m_anchorFile && m_anchorsPersist && !account.isEmpty()) {
         m_anchorsDirty.insert(account);
-        if (!m_anchorSaveTimer.isActive())
-            m_anchorSaveTimer.start();
+        m_anchorSaveTimer.start();
     }
 }
 

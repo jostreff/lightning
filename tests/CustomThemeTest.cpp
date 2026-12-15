@@ -691,9 +691,39 @@ private Q_SLOTS:
 
         QVERIFY(!store.importTheme(QStringLiteral("hello")).isEmpty());
         QVERIFY(!store.importTheme(QStringLiteral("{}")).isEmpty());
-        QVERIFY(!store.importTheme(
-                     QStringLiteral("{\"lightning_theme\":1,\"colors\":{}}"))
-                     .isEmpty());
+    }
+
+    void anUnmodifiedThemeRoundTripsThroughExportAndImport()
+    {
+        SettingsManager settings;
+        CustomThemeStore store(&settings);
+        store.createTheme(QStringLiteral("Plain"));
+        store.setBaseTheme(SettingsManager::StormTheme);
+        QCOMPARE(store.colors().size(), 0);
+        QCOMPARE(store.gradients().size(), 0);
+
+        const QString code = store.exportTheme(store.activeThemeId());
+        QVERIFY(!code.isEmpty());
+
+        QVariantMap pv;
+        QVERIFY2(QMetaObject::invokeMethod(&store, "previewImport",
+                                           Q_RETURN_ARG(QVariantMap, pv),
+                                           Q_ARG(QString, code)),
+                 "the store has no previewImport()");
+        QCOMPARE(pv.value(QStringLiteral("ok")).toBool(), true);
+        QCOMPARE(pv.value(QStringLiteral("name")).toString(), QStringLiteral("Plain"));
+        QCOMPARE(pv.value(QStringLiteral("base")).toInt(), int(SettingsManager::StormTheme));
+        QCOMPARE(pv.value(QStringLiteral("colourCount")).toInt(), 0);
+        QCOMPARE(pv.value(QStringLiteral("gradientCount")).toInt(), 0);
+        QVERIFY(pv.value(QStringLiteral("colors")).toMap().isEmpty());
+        QCOMPARE(store.themes().size(), 1);
+
+        QCOMPARE(store.importTheme(code), QString());
+        QCOMPARE(store.themes().size(), 2);
+        QCOMPARE(store.name(), QStringLiteral("Plain"));
+        QCOMPARE(store.baseTheme(), int(SettingsManager::StormTheme));
+        QCOMPARE(store.colors().size(), 0);
+        QCOMPARE(store.gradients().size(), 0);
     }
 
     void anExistingSingleThemeSurvivesTheUpgradeExactlyOnce()
@@ -2066,8 +2096,7 @@ private Q_SLOTS:
         QCOMPARE(store.colors(), colorsBefore);
         QCOMPARE(store.activeThemeId(), target);
 
-        for (const QString &bad : { QStringLiteral("nonsense"), QStringLiteral("{}"),
-                                    QStringLiteral("{\"lightning_theme\":1,\"colors\":{}}") }) {
+        for (const QString &bad : { QStringLiteral("nonsense"), QStringLiteral("{}") }) {
             QVariantMap refused;
             QVERIFY(QMetaObject::invokeMethod(&store, "previewImport",
                                               Q_RETURN_ARG(QVariantMap, refused),

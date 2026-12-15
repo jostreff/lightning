@@ -71,6 +71,51 @@ private Q_SLOTS:
         QCOMPARE(state.count(), 2);
     }
 
+    void domainlessRoomIdsOpenInNewTabsAndSurviveTheCap()
+    {
+        const QString opaque =
+            QStringLiteral("!a1SQyfM9vxaAn7NfrAFvaSATegfpC6AU6do3zEm8dBU");
+        const QString otherOpaque =
+            QStringLiteral("!Nhcu5BS-UMnFX7hBVfVSoXiD7OgH6iRT-xyIuqDnpYQ");
+        QVERIFY(WorkspaceState::validRoomId(opaque));
+        QVERIFY(WorkspaceState::validRoomId(QStringLiteral("!a:x")));
+        QVERIFY(!WorkspaceState::validRoomId(QStringLiteral("!")));
+        QVERIFY(!WorkspaceState::validRoomId(QStringLiteral("!")
+                                            + QString(42, QLatin1Char('a'))));
+        QVERIFY(!WorkspaceState::validRoomId(QStringLiteral("!")
+                                            + QString(44, QLatin1Char('a'))));
+        QVERIFY(!WorkspaceState::validRoomId(opaque + QLatin1Char(' ')));
+        QVERIFY(!WorkspaceState::validRoomId(QStringLiteral("!") + QChar(0x1f)
+                                            + QString(42, QLatin1Char('a'))));
+
+        WorkspaceState state;
+        QCOMPARE(state.activateRoom(opaque), 0);
+        QCOMPARE(state.openInNewTab(room(1)), 1);
+        QCOMPARE(state.openInNewTab(otherOpaque), 2);
+        QCOMPARE(state.count(), 3);
+        QCOMPARE(state.activeTab().room, otherOpaque);
+        QCOMPARE(state.openInNewTab(room(1)), 1);
+        QCOMPARE(state.count(), 3);
+
+        const WorkspaceState::LoadResult loaded =
+            WorkspaceState::fromJson(state.toJson(), {});
+        QVERIFY(loaded.usable);
+        QVERIFY(loaded.state == state);
+
+        const WorkspaceState::LoadResult restored =
+            WorkspaceState::fromJson({}, opaque);
+        QCOMPARE(restored.state.count(), 1);
+        QCOMPARE(restored.state.activeTab().room, opaque);
+
+        WorkspaceState full;
+        for (int i = 1; i <= WorkspaceState::kMaxTabs; ++i)
+            QVERIFY(full.openInNewTab(room(i)) >= 0);
+        QCOMPARE(full.openInNewTab(opaque), -1);
+        QCOMPARE(full.count(), WorkspaceState::kMaxTabs);
+        QVERIFY(!hasRoom(full, opaque));
+        QCOMPARE(full.openInNewTab(room(3)), 2);
+    }
+
     void openInNewTabRefusesAtTheCapWithoutEvicting()
     {
         WorkspaceState state;

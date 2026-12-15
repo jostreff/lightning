@@ -637,7 +637,8 @@ impl SqliteConnectionExt for rusqlite::Connection {
         self.execute(
             "INSERT INTO session (session_id, sender_key, data)
              VALUES (?1, ?2, ?3)
-             ON CONFLICT (session_id) DO UPDATE SET data = ?3",
+             ON CONFLICT (session_id) DO UPDATE SET data = excluded.data
+             WHERE session.data IS NOT excluded.data",
             (session_id, sender_key, data),
         )?;
         Ok(())
@@ -655,7 +656,12 @@ impl SqliteConnectionExt for rusqlite::Connection {
         self.execute(
             "INSERT INTO inbound_group_session (session_id, room_id, data, backed_up, sender_key, sender_data_type) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT (session_id) DO UPDATE SET data = ?3, backed_up = ?4, sender_key = ?5, sender_data_type = ?6",
+             ON CONFLICT (session_id) DO UPDATE SET data = excluded.data, backed_up = excluded.backed_up, \
+                 sender_key = excluded.sender_key, sender_data_type = excluded.sender_data_type \
+             WHERE inbound_group_session.data IS NOT excluded.data \
+                OR inbound_group_session.backed_up IS NOT excluded.backed_up \
+                OR inbound_group_session.sender_key IS NOT excluded.sender_key \
+                OR inbound_group_session.sender_data_type IS NOT excluded.sender_data_type",
             (session_id, room_id, data, backed_up, sender_key, sender_data_type),
         )?;
         Ok(())
@@ -665,7 +671,8 @@ impl SqliteConnectionExt for rusqlite::Connection {
         self.execute(
             "INSERT INTO outbound_group_session (room_id, data) \
              VALUES (?1, ?2)
-             ON CONFLICT (room_id) DO UPDATE SET data = ?2",
+             ON CONFLICT (room_id) DO UPDATE SET data = excluded.data \
+             WHERE outbound_group_session.data IS NOT excluded.data",
             (room_id, data),
         )?;
         Ok(())
@@ -675,7 +682,8 @@ impl SqliteConnectionExt for rusqlite::Connection {
         self.execute(
             "INSERT INTO device (user_id, device_id, data) \
              VALUES (?1, ?2, ?3)
-             ON CONFLICT (user_id, device_id) DO UPDATE SET data = ?3",
+             ON CONFLICT (user_id, device_id) DO UPDATE SET data = excluded.data \
+             WHERE device.data IS NOT excluded.data",
             (user_id, device_id, data),
         )?;
         Ok(())
@@ -693,7 +701,8 @@ impl SqliteConnectionExt for rusqlite::Connection {
         self.execute(
             "INSERT INTO identity (user_id, data) \
              VALUES (?1, ?2)
-             ON CONFLICT (user_id) DO UPDATE SET data = ?2",
+             ON CONFLICT (user_id) DO UPDATE SET data = excluded.data \
+             WHERE identity.data IS NOT excluded.data",
             (user_id, data),
         )?;
         Ok(())
@@ -717,8 +726,16 @@ impl SqliteConnectionExt for rusqlite::Connection {
         self.execute(
             "INSERT INTO key_requests (request_id, sent_out, data, info)
             VALUES (?1, ?2, ?3, ?4)
-            ON CONFLICT (request_id) DO UPDATE SET sent_out = ?2, data = ?3, info = ?4
-            ON CONFLICT (info) DO UPDATE SET request_id = ?1, sent_out = ?2, data = ?3",
+            ON CONFLICT (request_id) DO UPDATE SET sent_out = excluded.sent_out, \
+                data = excluded.data, info = excluded.info \
+            WHERE key_requests.sent_out IS NOT excluded.sent_out \
+               OR key_requests.data IS NOT excluded.data \
+               OR key_requests.info IS NOT excluded.info
+            ON CONFLICT (info) DO UPDATE SET request_id = excluded.request_id, \
+                sent_out = excluded.sent_out, data = excluded.data \
+            WHERE key_requests.request_id IS NOT excluded.request_id \
+               OR key_requests.sent_out IS NOT excluded.sent_out \
+               OR key_requests.data IS NOT excluded.data",
             (request_id, sent_out, data, info),
         )?;
         Ok(())
@@ -733,7 +750,9 @@ impl SqliteConnectionExt for rusqlite::Connection {
         self.execute(
             "INSERT INTO direct_withheld_info (session_id, room_id, data)
             VALUES (?1, ?2, ?3)
-            ON CONFLICT (session_id) DO UPDATE SET room_id = ?2, data = ?3",
+            ON CONFLICT (session_id) DO UPDATE SET room_id = excluded.room_id, data = excluded.data
+            WHERE direct_withheld_info.room_id IS NOT excluded.room_id
+               OR direct_withheld_info.data IS NOT excluded.data",
             (session_id, room_id, data),
         )?;
         Ok(())
@@ -743,7 +762,8 @@ impl SqliteConnectionExt for rusqlite::Connection {
         self.execute(
             "INSERT INTO room_settings (room_id, data)
             VALUES (?1, ?2)
-            ON CONFLICT (room_id) DO UPDATE SET data = ?2",
+            ON CONFLICT (room_id) DO UPDATE SET data = excluded.data
+            WHERE room_settings.data IS NOT excluded.data",
             (room_id, data),
         )?;
         Ok(())
@@ -770,7 +790,8 @@ impl SqliteConnectionExt for rusqlite::Connection {
         self.execute(
             "INSERT INTO received_room_key_bundle(room_id, sender_user_id, bundle_data)
             VALUES (?1, ?2, ?3)
-            ON CONFLICT (room_id, sender_user_id) DO UPDATE SET bundle_data = ?3",
+            ON CONFLICT (room_id, sender_user_id) DO UPDATE SET bundle_data = excluded.bundle_data
+            WHERE received_room_key_bundle.bundle_data IS NOT excluded.bundle_data",
             (room_id, sender_user_id, data),
         )?;
         Ok(())
@@ -785,7 +806,8 @@ impl SqliteConnectionExt for rusqlite::Connection {
             self.execute(
                 "INSERT INTO rooms_pending_key_bundle (room_id, data)
                  VALUES (?1, ?2)
-                 ON CONFLICT (room_id) DO UPDATE SET data = ?2",
+                 ON CONFLICT (room_id) DO UPDATE SET data = excluded.data
+                 WHERE rooms_pending_key_bundle.data IS NOT excluded.data",
                 (room_id, data),
             )?;
         } else {
@@ -1006,7 +1028,8 @@ trait SqliteObjectCryptoStoreExt: SqliteAsyncConnExt {
             .prepare(
                 "INSERT INTO tracked_user (user_id, data) \
                  VALUES (?1, ?2) \
-                 ON CONFLICT (user_id) DO UPDATE SET data = ?2",
+                 ON CONFLICT (user_id) DO UPDATE SET data = excluded.data \
+                 WHERE tracked_user.data IS NOT excluded.data",
                 |mut stmt| {
                     for (user_id, data) in users {
                         stmt.execute((user_id, data))?;

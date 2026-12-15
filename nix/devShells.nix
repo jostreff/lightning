@@ -65,6 +65,8 @@
           # (pa_context_get_state assertion). See LD_LIBRARY_PATH below.
           pipewire
           libsecret
+          # Headers + libpulse.pc for the sound-server device probe.
+          libpulseaudio
           glib
           xkeyboard_config
           # Call media engine: webrtcbin (gst-plugins-bad), linked directly.

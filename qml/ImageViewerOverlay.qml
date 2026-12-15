@@ -667,8 +667,10 @@ Popup {
         target: app.mediaBridge
         enabled: viewer.opened && viewer.usesBridge
         function onMediaCached(cacheKey) {
-            if (cacheKey === viewer.bridgeCacheKey)
+            if (cacheKey === viewer.bridgeCacheKey) {
                 viewer.bridgeSource = app.mediaBridge.cachedSource(cacheKey)
+                viewer.bridgeFailed = false
+            }
             else if (viewer.placeholderSource === "" && viewer.current !== null
                      && viewer.current.mediaKey.length > 0
                      && cacheKey.endsWith(":" + viewer.current.mediaKey))
@@ -681,7 +683,8 @@ Popup {
                     app.mediaBridge.animatedSource(viewer.current.mediaKey)
         }
         function onMediaFetchFailed(cacheKey, category) {
-            if (cacheKey === viewer.bridgeCacheKey)
+            // invalid_gif only refuses the animation probe; the static bytes are cached.
+            if (cacheKey === viewer.bridgeCacheKey && category !== "invalid_gif")
                 viewer.bridgeFailed = true
         }
         function onSaveFinished(ok, message, mediaKey) {

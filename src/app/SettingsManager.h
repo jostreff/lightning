@@ -1540,6 +1540,7 @@ private:
     QString activeAccountSlugCached() const;
     QString slugForAccountScope(const QString &userId) const;
     void loadWindowGeometry();
+    void scheduleFlush();
     static constexpr int kWindowMinWidth = 640;
     static constexpr int kWindowMinHeight = 420;
     bool upsertAccountRecord(const QString &userId,

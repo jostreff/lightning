@@ -221,7 +221,7 @@ test-rust:
     - mkdir -p out
     - nix develop -c cargo fetch --locked --manifest-path rust/Cargo.toml
     - !reference [.nix-cache-populate, script]
-    - rc=0; nix develop -c cargo test --manifest-path rust/Cargo.toml -j32 $RUST_FILTER >out/cargo.log 2>&1 || rc=$?; echo "$rc" >out/cargo.rc
+    - rc=0; nix develop -c timeout --signal=INT --kill-after=60s 45m cargo test --manifest-path rust/Cargo.toml -j32 $RUST_FILTER >out/cargo.log 2>&1 || rc=$?; echo "$rc" >out/cargo.rc
     - grep -E '^test result|FAILED|panicked|^error' out/cargo.log | head -40 || true
     - echo "cargo test exited $(cat out/cargo.rc)"; test "$(cat out/cargo.rc)" = 0
     - "grep -qE '^test result: ok\\. [1-9][0-9]* passed' out/cargo.log"

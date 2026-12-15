@@ -422,16 +422,17 @@ inline Result rasterize(const QByteArray &bytes, Policy policy,
     return out;
 }
 
-/// Whether a retry is offered for this refusal. Momentary failures and
-/// entities are retried; other content refusals (too large, external
-/// references, no size, ...) are final: only removing the attachment helps.
+/// Whether a retry is offered for this refusal. Momentary failures,
+/// entities and malformed documents are retried; other content refusals
+/// (too large, external references, no size, ...) are final.
 inline bool isRetryable(const QString &reason)
 {
     return reason == QLatin1String("crashed")
         || reason == QLatin1String("helper_failed")
         || reason == QLatin1String("timeout")
         || reason == QLatin1String("allocation")
-        || reason == QLatin1String("entities");
+        || reason == QLatin1String("entities")
+        || reason == QLatin1String("malformed");
 }
 
 /// The sentence shown for a refusal code. Every code `screen`, `rasterize`

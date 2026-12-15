@@ -50,6 +50,14 @@ inline bool shouldIdleTrim(const IdleTrimState &s)
     return s.windowHidden || s.msSinceInput >= kIdleTrimQuietMs;
 }
 
+// A room switch frees a whole timeline at once; the quiet/gap gates would
+// keep that heap resident through the next interaction, so a prompted trim
+// skips them. The pool job still rechecks the free floor and live calls.
+inline bool shouldPromptTrim(bool promptArmed, int activeCalls)
+{
+    return promptArmed && activeCalls <= 0;
+}
+
 inline qint64 idleTrimWaitMs(const IdleTrimState &s)
 {
     if (s.activeCalls > 0 || s.freeArenaBytes < 0
@@ -67,6 +75,7 @@ public:
     explicit IdleTrim(QObject *parent = nullptr) : QObject(parent)
     {
         m_timer.setSingleShot(true);
+        m_timer.setTimerType(Qt::PreciseTimer);
         QObject::connect(&m_timer, &QTimer::timeout, this, [this] { onTimeout(); });
         m_sinceInput.start();
 #if defined(LIGHTNING_IDLE_TRIM)
@@ -94,7 +103,19 @@ public:
 #endif
     }
 
+    // Arms an imminent trim check for a large release the app just made
+    // (a room switch); bypasses the quiet and gap gates in onTimeout().
+    void requestPromptTrim()
+    {
+#if defined(LIGHTNING_IDLE_TRIM)
+        m_promptPending = true;
+        if (!m_timer.isActive() || m_timer.remainingTime() > 1000)
+            m_timer.start(1000);
+#endif
+    }
+
     bool checkArmed() const { return m_timer.isActive(); }
+    qint64 checkRemainingMs() const { return m_timer.remainingTime(); }
 
     static qint64 freeArenaBytes()
     {
@@ -140,9 +161,14 @@ protected:
         const qint64 last = lastTrimAtMs().load();
         s.msSinceLastTrim = last < 0 ? -1 : nowMs() - last;
         qint64 wait = kIdleTrimMinGapMs;
-        if (shouldIdleTrim(s))
+        if (shouldPromptTrim(m_promptPending, s.activeCalls)) {
+            m_promptPending = false;
             runTrim();
-        else if (const qint64 w = idleTrimWaitMs(s); w >= 0)
+        } else if (shouldIdleTrim(s)) {
+            runTrim();
+        } else if (m_promptPending) {
+            wait = 1000;
+        } else if (const qint64 w = idleTrimWaitMs(s); w >= 0)
             wait = qMax<qint64>(w, 1000);
         m_timer.start(static_cast<int>(wait));
 #endif
@@ -232,6 +258,7 @@ private:
 
     QTimer m_timer;
     QElapsedTimer m_sinceInput;
+    bool m_promptPending = false;
 };
 
 }

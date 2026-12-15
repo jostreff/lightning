@@ -75,6 +75,9 @@ Requires:       %{qml_module QtQuick.Dialogs}
 Requires:       %{qml_module QtQuick.Window}
 Requires:       %{qml_module QtQuick.Shapes}
 Requires:       %{qml_module QtMultimedia}
+# Linked directly for the sound-server device probe; rpm's generator finds
+# the soname too, named here so a minimal install cannot lose it.
+Requires:       libpulse.so.0()(%{__isa_bits}bit)
 
 # Qt image-format plugins: WebP is required because the client's MIME
 # sniffers accept it (no common provide, so a rich dependency). JPEG XL comes

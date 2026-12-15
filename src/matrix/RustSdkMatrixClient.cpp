@@ -964,6 +964,40 @@ void RustSdkMatrixClient::applyStoreProtection(const QString &slug)
                    << "keys=" << delivered.join(QLatin1Char(','));
 }
 
+bool RustSdkMatrixClient::refuseFreshProtectedSignIn(bool signedIn)
+{
+    if (!m_freshLoginIdentity.isValid() || !m_storeProtectionRequested)
+        return false;
+    SecretStore *store = m_settings ? m_settings->secretStore() : nullptr;
+    if (matrix::store_key::canCustodyNewKeys(store))
+        return false;
+    qCWarning(lcRust) << "fresh protected sign-in refused: no store can keep "
+                         "new store keys"
+                      << "slug=" << m_freshLoginIdentity.effectiveStoreSlug()
+                      << "signedIn=" << signedIn
+                      << "backend=" << (store ? store->backendName() : QStringLiteral("none"));
+    if (m_settings)
+        m_settings->clearPendingSignIn(m_freshLoginIdentity);
+    m_freshLoginIdentity = {};
+    m_openingIdentity = {};
+    setState(Error);
+    Q_EMIT loginFailed(signedIn
+        ? tr("You signed in, but Lightning did not save this account here "
+             "because \u201CProtect storage for new accounts\u201D is on and no "
+             "secure credential store can keep this account's store keys. "
+             "Turn that preference off in Settings \u203A Labs, or sign in "
+             "where a secure credential store is available, then try again. "
+             "The server now lists an unused session from this attempt; "
+             "you can sign it out under Sessions.")
+        : tr("This sign-in was not attempted: \u201CProtect storage for new "
+             "accounts\u201D is on, but no secure credential store on this "
+             "device can keep a new account's store keys, so its protected "
+             "storage could not be opened. Turn that preference off in "
+             "Settings \u203A Labs, or sign in where a secure credential store "
+             "is available, then try again. Nothing was saved here."));
+    return true;
+}
+
 namespace {
 
 matrix::store_key::AccountProtection accountProtectionFor(
@@ -1925,6 +1959,11 @@ void RustSdkMatrixClient::login(const QString &homeserver,
         return;
     }
 
+    if (refuseFreshProtectedSignIn(false)) {
+        m_usePendingRouteForNextHandle = false;
+        return;
+    }
+
     m_usePendingRouteForNextHandle = true;
     if (!ensureRustHandleForIdentity(identity)) {
         m_usePendingRouteForNextHandle = false;
@@ -2863,6 +2902,11 @@ void RustSdkMatrixClient::adoptBrowserSession(
     if (m_freshLoginIdentity.isValid() && m_settings)
         m_settings->recordPendingSignIn(m_freshLoginIdentity);
     m_freshBrowserRecord = {};
+
+    if (refuseFreshProtectedSignIn(true)) {
+        m_usePendingRouteForNextHandle = false;
+        return;
+    }
 
     m_usePendingRouteForNextHandle = true;
     if (!ensureRustHandleForIdentity(identity)) {
@@ -5489,14 +5533,18 @@ bool RustSdkMatrixClient::threadViewEventCurrent(const QString &timelineId,
 
 void RustSdkMatrixClient::openRoomTimeline(const QString &roomId)
 {
-    if (!m_loggedIn || !m_rustHandle || roomId.isEmpty())
+    if (!m_loggedIn || roomId.isEmpty()
+        || (!m_rustHandle && !m_openRoomTimelineForTest))
         return;
     clearThreadTimelineState();
-    clearContextTimelineState();
+    retireContextUnlessInRoom(roomId);
     const QStringList leaving = m_timelineTrackers.keys();
     for (const QString &oldRoom : leaving) {
         rememberViewGeneration(
             oldRoom, m_timelineTrackers.value(oldRoom).lastGeneration());
+        // Retire after erasing the tracker: the mirror trim refuses rooms
+        // that still hold an active view.
+        m_timelineTrackers.remove(oldRoom);
         retireRoomTimelineMirror(oldRoom);
         Q_EMIT roomViewClosed(oldRoom);
     }
@@ -5509,8 +5557,9 @@ void RustSdkMatrixClient::openRoomTimeline(const QString &roomId)
     qCInfo(lcRust) << "timeline open room="
                    << matrix::e2ee::redactId(roomId);
     const QByteArray roomBytes = roomId.toUtf8();
-    const QString result = takeRustString(
-        mx_rust_timeline_open(m_rustHandle, roomBytes.constData()));
+    const QString result = m_rustHandle
+        ? takeRustString(mx_rust_timeline_open(m_rustHandle, roomBytes.constData()))
+        : QString{};
     if (!result.isEmpty()) {
         m_timelineTrackers.remove(roomId);
         if (m_threadListRoom == roomId) {
@@ -5774,8 +5823,9 @@ bool RustSdkMatrixClient::reloadRoomTimelineAtLive(const QString &roomId)
     for (const QString &oldRoom : leaving) {
         rememberViewGeneration(
             oldRoom, m_timelineTrackers.value(oldRoom).lastGeneration());
-        retireRoomTimelineMirror(oldRoom);
         if (oldRoom != roomId) {
+            m_timelineTrackers.remove(oldRoom);
+            retireRoomTimelineMirror(oldRoom);
             m_identityWarningsBindings.remove(oldRoom);
             m_roomViewRefs.remove(oldRoom);
             Q_EMIT roomViewClosed(oldRoom);
@@ -6482,6 +6532,17 @@ void RustSdkMatrixClient::clearContextTimelineState()
     m_contextTracker.reset();
 }
 
+void RustSdkMatrixClient::retireContextUnlessInRoom(const QString &roomId)
+{
+    const auto inRoom = [&roomId](const QString &timelineId) {
+        return !timelineId.isEmpty()
+            && timelineId.section(QChar(0x1f), 0, 0) == roomId;
+    };
+    if (!inRoom(m_contextTracker.requestedRoom())
+        && !inRoom(m_contextTracker.activeRoom()))
+        clearContextTimelineState();
+}
+
 void RustSdkMatrixClient::handleContextReset(const QJsonObject &event)
 {
     const QString roomId = event.value(QStringLiteral("room_id")).toString();
@@ -6624,6 +6685,7 @@ void RustSdkMatrixClient::closeRoomTimeline()
     for (const QString &room : closing) {
         rememberViewGeneration(
             room, m_timelineTrackers.value(room).lastGeneration());
+        m_timelineTrackers.remove(room);
         retireRoomTimelineMirror(room);
         Q_EMIT roomViewClosed(room);
     }
@@ -9238,6 +9300,7 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
         if (tracker != m_timelineTrackers.cend())
             rememberViewGeneration(roomId, tracker->lastGeneration());
         rememberViewGeneration(roomId, generation);
+        m_timelineTrackers.remove(roomId);
         retireRoomTimelineMirror(roomId);
         return;
     }

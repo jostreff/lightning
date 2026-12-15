@@ -1668,6 +1668,76 @@ true));
         }
     }
 
+    void lobbyRowTrailingControlsStayInsideANarrowColumn()
+    {
+        const QPair<int, int> cases[] = {{760, 340}, {640, 260}};
+        for (const QPair<int, int> &c : cases) {
+            Lobby h;
+            QVERIFY2(buildLobbyInColumn(h, c.first, c.second),
+                     qPrintable(QStringLiteral("window %1 column %2 did not build")
+                                    .arg(c.first).arg(c.second)));
+            QTRY_COMPARE_WITH_TIMEOUT(h.column->width(), qreal(c.second), 2000);
+            const qreal columnLeft =
+                h.column->mapToScene(QPointF(0, 0)).x();
+            const qreal columnRight =
+                h.column->mapToScene(QPointF(h.column->width(), 0)).x();
+            QQuickItem *general = rowNamed(h.lobby, QStringLiteral("General"));
+            QVERIFY2(general, "the Suggested+unread fixture row is missing");
+            QList<QQuickItem *> unread;
+            collect(general, QStringLiteral("spaceLobbyRowUnread"), unread);
+            QCOMPARE(unread.size(), 1);
+            bool suggested = false;
+            for (QQuickItem *it : general->findChildren<QQuickItem *>()) {
+                if (it->isVisible()
+                    && it->property("text").toString() == QLatin1String("Suggested"))
+                    suggested = true;
+            }
+            QVERIFY2(suggested && unread.first()->isVisible(),
+                     "the fixture row lost its Suggested chip or unread badge");
+            QStringList failures;
+            const auto checkInside = [&](QQuickItem *owner, QQuickItem *box) {
+                const QRectF r = sceneRect(box);
+                if (!contains(sceneRect(owner), r)
+                    || r.left() < columnLeft - 0.5
+                    || r.right() > columnRight + 0.5)
+                    failures << QStringLiteral(
+                                    "window %1 column %2: %3 in %4 spans x %5..%6, "
+                                    "the column is %7..%8")
+                                    .arg(c.first).arg(c.second)
+                                    .arg(box->objectName()).arg(owner->objectName())
+                                    .arg(r.left()).arg(r.right())
+                                    .arg(columnLeft).arg(columnRight);
+            };
+            const auto rows = all(h.lobby, "spaceUnifiedChildRow");
+            QVERIFY2(!rows.isEmpty(), "no lobby rows were built");
+            for (QQuickItem *row : rows) {
+                for (const char *name : {"spaceChildSelectBox",
+                                         "spaceLobbyRowUnread",
+                                         "spaceLobbyRowMention",
+                                         "spaceLobbyOpenGlyph",
+                                         "spaceLobbyJoinButton"}) {
+                    QList<QQuickItem *> boxes;
+                    collect(row, QString::fromLatin1(name), boxes);
+                    for (QQuickItem *box : boxes)
+                        checkInside(row, box);
+                }
+            }
+            for (QQuickItem *header : all(h.lobby, "spaceLobbySectionHeader")) {
+                for (const char *name : {"spaceChildSelectBox",
+                                         "spaceLobbySectionMenuButton"}) {
+                    QList<QQuickItem *> boxes;
+                    collect(header, QString::fromLatin1(name), boxes);
+                    for (QQuickItem *box : boxes)
+                        checkInside(header, box);
+                }
+            }
+            QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QLatin1Char('\n'))));
+            for (const QString &w : h.warnings)
+                QVERIFY2(!w.contains(QStringLiteral("Binding loop")),
+                         qPrintable(w));
+        }
+    }
+
     void theLobbySectionsAndRowsDoNotOverlap()
     {
         Lobby h;

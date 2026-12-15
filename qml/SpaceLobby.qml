@@ -474,7 +474,12 @@ ColumnLayout {
                         font.pixelSize: AppTheme.textBody
                         font.weight: AppTheme.weightStrong
                         elide: Label.ElideRight
-                        Layout.maximumWidth: sectionHeader.width * 0.5
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.preferredWidth: Math.min(implicitWidth,
+                                                        sectionHeader.width * 0.5)
+                        Layout.maximumWidth: Math.min(implicitWidth,
+                                                      sectionHeader.width * 0.5)
                     }
                     Label {
                         text: qsTranslate("TimelinePane", "%n room(s)",
@@ -484,6 +489,10 @@ ColumnLayout {
                         color: AppTheme.textMuted
                         font.family: AppTheme.uiFont
                         font.pixelSize: AppTheme.textMeta
+                        elide: Label.ElideRight
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.maximumWidth: implicitWidth
                     }
                     SuggestedChip {
                         visible: !sectionItem.isRoot
@@ -673,6 +682,7 @@ ColumnLayout {
                                 ColumnLayout {
                                     id: rowText
                                     Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
                                     spacing: 1
                                     RowLayout {
                                         Layout.fillWidth: true
@@ -688,7 +698,12 @@ ColumnLayout {
                                                          ? AppTheme.weightBold
                                                          : AppTheme.weightMedium
                                             elide: Label.ElideRight
-                                            Layout.maximumWidth: row.width * 0.55
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            Layout.preferredWidth: Math.min(implicitWidth,
+                                                                            row.width * 0.55)
+                                            Layout.maximumWidth: Math.min(implicitWidth,
+                                                                          row.width * 0.55)
                                         }
                                         SuggestedChip {
                                             visible: row.modelData.suggested === true
@@ -715,7 +730,12 @@ ColumnLayout {
                                             font.family: AppTheme.uiFont
                                             font.pixelSize: AppTheme.textMeta
                                             elide: Label.ElideRight
-                                            Layout.maximumWidth: row.width * 0.3
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            Layout.preferredWidth: Math.min(implicitWidth,
+                                                                            row.width * 0.3)
+                                            Layout.maximumWidth: Math.min(implicitWidth,
+                                                                          row.width * 0.3)
                                         }
                                         Item { Layout.fillWidth: true }
                                     }
@@ -723,6 +743,7 @@ ColumnLayout {
                                         objectName: "spaceLobbyRowTopic"
                                         visible: row.topic.length > 0
                                         Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
                                         text: row.topic
                                         textFormat: Text.PlainText
                                         color: AppTheme.textSecondary

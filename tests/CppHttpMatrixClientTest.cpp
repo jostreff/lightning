@@ -178,6 +178,36 @@ QJsonObject replacement(const QString &id, const QString &sender,
     return ev;
 }
 
+QJsonObject imageMessage(const QString &id, const QString &sender,
+                         const QString &body,
+                         const QString &filename = QString{},
+                         const QString &infoFilename = QString{})
+{
+    QJsonObject info{
+        { QStringLiteral("mimetype"), QStringLiteral("image/png") },
+        { QStringLiteral("size"), 4096 },
+        { QStringLiteral("w"), 10 },
+        { QStringLiteral("h"), 10 },
+    };
+    if (!infoFilename.isEmpty())
+        info.insert(QStringLiteral("filename"), infoFilename);
+    QJsonObject content{
+        { QStringLiteral("msgtype"), QStringLiteral("m.image") },
+        { QStringLiteral("body"), body },
+        { QStringLiteral("url"), QStringLiteral("mxc://example.org/x") },
+        { QStringLiteral("info"), info },
+    };
+    if (!filename.isEmpty())
+        content.insert(QStringLiteral("filename"), filename);
+    return QJsonObject{
+        { QStringLiteral("type"), QStringLiteral("m.room.message") },
+        { QStringLiteral("event_id"), id },
+        { QStringLiteral("sender"), sender },
+        { QStringLiteral("origin_server_ts"), 1 },
+        { QStringLiteral("content"), content },
+    };
+}
+
 QJsonObject syncWith(const QJsonArray &events)
 {
     return QJsonObject{
@@ -207,6 +237,16 @@ private:
         for (const auto &e : client.timeline(kRoom)) {
             if (e.eventId == eventId)
                 return e.body;
+        }
+        return QStringLiteral("<missing>");
+    }
+
+    static QString mediaFilenameOf(const CppHttpMatrixClient &client,
+                                   const QString &eventId)
+    {
+        for (const auto &e : client.timeline(kRoom)) {
+            if (e.eventId == eventId)
+                return e.mediaFilename;
         }
         return QStringLiteral("<missing>");
     }
@@ -309,6 +349,34 @@ private Q_SLOTS:
                         QStringLiteral("back from redaction")),
         }));
         QCOMPARE(bodyOf(client, QStringLiteral("$r")), QString());
+    }
+
+    void aFilenameLessImageCaptionKeepsItsBodyAndNoFilename()
+    {
+        CppHttpMatrixClient client(nullptr);
+        client.m_userId = kAlice;
+        client.m_loggedIn = true;
+        client.openCacheFor(kAlice);
+        QVERIFY(client.m_cache);
+
+        client.handleSyncResponse(syncWith({
+            imageMessage(QStringLiteral("$cap"), kBob,
+                         QStringLiteral("t104 single caption here")),
+            imageMessage(QStringLiteral("$named"), kBob,
+                         QStringLiteral("look at this"),
+                         QStringLiteral("photo.png")),
+            imageMessage(QStringLiteral("$infoNamed"), kBob,
+                         QStringLiteral("look at this"), QString{},
+                         QStringLiteral("info-photo.png")),
+        }));
+
+        QCOMPARE(bodyOf(client, QStringLiteral("$cap")),
+                 QStringLiteral("t104 single caption here"));
+        QCOMPARE(mediaFilenameOf(client, QStringLiteral("$cap")), QString());
+        QCOMPARE(mediaFilenameOf(client, QStringLiteral("$named")),
+                 QStringLiteral("photo.png"));
+        QCOMPARE(mediaFilenameOf(client, QStringLiteral("$infoNamed")),
+                 QStringLiteral("info-photo.png"));
     }
 
     void aDelayedUploadDoesNotSendAsTheNextAccount()

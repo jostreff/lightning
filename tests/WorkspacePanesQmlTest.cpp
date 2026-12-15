@@ -675,6 +675,48 @@ private Q_SLOTS:
         QVERIFY(row->property("narrowPanes").toBool());
     }
 
+    void paneSlotStaysInsideItsSplitAt150PercentText()
+    {
+        auto *theme = m_engine->singletonInstance<QObject *>(
+            QStringLiteral("MatrixClient"), QStringLiteral("AppTheme"));
+        QVERIFY(theme);
+        QVERIFY(theme->setProperty("textScale", 1.5));
+        QTest::qWait(150);
+
+        m_window->resize(640, 800);
+        QTest::qWait(250);
+        QQuickItem *delegate = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (delegate = findMessageDelegate(m_window->contentItem())), 4000);
+
+        QQuickItem *row = findItem(m_window->contentItem(),
+                                   QStringLiteral("workspacePanes"));
+        QVERIFY(row);
+        QCOMPARE(paneSlots().size(), 1);
+        QQuickItem *slot = paneSlots().first();
+        QVERIFY(slot->isVisible());
+        const QRectF workspaceRect = sceneRect(row);
+        const QRectF slotRect = sceneRect(slot);
+        const qreal delegateWidth = delegate->width();
+        theme->setProperty("textScale", 1.0);
+
+        QVERIFY2(slotRect.width() > 0
+                     && slotRect.width() <= workspaceRect.width() + 1,
+                 qPrintable(QStringLiteral("pane slot %1 wider than its split %2")
+                                .arg(slotRect.width()).arg(workspaceRect.width())));
+        QVERIFY2(slotRect.left() >= workspaceRect.left() - 1
+                     && slotRect.right() <= workspaceRect.right() + 1,
+                 qPrintable(QStringLiteral("pane slot [%1,%2] outside its split [%3,%4]")
+                                .arg(slotRect.left()).arg(slotRect.right())
+                                .arg(workspaceRect.left()).arg(workspaceRect.right())));
+        QVERIFY2(delegateWidth > 0 && delegateWidth <= workspaceRect.width() + 1,
+                 qPrintable(QStringLiteral("delegate %1 wider than its pane %2")
+                                .arg(delegateWidth).arg(workspaceRect.width())));
+        QVERIFY2(slotRect.right() <= m_window->width() + 1,
+                 qPrintable(QStringLiteral("pane slot right %1 past the %2px window")
+                                .arg(slotRect.right()).arg(m_window->width())));
+    }
+
     void accountMenuListsWorkspacesAndSwitches()
     {
         QCOMPARE(int(m_controller->workspaces()->workspaces().size()), 1);
