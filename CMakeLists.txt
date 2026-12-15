@@ -7826,6 +7826,19 @@ if(BUILD_TESTING)
     set_tests_properties(room-info-overflow-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # Room-info latency sweep: open/tabs/member filter/media/export timings
+    # and structural guards against per-read rescans and hidden-tab rebuilds.
+    qt_add_executable(room-info-perf-qml-test
+        tests/RoomInfoPerfQmlTest.cpp
+    )
+    lightning_configure_qml_test(room-info-perf-qml-test)
+    target_include_directories(room-info-perf-qml-test PRIVATE src)
+    target_compile_definitions(room-info-perf-qml-test PRIVATE
+        QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+    add_test(NAME room-info-perf-qml COMMAND room-info-perf-qml-test)
+    set_tests_properties(room-info-perf-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # Escape steps back out of a conversation (GitHub #27) in the real shell,
     # and every earlier owner of Escape (composer reply/edit, other text
     # fields, dialogs) keeps it.

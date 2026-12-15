@@ -1850,7 +1850,7 @@ Rectangle {
             property int rosterTick: 0
             Connections {
                 target: app.roomInfo
-                function onMembersChanged() { memberSection.rosterTick++ }
+                function onMemberRowsReplaced() { memberSection.rosterTick++ }
             }
 
             property string membership: "joined"
@@ -1978,7 +1978,10 @@ Rectangle {
                 Layout.fillHeight: true
                 clip: true
                 spacing: 3
+                // Built only while shown: snapshots behind other tabs must not rebuild it.
                 model: {
+                    if (root.section !== "people")
+                        return []
                     var _t = memberSection.rosterTick
                     return app.roomInfo.memberRoleRows(root.memberFilter,
                                                        memberSection.membership,
