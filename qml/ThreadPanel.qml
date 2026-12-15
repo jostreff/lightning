@@ -22,6 +22,7 @@ Rectangle {
     property var forumDisplayThreads: []
     property string _forumAnchorRootId: ""
     property real _forumAnchorOffset: 0
+    property int _forumAnchorRow: -1
     property bool _forumRestorePending: false
     onForumThreadsChanged: {
         if (!_forumRestorePending) {
@@ -60,20 +61,11 @@ Rectangle {
             _forumRestorePending = false
             return
         }
+        _forumAnchorRow = idx
+        _forumAnchorOffset = offset
         threadListView.positionViewAtIndex(idx, ListView.Beginning)
-        var tries = 0
-        var adjust = function() {
-            var it = threadListView.itemAtIndex(idx)
-            if (it) {
-                panel._forumRestorePending = false
-                threadListView.contentY = it.y + offset
-            } else if (++tries < 20) {
-                Qt.callLater(adjust)
-            } else {
-                panel._forumRestorePending = false
-            }
-        }
-        Qt.callLater(adjust)
+        forumAnchorTimer.tries = 0
+        forumAnchorTimer.restart()
     }
     readonly property bool forumNarrowed: forumFilter !== "all" || forumTag !== ""
     property string threadSearchQuery: ""
@@ -860,6 +852,29 @@ Rectangle {
                     wrapMode: Text.Wrap
                     lineHeight: AppTheme.lineHeightBody
                     lineHeightMode: Text.ProportionalHeight
+                }
+            }
+
+            Timer {
+                id: forumAnchorTimer
+                interval: 25
+                repeat: true
+                property int tries: 0
+                onTriggered: {
+                    if (!panel._forumRestorePending) {
+                        stop()
+                        return
+                    }
+                    threadListView.forceLayout()
+                    var it = threadListView.itemAtIndex(panel._forumAnchorRow)
+                    if (it) {
+                        panel._forumRestorePending = false
+                        stop()
+                        threadListView.contentY = it.y + panel._forumAnchorOffset
+                    } else if (++tries >= 40) {
+                        panel._forumRestorePending = false
+                        stop()
+                    }
                 }
             }
 
