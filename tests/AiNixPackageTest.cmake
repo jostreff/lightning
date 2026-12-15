@@ -10,16 +10,28 @@ foreach(_needle IN ITEMS
         "tesseract"
         "leptonica"
         "llama-cpp"
-        "LIGHTNING_AI_WHISPER\" true"
-        "LIGHTNING_AI_TESSERACT\" true"
-        "LIGHTNING_AI_LLAMA\" true"
-        "LIGHTNING_AI_BERGAMOT\" true"
+        "LIGHTNING_AI_WHISPER\" \"ON\""
+        "LIGHTNING_AI_TESSERACT\" \"ON\""
+        "LIGHTNING_AI_LLAMA\" \"ON\""
+        "LIGHTNING_AI_BERGAMOT\" (if bergamotLane then \"ON\" else \"OFF\")"
         "Bergamot_ROOT"
         "isx86_64"
         "bergamot.nix")
     string(FIND "${_package}" "${_needle}" _at)
     if(_at EQUAL -1)
         message(FATAL_ERROR "nix/package.nix is missing required Local AI wiring: ${_needle}")
+    endif()
+endforeach()
+
+foreach(_option IN ITEMS
+        "LIGHTNING_AI_WHISPER"
+        "LIGHTNING_AI_TESSERACT"
+        "LIGHTNING_AI_LLAMA"
+        "LIGHTNING_AI_BERGAMOT")
+    string(FIND "${_package}" "cmakeBool \"${_option}\"" _at)
+    if(NOT _at EQUAL -1)
+        message(FATAL_ERROR
+            "nix/package.nix passes the tri-state ${_option} via cmakeBool, which renders TRUE/FALSE instead of ON/OFF/AUTO")
     endif()
 endforeach()
 
