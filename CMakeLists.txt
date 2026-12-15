@@ -4468,6 +4468,19 @@ if(BUILD_TESTING)
     set_tests_properties(timeline-state-flood-qml-perf PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # GUI-thread settle cost of theme/layout/font-scale/resize changes with
+    # a large timeline open. See tests/ThemeLayoutPerfQmlTest.cpp.
+    qt_add_executable(theme-layout-perf-test
+        tests/ThemeLayoutPerfQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(theme-layout-perf-test)
+    target_link_libraries(theme-layout-perf-test PRIVATE Qt6::Test)
+    add_test(NAME theme-layout-perf
+             COMMAND theme-layout-perf-test)
+    set_tests_properties(theme-layout-perf PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # Media placeholders: reserved geometry for image/video/sticker, compact
     # audio rows, the decrypting skeleton, Skeleton animation eligibility.
     qt_add_executable(media-placeholder-qml-test
