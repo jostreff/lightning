@@ -95,8 +95,12 @@ QtObject {
         property string lastOpened: ""
         property int openCalls: 0
         property int threadActivityRevision: 0
+        property int catchUpCalls: 0
+        property int threadActivityCalls: 0
         property var digest: ({ total: 0 })
-        function catchUp() { return digest }
+        function catchUp() { catchUpCalls += 1; return digest }
+        function threadActivity(scope) { threadActivityCalls += 1; return [] }
+        function refreshThreadFollowing() {}
         property string lastOpenedEvent: ""
         function openEvent(r, e, t) { lastOpenedEvent = r + "|" + e + "|" + t }
         function open(id) { lastOpened = id; openCalls += 1 }
@@ -1228,6 +1232,26 @@ private Q_SLOTS:
         QCOMPARE(f.activity->property("lastOpenedEvent").toString(),
                  QStringLiteral("!r:x|$t|$root"));
         QTRY_VERIFY(!f.panel->property("visible").toBool());
+        QVERIFY2(f.warnings.isEmpty(), qPrintable(f.warnings.join('\n')));
+    }
+
+        // Perf sweep: a closed panel must not recompute the catch-up digest
+        // or rescan thread rows on every sync burst revision bump.
+    void aClosedPanelDoesNotRecomputeDigestOrThreadRowsOnBursts()
+    {
+        Fixture f;
+        QVERIFY(make(f, false));
+        f.activity->setProperty("filter", QStringLiteral("threads"));
+        settle();
+        const int catchUps = f.activity->property("catchUpCalls").toInt();
+        const int threadRows = f.activity->property("threadActivityCalls").toInt();
+        f.activity->setProperty("threadActivityRevision", 41);
+        settle();
+        QCOMPARE(f.activity->property("catchUpCalls").toInt(), catchUps);
+        QCOMPARE(f.activity->property("threadActivityCalls").toInt(), threadRows);
+        QMetaObject::invokeMethod(f.panel, "openThreads");
+        settle();
+        QVERIFY(f.activity->property("threadActivityCalls").toInt() > threadRows);
         QVERIFY2(f.warnings.isEmpty(), qPrintable(f.warnings.join('\n')));
     }
 

@@ -37,10 +37,13 @@ Dialog {
     readonly property bool showingFollowUps: !showingUnsent && !!activity
                                             && activity.filter === "todo"
     readonly property var followUps: typeof app !== "undefined" ? app.followUps : null
+    // A closed panel must not rescan timelines on every sync burst.
+    readonly property int liveThreadRevision: opened && activity
+                                              ? activity.threadActivityRevision : 0
     readonly property var threadRows: {
         if (!showingThreads || !activity || !activity.threadActivity)
             return []
-        var revision = activity.threadActivityRevision
+        var revision = liveThreadRevision
         return activity.threadActivity(threadScope)
     }
     onShowingThreadsChanged: pointerResult = null
@@ -654,6 +657,7 @@ Dialog {
 
         CatchUpCard {
             Layout.fillWidth: true
+            live: root.opened
             activity: root.activity
             visible: hasContent && !root.showingUnsent && !!root.activity
                      && root.activity.filter === "all"

@@ -10,11 +10,13 @@ Rectangle {
     objectName: "catchUpCard"
 
     property var activity: null
+    // False while the owning panel is closed: no digest work on bursts.
+    property bool live: true
     property int maxVisibleRows: 4
     signal entryOpened()
 
     readonly property var digest: {
-        if (!activity || !activity.catchUp)
+        if (!activity || !activity.catchUp || !live)
             return ({})
         var revision = activity.threadActivityRevision + activity.count
         return activity.catchUp()
