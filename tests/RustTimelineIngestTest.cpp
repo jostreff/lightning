@@ -759,12 +759,55 @@ void RustTimelineIngestTest::pollDiffPokeCoversAppendTallyEndAndRedaction()
     const auto beforeRedact = pollFlagsOf(mirror);
     QJsonObject redacted = pollItemJson(QStringLiteral("uidQ"),
                                         QStringLiteral("$poll2"));
+    for (const QString &key : { QStringLiteral("poll_question"),
+                                QStringLiteral("poll_kind"),
+                                QStringLiteral("poll_max_selections"),
+                                QStringLiteral("poll_total_voters"),
+                                QStringLiteral("poll_ended"),
+                                QStringLiteral("poll_answers") })
+        redacted.remove(key);
+    redacted.insert(QStringLiteral("msgtype"), QStringLiteral("redacted"));
     redacted.insert(QStringLiteral("redacted"), true);
+    redacted.insert(QStringLiteral("body"), QStringLiteral(""));
     QJsonObject redactDiff = diffJson(QStringLiteral("set"));
     redactDiff.insert(QStringLiteral("index"), 1);
     redactDiff.insert(QStringLiteral("item"), redacted);
     const auto redactOutcome = applyTimelineDiff(mirror, redactDiff, kRoom);
+    QVERIFY(redactOutcome.items.first().redacted);
+    QVERIFY2(redactOutcome.items.first().type != TimelineEvent::Poll,
+             "a redacted poll serializes as a Notice, not a Poll row");
     QVERIFY(pollDiffChangesRoomPolls(beforeRedact, redactOutcome.items));
+
+    const auto hiddenItem = [](const QString &itemId, const QString &eventId,
+                               const QString &target) {
+        QJsonObject item = itemJson(itemId, eventId, QString());
+        item.insert(QStringLiteral("msgtype"), QStringLiteral("state"));
+        item.insert(QStringLiteral("state_kind"),
+                    QStringLiteral("hidden_event"));
+        item.insert(QStringLiteral("state_sentence"),
+                    QStringLiteral("unsupported_event"));
+        item.insert(QStringLiteral("state_target"), target);
+        item.insert(QStringLiteral("poll_relation"), true);
+        return item;
+    };
+    const auto appendHidden = [&](const QString &itemId, const QString &eventId,
+                                  const QString &target) {
+        const auto before = pollFlagsOf(mirror);
+        QJsonObject diff = diffJson(QStringLiteral("append"));
+        diff.insert(QStringLiteral("items"),
+                    QJsonArray{ hiddenItem(itemId, eventId, target) });
+        const auto outcome = applyTimelineDiff(mirror, diff, kRoom);
+        QCOMPARE(outcome.kind, DiffOutcome::Appended);
+        QVERIFY(outcome.items.first().pollRelation);
+        return pollDiffChangesRoomPolls(before, outcome.items);
+    };
+    QVERIFY(appendHidden(QStringLiteral("uidE1"), QStringLiteral("$end1"),
+                         QStringLiteral("m.poll.end")));
+    QVERIFY(appendHidden(QStringLiteral("uidE2"), QStringLiteral("$end2"),
+                         QStringLiteral("org.matrix.msc3381.poll.end")));
+    QVERIFY2(!appendHidden(QStringLiteral("uidR1"), QStringLiteral("$resp1"),
+                           QStringLiteral("m.poll.response")),
+             "a poll response must not poke the room polls list");
 }
 
 void RustTimelineIngestTest::parsesLocalEchoStates()

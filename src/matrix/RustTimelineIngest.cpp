@@ -554,13 +554,21 @@ bool pollDiffChangesRoomPolls(const QHash<QString, PollFlags> &before,
                               const QList<TimelineEvent> &items)
 {
     for (const TimelineEvent &item : items) {
+        const QString key = pollKey(item);
+        const auto it = before.constFind(key);
+        // A redacted poll serializes as a Notice, not a Poll row.
+        if (it != before.cend() && item.redacted && !it->redacted)
+            return true;
+        if (item.pollRelation
+            && (item.stateTarget == QLatin1String("m.poll.end")
+                || item.stateTarget
+                       == QLatin1String("org.matrix.msc3381.poll.end")))
+            return true;
         if (item.type != TimelineEvent::Poll)
             continue;
-        const auto it = before.constFind(pollKey(item));
-        if (it == before.cend() || pollKey(item).isEmpty())
+        if (it == before.cend() || key.isEmpty())
             return true;
-        if ((item.pollEnded && !it->ended)
-            || (item.redacted && !it->redacted))
+        if (item.pollEnded && !it->ended)
             return true;
     }
     return false;
