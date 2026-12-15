@@ -2771,8 +2771,11 @@ check(not evaluate(_ai_rules, {}),
 check(not evaluate(_ai_rules, {"PACKAGE_LANE": "1", "AI_RUNTIMES": "1"}),
       "build-ai-runtimes does not run in the package lane")
 check(sorted(_ai_job.get("artifacts", {}).get("paths", []))
-      == sorted(["out/ai-runtimes/", "out/ai-runtimes.closure", "out/ai-status.txt"]),
-      "build-ai-runtimes uploads the runtimes, closure and status")
+      == sorted(["out/ai-runtimes/", "out/ai-runtimes-whisper.closure.zst",
+                 "out/ai-runtimes-tesseract.closure.zst",
+                 "out/ai-runtimes-bergamot.closure.zst",
+                 "out/ai-runtimes-llama.closure.zst", "out/ai-status.txt"]),
+      "build-ai-runtimes uploads the runtimes, per-engine closures and status")
 
 if errors:
     print(f"\nPipeline config tests FAILED ({len(errors)})", file=sys.stderr)

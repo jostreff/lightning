@@ -302,20 +302,28 @@ build-ai-runtimes:
       engines="whisper tesseract llama"
       if [ "$sys" = "x86_64-linux" ]; then engines="$engines bergamot"; fi
       mkdir -p out/ai-runtimes
-      paths=""
       for engine in $engines; do
         src="$pkg/libexec/lightning/lightning-ai-$engine"
         test -x "$src"
         cp "$src" out/ai-runtimes/
-        paths="$paths $src"
+        test -x "out/ai-runtimes/lightning-ai-$engine"
+        echo "== lightning-ai-$engine"
+        nix develop -c ldd "out/ai-runtimes/lightning-ai-$engine" || true
+        timeout 5 "out/ai-runtimes/lightning-ai-$engine" </dev/null >"out/$engine-startup.stdout" 2>"out/$engine-startup.stderr" || true
+        echo "lightning-ai-$engine startup stderr:"
+        cat "out/$engine-startup.stderr"
       done
-      for engine in $engines; do test -x "out/ai-runtimes/lightning-ai-$engine"; done
-      nix-store --export $(nix-store -qR $paths | sort -u) > out/ai-runtimes.closure
-      ls -lh out/ai-runtimes.closure out/ai-runtimes
+      for engine in $engines; do
+        roots=$(nix develop -c ldd "$pkg/libexec/lightning/lightning-ai-$engine" | awk '/=> \//{p=$3} $1 ~ /^\//{p=$1} p!=""{n=split(p,a,"/"); print "/"a[2]"/"a[3]"/"a[4]; p=""}' | sort -u)
+        echo "lightning-ai-$engine closure roots: $roots"
+        nix-store --export $(nix-store -qR $roots | sort -u) | nix shell --inputs-from . nixpkgs#zstd -c zstd -19 -T0 -q -o "out/ai-runtimes-$engine.closure.zst"
+        ls -lh "out/ai-runtimes-$engine.closure.zst"
+      done
+      ls -lh out/ai-runtimes
       QT_QPA_PLATFORM=offscreen LIGHTNING_AI_RUNTIME_DIR="$PWD/out/ai-runtimes" "$pkg/bin/lightning-matrix" --ai-status > out/ai-status.txt
       cat out/ai-status.txt
       for engine in $engines; do grep -q "^engine=$engine installed=yes" out/ai-status.txt; done
   artifacts:
     when: always
-    paths: [out/ai-runtimes/, out/ai-runtimes.closure, out/ai-status.txt]
+    paths: [out/ai-runtimes/, out/ai-runtimes-whisper.closure.zst, out/ai-runtimes-tesseract.closure.zst, out/ai-runtimes-bergamot.closure.zst, out/ai-runtimes-llama.closure.zst, out/ai-status.txt]
     expire_in: 1 week
