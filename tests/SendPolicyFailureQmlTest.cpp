@@ -248,6 +248,7 @@ private Q_SLOTS:
     void nonPolicyFailuresOfferNoPolicyAction();
     void anUnclassifiedFailureStillNamesTheFailure_data();
     void anUnclassifiedFailureStillNamesTheFailure();
+    void anUnsupportedEncryptionFailureNamesItsCause();
 
 private:
     QTemporaryDir m_configHome;
@@ -657,6 +658,35 @@ void SendPolicyFailureQmlTest::anUnclassifiedFailureStillNamesTheFailure()
     auto *retry = findVisual(harness.root, QStringLiteral("retrySendLink"));
     QVERIFY2(retry && retry->isVisible(),
              "the reason must sit beside Retry, not instead of it");
+}
+
+void SendPolicyFailureQmlTest::anUnsupportedEncryptionFailureNamesItsCause()
+{
+    const QString category = QStringLiteral("unsupported_encryption");
+
+    AppController app(AppController::MockBackend, false, memoryKeyring);
+    CountingClient client;
+    TimelineModel model;
+    model.setClient(&client);
+    client.resetTimelineForTest(kRoom, { failedEvent(category, {}) }, 0);
+    model.setRoomId(kRoom);
+
+    Harness harness;
+    QVERIFY(load(app, model, failedEcho(app, category), harness));
+
+    auto *status = findVisual(harness.root, QStringLiteral("messageStatusText"));
+    QVERIFY(status && status->isVisible());
+    const QString text = status->property("text").toString();
+    QVERIFY2(text.contains(QStringLiteral("unsupported encryption")),
+             qPrintable(text));
+    QVERIFY2(!text.contains(QStringLiteral("unknown error")), qPrintable(text));
+    auto *retry = findVisual(harness.root, QStringLiteral("retrySendLink"));
+    QVERIFY2(retry && retry->isVisible(),
+             "the reason must sit beside Retry, not instead of it");
+    auto *link = findVisual(harness.root, QStringLiteral("sendPolicyActionLink"));
+    QVERIFY2(!link || !link->isVisible(),
+             "unsupported encryption is not a trust-policy action");
+    QCOMPARE(client.retried, 0);
 }
 
 QTEST_MAIN(SendPolicyFailureQmlTest)

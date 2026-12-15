@@ -1615,7 +1615,15 @@ impl TimelineRegistry {
         shrink_first: bool,
     ) {
         self.close_thread_views();
-        self.close_context();
+        // A jump can open this room's context before its live timeline.
+        let context_room = self
+            .active_context
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|ctx| ctx.room_id.clone()));
+        if context_room.as_deref() != Some(room_id.as_str()) {
+            self.close_context();
+        }
         self.close_thread_list();
         let mut closed = self.take_all_room_views();
         if let Ok(mut covers) = self.unthreaded_read_cover.lock() {
@@ -8620,6 +8628,13 @@ fn media_display_name(body: &str, filename: Option<&str>) -> String {
     }
 }
 
+fn explicit_media_filename(filename: Option<&str>) -> &str {
+    match filename {
+        Some(name) if !name.trim().is_empty() => name,
+        _ => "",
+    }
+}
+
 pub(crate) const GALLERY_MSGTYPES: [&str; 2] = ["dm.filament.gallery", "m.gallery"];
 
 pub(crate) const GALLERY_ITEM_CAP: usize = 32;
@@ -8767,7 +8782,7 @@ fn fill_message_media(
         let mut entry = json!({
             "media_key": key.clone(),
             "kind": scratch["msgtype"].clone(),
-            "filename": scratch["media_filename"].clone(),
+            "filename": media.filename.clone(),
             "thumb_available": media.thumbnail.is_some(),
         });
         for (from, to) in [
@@ -8891,7 +8906,7 @@ fn fill_message_content(
             out["msgtype"] = "image".into();
             out["body"] = content.body.clone().into();
             set_formatted_body(out, content.formatted.as_ref());
-            out["media_filename"] = filename.clone().into();
+            out["media_filename"] = explicit_media_filename(content.filename.as_deref()).into();
             if let MediaSource::Plain(mxc) = &content.source {
                 out["media_mxc"] = mxc.to_string().into();
             }
@@ -8928,7 +8943,7 @@ fn fill_message_content(
             out["body"] = content.body.clone().into();
             set_formatted_body(out, content.formatted.as_ref());
             let filename = media_display_name(&content.body, content.filename.as_deref());
-            out["media_filename"] = filename.clone().into();
+            out["media_filename"] = explicit_media_filename(content.filename.as_deref()).into();
             if let MediaSource::Plain(mxc) = &content.source {
                 out["media_mxc"] = mxc.to_string().into();
             }
@@ -8957,7 +8972,7 @@ fn fill_message_content(
             out["msgtype"] = "audio".into();
             out["body"] = content.body.clone().into();
             set_formatted_body(out, content.formatted.as_ref());
-            out["media_filename"] = filename.clone().into();
+            out["media_filename"] = explicit_media_filename(content.filename.as_deref()).into();
             if let MediaSource::Plain(mxc) = &content.source {
                 out["media_mxc"] = mxc.to_string().into();
             }
@@ -9004,7 +9019,7 @@ fn fill_message_content(
             out["msgtype"] = "video".into();
             out["body"] = content.body.clone().into();
             set_formatted_body(out, content.formatted.as_ref());
-            out["media_filename"] = filename.clone().into();
+            out["media_filename"] = explicit_media_filename(content.filename.as_deref()).into();
             if let MediaSource::Plain(mxc) = &content.source {
                 out["media_mxc"] = mxc.to_string().into();
             }
@@ -10368,6 +10383,29 @@ mod tests {
             false,
         );
         assert_eq!(failure.category, "cross_signing_missing");
+        assert!(failure.users.is_empty());
+    }
+
+    #[test]
+    fn send_refusal_unsupported_algorithm_keeps_its_cause_on_the_timeline() {
+        use matrix_sdk_base::crypto::{EventError, OlmError};
+
+        let olm = matrix_sdk::Error::OlmError(Box::new(OlmError::EventError(
+            EventError::UnsupportedAlgorithm,
+        )));
+        let failure = send_failure(&olm, false);
+        assert_eq!(failure.category, "unsupported_encryption");
+        assert!(failure.users.is_empty());
+
+        let failure = send_failure(
+            &queue_failure(matrix_sdk::QueueWedgeError::GenericApiError {
+                msg: "Other unrecoverable error: the Encrypted message has been \
+                      encrypted with a unsupported algorithm."
+                    .to_owned(),
+            }),
+            false,
+        );
+        assert_eq!(failure.category, "unsupported_encryption");
         assert!(failure.users.is_empty());
     }
 
@@ -12852,6 +12890,34 @@ mod gallery_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_filename_less_media_caption_carries_no_media_filename() {
+        for kind in ["m.image", "m.video", "m.audio", "m.file"] {
+            let wire = json!({
+                "msgtype": kind,
+                "body": "t104 single caption here",
+                "url": "mxc://x/y",
+            });
+            let msgtype: MessageType = serde_json::from_value(wire).unwrap();
+            let mut out = json!({});
+            let _ = fill_message_content(&mut out, &msgtype);
+            assert_eq!(out["body"], "t104 single caption here", "{kind}");
+            assert_eq!(out["media_filename"], "", "{kind}");
+        }
+
+        let wire = json!({
+            "msgtype": "m.image",
+            "body": "photo.png",
+            "filename": "photo.png",
+            "url": "mxc://x/y",
+        });
+        let msgtype: MessageType = serde_json::from_value(wire).unwrap();
+        let mut out = json!({});
+        let _ = fill_message_content(&mut out, &msgtype);
+        assert_eq!(out["body"], "photo.png");
+        assert_eq!(out["media_filename"], "photo.png");
     }
 
     #[test]
@@ -16724,6 +16790,30 @@ mod context_utd_tests {
         }
     }
 
+    fn queued_types(events: &EventQueueRef) -> Vec<String> {
+        let guard = events.lock().unwrap();
+        guard
+            .iter()
+            .filter_map(|raw| serde_json::from_str::<Value>(raw).ok())
+            .filter_map(|value| value["type"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    async fn wait_for_context_reset(events: &EventQueueRef) {
+        let deadline = Instant::now() + Duration::from_secs(12);
+        loop {
+            if queued_types(events).iter().any(|kind| kind == "context_reset") {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no context_reset; saw {:?}",
+                queued_types(events)
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     async fn session_requests(server: &MatrixMockServer) -> Vec<String> {
         server
             .server()
@@ -16885,6 +16975,48 @@ mod context_utd_tests {
             assert!(
                 !fetched.iter().any(|session| session == "s-a"),
                 "a closed context fetched its key: {fetched:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn opening_the_live_timeline_keeps_a_context_for_that_room() {
+        let runtime = runtime();
+        runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = test_client(&server).await;
+            let event = encrypted("$ctx-a:localhost", "s-a", 1_700_000_000_000);
+            sync_room(&client, std::slice::from_ref(&event)).await;
+            mount_context(&server, &event).await;
+
+            let events = queue();
+            let registry = Arc::new(TimelineRegistry::new(events.clone()));
+            registry.open_context(
+                &runtime,
+                client.clone(),
+                ROOM.to_owned(),
+                "$ctx-a:localhost".to_owned(),
+            );
+            wait_for_context_reset(&events).await;
+
+            registry.open_room(&runtime, client.clone(), ROOM.to_owned());
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let types = queued_types(&events);
+            assert!(
+                !types.iter().any(|kind| kind == "context_closed"),
+                "opening the live timeline closed the room's context: {types:?}"
+            );
+            let still_open = {
+                let guard = registry.active_context.lock().unwrap();
+                guard.as_ref().map(|ctx| ctx.room_id.clone())
+            };
+            assert_eq!(still_open.as_deref(), Some(ROOM));
+
+            registry.open_room(&runtime, client.clone(), "!other:localhost".to_owned());
+            let types = queued_types(&events);
+            assert!(
+                types.iter().any(|kind| kind == "context_closed"),
+                "opening another room kept the context: {types:?}"
             );
         });
     }

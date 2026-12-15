@@ -745,14 +745,21 @@ trait SqliteConnectionStateStoreExt {
 
 impl SqliteConnectionStateStoreExt for rusqlite::Connection {
     fn set_kv_blob(&self, key: &[u8], value: &[u8]) -> rusqlite::Result<()> {
-        self.execute("INSERT OR REPLACE INTO kv_blob VALUES (?, ?)", (key, value))?;
+        self.execute(
+            "INSERT INTO kv_blob VALUES (?, ?) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value \
+             WHERE kv_blob.value IS NOT excluded.value",
+            (key, value),
+        )?;
         Ok(())
     }
 
     fn set_global_account_data(&self, event_type: &[u8], data: &[u8]) -> rusqlite::Result<()> {
         self.prepare_cached(
-            "INSERT OR REPLACE INTO global_account_data (event_type, data)
-             VALUES (?, ?)",
+            "INSERT INTO global_account_data (event_type, data)
+             VALUES (?, ?)
+             ON CONFLICT (event_type) DO UPDATE SET data = excluded.data
+             WHERE global_account_data.data IS NOT excluded.data",
         )?
         .execute((event_type, data))?;
         Ok(())
@@ -765,8 +772,10 @@ impl SqliteConnectionStateStoreExt for rusqlite::Connection {
         data: &[u8],
     ) -> rusqlite::Result<()> {
         self.prepare_cached(
-            "INSERT OR REPLACE INTO room_account_data (room_id, event_type, data)
-             VALUES (?, ?, ?)",
+            "INSERT INTO room_account_data (room_id, event_type, data)
+             VALUES (?, ?, ?)
+             ON CONFLICT (room_id, event_type) DO UPDATE SET data = excluded.data
+             WHERE room_account_data.data IS NOT excluded.data",
         )?
         .execute((room_id, event_type, data))?;
         Ok(())
@@ -783,8 +792,12 @@ impl SqliteConnectionStateStoreExt for rusqlite::Connection {
 
     fn set_room_info(&self, room_id: &[u8], state: &[u8], data: &[u8]) -> rusqlite::Result<()> {
         self.prepare_cached(
-            "INSERT OR REPLACE INTO room_info (room_id, state, data)
-             VALUES (?, ?, ?)",
+            "INSERT INTO room_info (room_id, state, data)
+             VALUES (?, ?, ?)
+             ON CONFLICT (room_id) DO UPDATE
+             SET state = excluded.state, data = excluded.data
+             WHERE room_info.state IS NOT excluded.state
+                OR room_info.data IS NOT excluded.data",
         )?
         .execute((room_id, state, data))?;
         Ok(())
@@ -811,9 +824,15 @@ impl SqliteConnectionStateStoreExt for rusqlite::Connection {
         data: &[u8],
     ) -> rusqlite::Result<()> {
         self.prepare_cached(
-            "INSERT OR REPLACE
+            "INSERT
              INTO state_event (room_id, event_type, state_key, stripped, event_id, data)
-             VALUES (?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT (room_id, event_type, state_key) DO UPDATE
+             SET stripped = excluded.stripped, event_id = excluded.event_id,
+                 data = excluded.data
+             WHERE state_event.stripped IS NOT excluded.stripped
+                OR state_event.event_id IS NOT excluded.event_id
+                OR state_event.data IS NOT excluded.data",
         )?
         .execute((room_id, event_type, state_key, stripped, event_id, data))?;
         Ok(())
@@ -861,9 +880,15 @@ impl SqliteConnectionStateStoreExt for rusqlite::Connection {
         data: &[u8],
     ) -> rusqlite::Result<()> {
         self.prepare_cached(
-            "INSERT OR REPLACE
+            "INSERT
              INTO member (room_id, user_id, membership, stripped, data)
-             VALUES (?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (room_id, user_id) DO UPDATE
+             SET membership = excluded.membership, stripped = excluded.stripped,
+                 data = excluded.data
+             WHERE member.membership IS NOT excluded.membership
+                OR member.stripped IS NOT excluded.stripped
+                OR member.data IS NOT excluded.data",
         )?
         .execute((room_id, user_id, membership, stripped, data))?;
         Ok(())
@@ -885,9 +910,11 @@ impl SqliteConnectionStateStoreExt for rusqlite::Connection {
 
     fn set_profile(&self, room_id: &[u8], user_id: &[u8], data: &[u8]) -> rusqlite::Result<()> {
         self.prepare_cached(
-            "INSERT OR REPLACE
+            "INSERT
              INTO profile (room_id, user_id, data)
-             VALUES (?, ?, ?)",
+             VALUES (?, ?, ?)
+             ON CONFLICT (room_id, user_id) DO UPDATE SET data = excluded.data
+             WHERE profile.data IS NOT excluded.data",
         )?
         .execute((room_id, user_id, data))?;
         Ok(())
@@ -914,9 +941,13 @@ impl SqliteConnectionStateStoreExt for rusqlite::Connection {
         data: &[u8],
     ) -> rusqlite::Result<()> {
         self.prepare_cached(
-            "INSERT OR REPLACE
+            "INSERT
              INTO receipt (room_id, user_id, receipt_type, thread, event_id, data)
-             VALUES (?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT (room_id, user_id, receipt_type, thread) DO UPDATE
+             SET event_id = excluded.event_id, data = excluded.data
+             WHERE receipt.event_id IS NOT excluded.event_id
+                OR receipt.data IS NOT excluded.data",
         )?
         .execute((room_id, user_id, receipt_type, thread, event_id, data))?;
         Ok(())
@@ -929,9 +960,11 @@ impl SqliteConnectionStateStoreExt for rusqlite::Connection {
 
     fn set_display_name(&self, room_id: &[u8], name: &[u8], data: &[u8]) -> rusqlite::Result<()> {
         self.prepare_cached(
-            "INSERT OR REPLACE
+            "INSERT
              INTO display_name (room_id, name, data)
-             VALUES (?, ?, ?)",
+             VALUES (?, ?, ?)
+             ON CONFLICT (room_id, name) DO UPDATE SET data = excluded.data
+             WHERE display_name.data IS NOT excluded.data",
         )?
         .execute((room_id, name, data))?;
         Ok(())
@@ -1693,7 +1726,9 @@ impl StateStore for SqliteStateStore {
 
                             let serialized = this.serialize_json(&profile)?;
                             txn.prepare_cached(
-                                "INSERT OR REPLACE INTO global_profiles (user_id, profile_data) VALUES (?, ?)",
+                                "INSERT INTO global_profiles (user_id, profile_data) VALUES (?, ?) \
+                                 ON CONFLICT (user_id) DO UPDATE SET profile_data = excluded.profile_data \
+                                 WHERE global_profiles.profile_data IS NOT excluded.profile_data",
                             )?
                             .execute((&user_id, serialized))?;
 
@@ -1721,7 +1756,9 @@ impl StateStore for SqliteStateStore {
                     let user_id = this.encode_key(keys::GLOBAL_PROFILES, &user_id);
                     let created_at_ts: u64 = created_at.0.into();
                     txn.prepare_cached(
-                        "INSERT OR REPLACE INTO unavailable_global_profiles (user_id, created_at) VALUES (?, ?)",
+                        "INSERT INTO unavailable_global_profiles (user_id, created_at) VALUES (?, ?) \
+                         ON CONFLICT (user_id) DO UPDATE SET created_at = excluded.created_at \
+                         WHERE unavailable_global_profiles.created_at IS NOT excluded.created_at",
                     )?
                     .execute((&user_id, created_at_ts))?;
                 }

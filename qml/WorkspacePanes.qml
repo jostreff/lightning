@@ -59,6 +59,13 @@ Item {
         }
         return false
     }
+    function switchToPane(paneId) {
+        app.panes.focusPane(paneId)
+        Qt.callLater(() => {
+            if (app.panes.focusedPaneId === paneId)
+                focusPaneComposer(paneId)
+        })
+    }
     function focusNextPane() {
         if (!app.panes.focusNextPane())
             return false
@@ -210,7 +217,9 @@ Item {
 
                 focus: slot.focused
                 SplitView.fillWidth: slot.index === 0
-                SplitView.minimumWidth: AppTheme.scaled(320)
+                // The scaled floor must not exceed the split, or the slot overflows the window.
+                SplitView.minimumWidth: Math.min(AppTheme.scaled(320),
+                                                  Math.max(1, paneSplit.width))
                 readonly property real preferredPaneWidth:
                     Math.max(SplitView.minimumWidth,
                              size * Math.max(1, paneSplit.width))
@@ -222,7 +231,7 @@ Item {
                     paneItem && paneItem.currentRoomTitle
                         ? paneItem.currentRoomTitle : qsTr("Room")
 
-                onActiveFocusChanged: if (activeFocus && slot.pane) {
+                onActiveFocusChanged: if (activeFocus && slot.visible && slot.pane) {
                     app.panes.focusPane(slot.paneId)
                     if (slot.pane.availability === ConversationPane.Unavailable)
                         paneItem.focusComposer()
@@ -245,7 +254,7 @@ Item {
                     acceptedButtons: Qt.AllButtons
                     gesturePolicy: TapHandler.DragThreshold
                     grabPermissions: PointerHandler.ApprovesTakeOverByAnything
-                    onTapped: app.panes.focusPane(slot.paneId)
+                    onTapped: if (slot.visible) app.panes.focusPane(slot.paneId)
                 }
 
                 TimelinePane {
@@ -256,6 +265,8 @@ Item {
                     narrowPaneSwitcher: root.narrowPanes
                     onReplacePaneRequested:
                         (paneId) => root.replacePaneRequested(paneId)
+                    onPaneSwitchRequested:
+                        (paneId) => root.switchToPane(paneId)
                     onNewConversationRequested:
                         (mode, options) => root.newConversationRequested(mode, options)
                     onSearchAllRoomsRequested:

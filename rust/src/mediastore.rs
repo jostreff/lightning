@@ -2141,17 +2141,27 @@ mod tests {
     use matrix_sdk_base::crypto::store::CryptoStore;
     use matrix_sdk_base::media::store::{IgnoreMediaRetentionPolicy, MediaStore};
 
+    fn unique_scratch(prefix: &str, tag: &str) -> PathBuf {
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let stamp = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "lightning-{prefix}-{tag}-{}-{n}-{stamp}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("test store dir");
+        path
+    }
+
     struct Store(PathBuf);
 
     impl Store {
         fn new(tag: &str) -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "lightning-mediastore-{tag}-{}",
-                std::process::id()
-            ));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).expect("test store dir");
-            Store(path)
+            Store(unique_scratch("mediastore", tag))
         }
     }
 
@@ -3878,11 +3888,7 @@ mod tests {
             return;
         }
         fn scratch(tag: &str) -> PathBuf {
-            let path = std::env::temp_dir()
-                .join(format!("lightning-verify-{tag}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).unwrap();
-            path
+            unique_scratch("verify", tag)
         }
         async fn close_client(client: &matrix_sdk::Client) {
             client.state_store().close().await.unwrap();
@@ -4378,11 +4384,7 @@ mod tests {
             return;
         }
         fn scratch(tag: &str) -> PathBuf {
-            let path =
-                std::env::temp_dir().join(format!("lightning-rehearse-{tag}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).unwrap();
-            path
+            unique_scratch("rehearse", tag)
         }
         async fn close_client(client: &matrix_sdk::Client) {
             client.state_store().close().await.unwrap();
@@ -4549,6 +4551,8 @@ mod tests {
             .await
             .unwrap();
         let after = capture_expectations(&restored, &[room_id]).await.unwrap();
+        close_client(&restored).await;
+        drop(restored);
         assert_eq!(after.user_id, expected.user_id);
         assert_eq!(after.device_id, expected.device_id);
         assert_eq!(after.cross_signing_complete, expected.cross_signing_complete);
@@ -4556,8 +4560,6 @@ mod tests {
         assert_eq!(after.tracked_session_fingerprints, expected.tracked_session_fingerprints);
         assert_eq!(after.queue_transactions, expected.queue_transactions);
         assert_eq!(after.media_digests, expected.media_digests);
-        close_client(&restored).await;
-        drop(restored);
 
         let rels: Vec<String> = report.items.iter().map(|item| item.rel.clone()).collect();
         let cleanup =

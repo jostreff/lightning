@@ -93,16 +93,17 @@ bool ForwardController::snapshotHasTextSpoiler(const QVariantMap &snapshot)
                          Qt::CaseInsensitive);
 }
 
-// The body is a caption only when it differs from the file name, as the
-// timeline row decides. A legacy reply fallback is not part of the caption.
+// The body is a caption when there is no file name or it differs from it;
+// a legacy reply fallback is not part of the caption.
 QString ForwardController::mediaCaption(const QVariantMap &snapshot)
 {
     const QString body = matrix::preview::stripReplyFallback(
         snapshot.value(QStringLiteral("body")).toString()).trimmed();
     const QString name =
         snapshot.value(QStringLiteral("mediaFilename")).toString().trimmed();
-    if (body.isEmpty() || name.isEmpty()
-        || body.compare(name, Qt::CaseInsensitive) == 0)
+    if (body.isEmpty()
+        || (!name.isEmpty()
+            && body.compare(name, Qt::CaseInsensitive) == 0))
         return {};
     return body;
 }

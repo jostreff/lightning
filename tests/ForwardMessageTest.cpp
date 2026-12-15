@@ -1141,6 +1141,17 @@ private Q_SLOTS:
         client.succeed(client.fetches.last().opId, realGifBytes());
         QCOMPARE(client.attachmentSends.size(), 2);
         QVERIFY(client.attachmentSends.last().caption.isEmpty());
+
+        QVariantMap filenameLess =
+            mediaSnapshot(QStringLiteral("$mediaZ"), QString{});
+        filenameLess.insert(QStringLiteral("body"),
+                            QStringLiteral("look at this"));
+        fwd.begin(kRoomA, kEventA, filenameLess);
+        fwd.forwardTo(kRoomB);
+        client.succeed(client.fetches.last().opId, realGifBytes());
+        QCOMPARE(client.attachmentSends.size(), 3);
+        QCOMPARE(client.attachmentSends.last().caption,
+                 QStringLiteral("look at this"));
     }
 
     void aReplyFallbackIsNotForwardedAsTheCaption()

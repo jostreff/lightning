@@ -50,6 +50,7 @@ QString sendErrorCategory(const QString &raw)
         QStringLiteral("verified_identity_changed"),
         QStringLiteral("verified_user_unsigned_device"),
         QStringLiteral("cross_verification_required"),
+        QStringLiteral("unsupported_encryption"),
         QStringLiteral("unknown"),
     };
     if (raw.isEmpty() || kFixed.contains(raw))
@@ -127,8 +128,8 @@ QString sharedPlaybackKindForEvent(const TimelineEvent &event, QString *reason)
             return QStringLiteral("audio");
         if (mimetype.startsWith(QLatin1String("video/")))
             return QStringLiteral("video");
-        const QString bySuffix =
-            sharedPlaybackKindFromSuffix(event.mediaFilename);
+        const QString bySuffix = sharedPlaybackKindFromSuffix(
+            event.mediaFilename.isEmpty() ? event.body : event.mediaFilename);
         if (!bySuffix.isEmpty())
             return bySuffix;
         if (reason)
@@ -447,8 +448,9 @@ bool TimelineModel::imageGridEligible(const TimelineEvent &e) const
         return false;
     const QString body = e.body.trimmed();
     const QString name = e.mediaFilename.trimmed();
-    return body.isEmpty() || name.isEmpty()
-        || body.compare(name, Qt::CaseInsensitive) == 0;
+    return body.isEmpty()
+        || (!name.isEmpty()
+            && body.compare(name, Qt::CaseInsensitive) == 0);
 }
 
 bool TimelineModel::imageGridJoins(const TimelineEvent &previous,
@@ -3540,8 +3542,9 @@ QVariantMap TimelineModel::layoutMetadataAt(int row) const
         || e.type == TimelineEvent::Audio
         || e.type == TimelineEvent::Sticker;
     const bool hasCaption = !e.redacted && isMediaRow
-        && !body.isEmpty() && !filename.isEmpty()
-        && body.compare(filename, Qt::CaseInsensitive) != 0;
+        && e.type != TimelineEvent::Sticker && !body.isEmpty()
+        && (filename.isEmpty()
+            || body.compare(filename, Qt::CaseInsensitive) != 0);
 
     QVariantMap metadata;
     metadata.insert(QStringLiteral("rowKind"), rowKind);
@@ -3669,8 +3672,9 @@ QString TimelineModel::copyTextForEvent(const QString &eventId) const
     if (isMedia) {
         const QString body = event->body.trimmed();
         const QString filename = event->mediaFilename.trimmed();
-        if (body.isEmpty() || filename.isEmpty()
-            || body.compare(filename, Qt::CaseInsensitive) == 0)
+        if (body.isEmpty()
+            || (!filename.isEmpty()
+                && body.compare(filename, Qt::CaseInsensitive) == 0))
             return {};
     }
     if (!m_spoilersRevealed.contains(eventId)

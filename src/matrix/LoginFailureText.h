@@ -144,6 +144,18 @@ inline QString passwordText(const QString &reason, const QString &message)
         && message.contains(QLatin1String("network route unavailable")))
         return proxyText(QStringLiteral("route_unavailable"));
     if (reason == QLatin1String("client_build_failed")
+        && (message.contains(QLatin1String("protected storage cannot be opened"))
+            || message.contains(QLatin1String("store key was not delivered"))))
+        return QCoreApplication::translate(
+            "RustSdkMatrixClient",
+            "Your sign-in details were not the problem: this account's "
+            "protected local storage could not be opened because its store "
+            "key was not delivered. Protected storage needs a secure "
+            "credential store (or an unlocked passphrase vault); turn off "
+            "\u201CProtect storage for new accounts\u201D in Settings \u203A Labs, "
+            "or sign in where a secure credential store is available, then "
+            "try again.");
+    if (reason == QLatin1String("client_build_failed")
         && (message.contains(QLatin1String("error sending request"))
             || message.contains(QLatin1String(".well-known"))))
         return QCoreApplication::translate(

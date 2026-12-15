@@ -77,6 +77,10 @@ const char *describe(ResolutionState state);
 Resolution read(SecretStore *store, const AccountBinding &account,
                 StoreKeyKind kind);
 
+// Whether `store` could create and keep a new key now; the preconditions
+// resolve() applies, stated once so a sign-in can refuse before it starts.
+bool canCustodyNewKeys(SecretStore *store);
+
 // Read under `account`; only on a confirmed miss, read under `alternate` and,
 // when that key is present, store it under `account` and verify the read-back
 // before dropping the alternate copy. Any other state is returned untouched:

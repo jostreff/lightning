@@ -604,6 +604,12 @@ void SettingsManager::flushPendingWrites()
     m_store->sync();
 }
 
+void SettingsManager::scheduleFlush()
+{
+    if (!m_writesHeld)
+        m_flushTimer.start();
+}
+
 void SettingsManager::holdWritesWhileDragging(bool held)
 {
     if (held == m_writesHeld)
@@ -624,7 +630,7 @@ bool SettingsManager::eventFilter(QObject *watched, QEvent *event)
         // QSettings keeps the change pending (and posts no further request)
         // until the timer's sync() clears it.
         // Held while a slider is being dragged: the release writes once.
-        if (!m_writesHeld && !m_flushTimer.isActive())
+        if (!m_writesHeld)
             m_flushTimer.start();
         return true;
     }
@@ -968,7 +974,7 @@ void SettingsManager::setLastOpenedRoom(const QString &userId,
         m_store->remove(key);
     else
         m_store->setValue(key, roomId);
-    m_store->sync();
+    scheduleFlush();
 }
 
 QString SettingsManager::pollCloseSchedule(const QString &userId) const
@@ -1109,7 +1115,7 @@ void SettingsManager::setLastOpenedRoomInScope(const QString &userId,
         m_store->remove(key);
     else
         m_store->setValue(key, rooms);
-    m_store->sync();
+    scheduleFlush();
 }
 
 QVariantMap SettingsManager::accountRecord(const QString &userId) const

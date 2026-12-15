@@ -150,6 +150,7 @@ private Q_SLOTS:
     void init();
     void aParticipantVolumeIsWrittenOnceWhenTheSliderIsReleased();
     void writesAreGatheredIntoOneThrottledFlush();
+    void rapidRoomSwitchesDoNotRewriteTheSettingsFilePerSwitch();
     void aPendingWriteReachesTheDiskOnDestruction();
     void anUnchangedValueDoesNotDirtyTheSettingsFile();
     void aWindowsDeviceIdSurvivesBeingStored();
@@ -362,6 +363,36 @@ void SettingsSessionTest::writesAreGatheredIntoOneThrottledFlush()
     QVERIFY(!settingsFileBytes(path).contains("roomListWidth=3"));
 
     QTRY_VERIFY_WITH_TIMEOUT(settingsFileBytes(path).contains("roomListWidth=320"),
+                             SettingsManager::kFlushDelayMs * 5);
+    QVERIFY(!settings.hasUnflushedWrites());
+}
+
+void SettingsSessionTest::rapidRoomSwitchesDoNotRewriteTheSettingsFilePerSwitch()
+{
+    FakeSecretStore secrets;
+    SettingsManager settings;
+    settings.setSecretStore(&secrets);
+    const QString me = QStringLiteral("@alice:matrix.example");
+    settings.saveSession(QStringLiteral("https://matrix.example"), me,
+                         QStringLiteral("ALICEDEVICE"),
+                         QStringLiteral("alice-token-fixture"));
+    settle(settings);
+    const QString path = QSettings().fileName();
+
+    const QString first = QStringLiteral("!burst-first:x");
+    const QString last = QStringLiteral("!burst-final:x");
+    for (int step = 0; step < 40; ++step) {
+        const QString room = step % 2 == 0 ? first : last;
+        settings.setLastOpenedRoom(me, room);
+        settings.setLastOpenedRoomInScope(me, QString(), room);
+        QCoreApplication::processEvents();
+    }
+    QCOMPARE(settings.lastOpenedRoom(me), last);
+    QVERIFY(settings.hasUnflushedWrites());
+    QVERIFY2(!settingsFileBytes(path).contains("burst-final"),
+             "the settings file was rewritten during a burst of room switches");
+
+    QTRY_VERIFY_WITH_TIMEOUT(settingsFileBytes(path).contains("burst-final"),
                              SettingsManager::kFlushDelayMs * 5);
     QVERIFY(!settings.hasUnflushedWrites());
 }

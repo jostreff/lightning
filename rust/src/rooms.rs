@@ -114,14 +114,19 @@ fn refusal_users(users: impl IntoIterator<Item = OwnedUserId>) -> Vec<String> {
     users
 }
 
-/// Match only the SDK's typed encryption-policy refusals. The send queue
+/// Match only the SDK's typed local encryption refusals. The send queue
 /// flattens the two cross-signing causes into `CrossVerificationRequired`, so
 /// that persisted wedge stays ambiguous rather than being re-derived later.
 pub(crate) fn send_policy_refusal(err: &matrix_sdk::Error) -> Option<SendPolicyRefusal> {
-    use matrix_sdk_base::crypto::{OlmError, SessionRecipientCollectionError};
+    use matrix_sdk_base::crypto::{
+        EventError, MegolmError, OlmError, SessionRecipientCollectionError,
+    };
 
     let typed = match err {
         matrix_sdk::Error::OlmError(error) => match &**error {
+            OlmError::EventError(EventError::UnsupportedAlgorithm) => {
+                Some(("unsupported_encryption", Vec::new()))
+            }
             OlmError::SessionRecipientCollectionError(error) => Some(match error {
                 SessionRecipientCollectionError::CrossSigningNotSetup => {
                     ("cross_signing_missing", Vec::new())
@@ -138,6 +143,12 @@ pub(crate) fn send_policy_refusal(err: &matrix_sdk::Error) -> Option<SendPolicyR
                     refusal_users(devices.keys().cloned()),
                 ),
             }),
+            _ => None,
+        },
+        matrix_sdk::Error::MegolmError(error) => match &**error {
+            MegolmError::EventError(EventError::UnsupportedAlgorithm) => {
+                Some(("unsupported_encryption", Vec::new()))
+            }
             _ => None,
         },
         matrix_sdk::Error::SendQueueWedgeError(wedge) => match &**wedge {
@@ -197,6 +208,9 @@ fn rebuilt_refusal_category(text: &str) -> Option<&'static str> {
         "one or more verified users have unsigned devices" => "verified_user_unsigned_device",
         "one or more users that were verified have changed their identity" => {
             "verified_identity_changed"
+        }
+        "the Encrypted message has been encrypted with a unsupported algorithm." => {
+            "unsupported_encryption"
         }
         _ => return None,
     })
@@ -8259,6 +8273,42 @@ mod tests {
             .expect("a flattened wedge keeps its policy cause");
         assert!(refusal.users.is_empty());
         assert!(!refusal.category.contains("Own verification"));
+    }
+
+    #[test]
+    fn send_refusal_maps_unsupported_algorithm_in_session_and_rebuilt() {
+        use matrix_sdk_base::crypto::{EventError, MegolmError, OlmError};
+
+        let olm = matrix_sdk::Error::OlmError(Box::new(OlmError::EventError(
+            EventError::UnsupportedAlgorithm,
+        )));
+        assert_eq!(classify_send_error(&olm), "unsupported_encryption");
+        assert_eq!(
+            olm.to_string(),
+            "the Encrypted message has been encrypted with a unsupported algorithm."
+        );
+
+        let megolm = matrix_sdk::Error::MegolmError(Box::new(MegolmError::EventError(
+            EventError::UnsupportedAlgorithm,
+        )));
+        assert_eq!(classify_send_error(&megolm), "unsupported_encryption");
+
+        let rebuilt = |msg: &str| {
+            send_refusal_error(matrix_sdk::QueueWedgeError::GenericApiError {
+                msg: msg.to_owned(),
+            })
+        };
+        let msg = "the Encrypted message has been encrypted with a unsupported algorithm.";
+        assert_eq!(classify_send_error(&rebuilt(msg)), "unsupported_encryption");
+        assert_eq!(
+            classify_send_error(&rebuilt(&format!("Other unrecoverable error: {msg}"))),
+            "unsupported_encryption"
+        );
+        let refusal = send_policy_refusal(&rebuilt(msg))
+            .expect("a rebuilt unsupported-algorithm wedge keeps its cause");
+        assert_eq!(refusal.category, "unsupported_encryption");
+        assert!(refusal.users.is_empty());
+        assert!(!refusal.category.contains("algorithm."));
     }
 
     #[test]

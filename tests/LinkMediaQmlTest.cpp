@@ -806,6 +806,125 @@ ApplicationWindow {
         QCOMPARE(fake.requestedUrls.size(), 1);
         previews->setClient(nullptr);
     }
+
+    void theViewerShowsAnMxcLinkImageWithoutAFailureState()
+    {
+        const QString mxcUrl = QStringLiteral("mxc://gui.pilot/abc123XYZ");
+        FakePreviewClient fake;
+        AppController controller(AppController::MockBackend);
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        mock->setSupportsMediaBridgeForTest(true);
+        const auto restoreMock = qScopeGuard(
+            [mock] { mock->setSupportsMediaBridgeForTest(false); });
+        const QByteArray pngBytes = QByteArray::fromBase64(
+            QStringView(pngDataUrl()).mid(pngDataUrl().indexOf(QLatin1Char(',')) + 1)
+                .toLatin1());
+        QVERIFY(!pngBytes.isEmpty());
+        mock->setAvatarBytesForTest(mxcUrl, pngBytes, QStringLiteral("image/png"));
+        controller.settings()->setGifAutoplay(0);
+        LinkPreviewController *previews = controller.linkPreviews();
+        usePreviews(controller, fake);
+        const QVariantMap row = previews->previewForEvent(
+            kRoomId, QStringLiteral("$mxc-viewer"),
+            QStringLiteral("t11 link mxc image %1").arg(mxcUrl), false);
+        QCOMPARE(row.value(QStringLiteral("state")).toString(),
+                 QStringLiteral("loaded"));
+        QCOMPARE(fake.requestedUrls, QStringList{});
+        const QString key = LinkPreviewController::mediaKeyForUrl(mxcUrl);
+        const QString cacheKey = QStringLiteral("full:") + key;
+
+        QSignalSpy failed(controller.mediaBridge(),
+                          &MediaBridge::mediaFetchFailed);
+
+        QQmlEngine engine;
+        engine.addImageProvider(QStringLiteral("lightning-media"),
+                                new MediaImageProvider(controller.mediaBridge()));
+        engine.rootContext()->setContextProperty(QStringLiteral("app"), &controller);
+        QQmlComponent component(&engine);
+        component.setData(R"QML(
+import QtQuick
+import QtQuick.Controls
+import MatrixClient
+ApplicationWindow {
+    width: 900; height: 700; visible: true
+    ImageViewerOverlay { id: viewer }
+    function openFor(key) { viewer.openFor(key, "") }
+    function findNamed(item, name) {
+        if (!item) return null
+        if (item.objectName === name) return item
+        for (var i = 0; i < item.children.length; ++i) {
+            var hit = findNamed(item.children[i], name)
+            if (hit) return hit
+        }
+        return null
+    }
+    function named(name) {
+        var hit = findNamed(viewer.contentItem, name)
+        return hit ? hit : findNamed(viewer.background, name)
+    }
+    function staticSource() {
+        var i = named("viewerStaticImage"); return i ? i.source.toString() : ""
+    }
+    function staticReady() {
+        var i = named("viewerStaticImage"); return i ? i.status === Image.Ready : false
+    }
+    function subtitle() { var l = named("viewerSubtitle"); return l ? l.text : "" }
+    function browserOffered() {
+        var b = named("viewerOpenInBrowserButton"); return b ? b.visible : false
+    }
+    function linkUrl() { return viewer.currentLinkUrl }
+    function errorShown() {
+        var e = named("viewerErrorState"); return e ? e.visible : false
+    }
+    function bridgeFailed() { return viewer.bridgeFailed }
+}
+)QML",
+                          QUrl(QStringLiteral("mxclinkviewerscene.qml")));
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto call = [&root](const char *name) {
+            QVariant out;
+            QMetaObject::invokeMethod(root.get(), name, Q_RETURN_ARG(QVariant, out));
+            return out;
+        };
+        auto sawInvalidGifProbe = [&failed, &cacheKey] {
+            for (const QList<QVariant> &args : failed) {
+                if (args.at(0).toString() == cacheKey
+                    && args.at(1).toString() == QLatin1String("invalid_gif"))
+                    return true;
+            }
+            return false;
+        };
+
+        QMetaObject::invokeMethod(root.get(), "openFor", Q_ARG(QVariant, key));
+        QCOMPARE(call("linkUrl").toString(), mxcUrl);
+        QTRY_VERIFY(call("staticReady").toBool());
+        QVERIFY2(sawInvalidGifProbe(),
+                 "the viewer's animation probe never refused these PNG bytes, "
+                 "so the failure state below was never at risk");
+        QVERIFY2(call("staticSource").toString()
+                     .startsWith(QStringLiteral("image://lightning-media/")),
+                 qPrintable(call("staticSource").toString()));
+        QCOMPARE(call("subtitle").toString(), QStringLiteral("gui.pilot"));
+        QVERIFY(!call("browserOffered").toBool());
+        QVERIFY2(!call("bridgeFailed").toBool(),
+                 "a refused animation probe marked the loaded PNG failed");
+        QVERIFY2(!call("errorShown").toBool(),
+                 "the loaded mxc image sits under the could-not-be-loaded state");
+
+        // Retry/reopen on the cached bytes: the probe refuses synchronously.
+        QMetaObject::invokeMethod(root.get(), "openFor", Q_ARG(QVariant, key));
+        QTRY_VERIFY(call("staticReady").toBool());
+        QVERIFY(!call("bridgeFailed").toBool());
+        QVERIFY(!call("errorShown").toBool());
+        QCOMPARE(fake.requestedUrls, QStringList{});
+        previews->setClient(nullptr);
+    }
 };
 
 QTEST_MAIN(LinkMediaQmlTest)

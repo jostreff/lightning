@@ -165,6 +165,7 @@ Dialog {
             closeAccepted = false
             closedWhileSending = false
             sendAttempted = false
+            ignoreCheck.checked = false
             step = 0
             if (!opened && !app.appLock.locked)
                 open()
@@ -177,6 +178,7 @@ Dialog {
         }
     }
     onKindChanged: step = 0
+    onStateChanged: if (state === "sent") ignoreCheck.checked = false
     onClosed: {
         if (root.lockHidden || app.appLock.locked)
             return
@@ -620,11 +622,11 @@ Dialog {
                 wrapMode: Text.Wrap
             }
             SettingsCheckBox {
+                id: ignoreCheck
                 objectName: "reportIgnoreCheck"
                 Layout.fillWidth: true
                 visible: root.state === "sent" && root.active
                          && root.draft.canIgnore === true
-                checked: false
                 text: qsTr("Also ignore %1").arg(root.active ? root.draft.ignoreUserId : "")
                 Accessible.name: text
                 onClicked: if (checked) app.moderation.ignoreUser(root.draft.ignoreUserId)

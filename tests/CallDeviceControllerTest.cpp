@@ -184,6 +184,200 @@ private Q_SLOTS:
             "warn: app.callDevices.preferredSpeakerMissing")));
     }
 
+    void aStaleChosenSpeakerDropsWhenTheServerSaysItIsGone()
+    {
+        SettingsManager settings;
+        CallDeviceController devices;
+        devices.setSettings(&settings);
+        const auto row = [](const QString &id, bool isDefault) {
+            QVariantMap device;
+            device.insert(QStringLiteral("id"), id);
+            device.insert(QStringLiteral("description"), id);
+            device.insert(QStringLiteral("isDefault"), isDefault);
+            return QVariant(device);
+        };
+        // Qt still lists null2; nothing has contradicted it yet.
+        devices.setAudioDevicesForTest(
+            {row(QStringLiteral("null"), true),
+             row(QStringLiteral("null2"), false)},
+            {});
+
+        devices.selectSpeaker(QStringLiteral("null2"));
+        QVERIFY(!devices.preferredSpeakerMissing());
+        QCOMPARE(devices.activeSpeakerId(), QStringLiteral("null2"));
+        QCOMPARE(devices.speakers().size(), 2);
+
+        // The sound server no longer has null2.
+        devices.applyPresentAudioForTest({QStringLiteral("null")}, {});
+        QVERIFY2(devices.preferredSpeakerMissing(),
+                 "the stale Qt list kept the removed output in use");
+        QVERIFY2(devices.activeSpeakerId().isEmpty(),
+                 "the removed output is reported as the active one");
+        QVERIFY(devices.speakerSelection().id.isEmpty());
+
+        const QVariantList speakers = devices.speakers();
+        QCOMPARE(speakers.size(), 1);
+        const QVariantMap only = speakers.first().toMap();
+        QCOMPARE(only.value(QStringLiteral("id")).toString(),
+                 QStringLiteral("null"));
+        QVERIFY2(only.value(QStringLiteral("active")).toBool(),
+                 "the checkmark did not move to the default output");
+        QVERIFY2(!only.value(QStringLiteral("chosen")).toBool(),
+                 "the default output claims to be the chosen one");
+
+        devices.refreshDevices();
+        QVERIFY(devices.preferredSpeakerMissing());
+        QCOMPARE(devices.speakers().size(), 1);
+    }
+
+    void aStalePinnedMicrophoneDropsWhenTheServerSaysItIsGone()
+    {
+        SettingsManager settings;
+        CallDeviceController devices;
+        devices.setSettings(&settings);
+        const auto row = [](const QString &id, bool isDefault) {
+            QVariantMap device;
+            device.insert(QStringLiteral("id"), id);
+            device.insert(QStringLiteral("description"), id);
+            device.insert(QStringLiteral("isDefault"), isDefault);
+            return QVariant(device);
+        };
+        devices.setAudioDevicesForTest(
+            {row(QStringLiteral("null"), true)},
+            {row(QStringLiteral("null.monitor"), true),
+             row(QStringLiteral("virtmic"), false)});
+
+        devices.selectMicrophone(QStringLiteral("virtmic"));
+        devices.setMicrophonePinned(true);
+        QVERIFY(!devices.preferredMicrophoneMissing());
+        QCOMPARE(devices.activeMicrophoneId(), QStringLiteral("virtmic"));
+        QCOMPARE(devices.microphones().size(), 2);
+
+        devices.applyPresentAudioForTest({QStringLiteral("null")},
+                                         {QStringLiteral("null.monitor")});
+        QVERIFY2(devices.preferredMicrophoneMissing(),
+                 "the stale Qt list kept the removed pinned microphone");
+        QVERIFY(devices.activeMicrophoneId().isEmpty());
+        const auto selection = devices.microphoneSelection();
+        QCOMPARE(selection.id, QStringLiteral("virtmic"));
+        QVERIFY(selection.preferredMissing);
+        QVERIFY(selection.requireIdentity);
+
+        const QVariantList microphones = devices.microphones();
+        QCOMPARE(microphones.size(), 1);
+        QCOMPARE(microphones.first().toMap()
+                     .value(QStringLiteral("id"))
+                     .toString(),
+                 QStringLiteral("null.monitor"));
+
+        devices.refreshDevices();
+        QVERIFY(devices.preferredMicrophoneMissing());
+        QCOMPARE(devices.microphones().size(), 1);
+    }
+
+    void aProbeThatNamesNoListedDeviceChangesNothing()
+    {
+        SettingsManager settings;
+        CallDeviceController devices;
+        devices.setSettings(&settings);
+        const auto row = [](const QString &id) {
+            QVariantMap device;
+            device.insert(QStringLiteral("id"), id);
+            device.insert(QStringLiteral("description"), id);
+            device.insert(QStringLiteral("isDefault"), true);
+            return QVariant(device);
+        };
+        devices.setAudioDevicesForTest(
+            {row(QStringLiteral("dev-speaker"))},
+            {row(QStringLiteral("dev-mic"))});
+
+        devices.selectSpeaker(QStringLiteral("dev-speaker"));
+        // Another backend's names: filtering by them would empty the menus.
+        devices.applyPresentAudioForTest(
+            {QStringLiteral("other-speaker")}, {QStringLiteral("other-mic")});
+        QVERIFY(!devices.preferredSpeakerMissing());
+        QCOMPARE(devices.activeSpeakerId(),
+                 QStringLiteral("dev-speaker"));
+        QCOMPARE(devices.speakers().size(), 1);
+
+        devices.selectMicrophone(QStringLiteral("dev-mic"));
+        QVERIFY(!devices.preferredMicrophoneMissing());
+        QCOMPARE(devices.microphones().size(), 1);
+    }
+
+    void anUnappliedProbeAppliesWhenTheRowsCatchUp()
+    {
+        SettingsManager settings;
+        CallDeviceController devices;
+        devices.setSettings(&settings);
+        const auto row = [](const QString &id, bool isDefault) {
+            QVariantMap device;
+            device.insert(QStringLiteral("id"), id);
+            device.insert(QStringLiteral("description"), id);
+            device.insert(QStringLiteral("isDefault"), isDefault);
+            return QVariant(device);
+        };
+        devices.setAudioDevicesForTest(
+            {row(QStringLiteral("speaker-gone"), false),
+             row(QStringLiteral("speaker-b"), true)},
+            {});
+
+        devices.selectSpeaker(QStringLiteral("speaker-gone"));
+        devices.applyPresentAudioForTest({QStringLiteral("speaker-a")}, {});
+        QVERIFY2(!devices.preferredSpeakerMissing(),
+                 "a probe naming no listed device was applied anyway");
+        QCOMPARE(devices.activeSpeakerId(), QStringLiteral("speaker-gone"));
+        QCOMPARE(devices.speakers().size(), 2);
+
+        // The rows catch up with the probed name; the identical sets must
+        // apply now, not be remembered as already handled.
+        devices.setAudioDevicesForTest(
+            {row(QStringLiteral("speaker-a"), true),
+             row(QStringLiteral("speaker-gone"), false)},
+            {});
+        devices.applyPresentAudioForTest({QStringLiteral("speaker-a")}, {});
+        QVERIFY2(devices.preferredSpeakerMissing(),
+                 "the identical probe sets never applied after the rows changed");
+        QCOMPARE(devices.speakers().size(), 1);
+        QCOMPARE(devices.speakers().first().toMap()
+                     .value(QStringLiteral("id"))
+                     .toString(),
+                 QStringLiteral("speaker-a"));
+    }
+
+    void deviceNoticesWrapInsideTheMenu()
+    {
+        const auto read = [](const char *name) {
+            QFile file(QStringLiteral(QML_DIR "/") + QLatin1String(name));
+            return file.open(QIODevice::ReadOnly)
+                ? QString::fromUtf8(file.readAll()).simplified()
+                : QString();
+        };
+        const QString menu = read("CallDeviceMenu.qml");
+        QVERIFY(!menu.isEmpty());
+        QVERIFY(menu.contains(QStringLiteral("component NoticeRow")));
+        QVERIFY(menu.contains(QStringLiteral("wrapMode: Text.WordWrap")));
+        const auto noticeUsesWrappingRow = [&menu](const QString &name) {
+            const qsizetype at = menu.indexOf(name);
+            return at >= 0
+                && menu.mid(at, 500).contains(QStringLiteral("NoticeRow"));
+        };
+        QVERIFY2(noticeUsesWrappingRow(
+                     QStringLiteral("\"callMenuMicrophoneMissing\"")),
+                 "the chosen-microphone notice still elides in one line");
+        QVERIFY2(noticeUsesWrappingRow(
+                     QStringLiteral("\"callMenuMicrophoneUnusable\"")),
+                 "the could-not-be-opened notice still elides in one line");
+        QVERIFY2(noticeUsesWrappingRow(
+                     QStringLiteral("\"callMenuSpeakerMissing\"")),
+                 "the chosen-output notice still elides in one line");
+
+        const QString settingsUi = read("CallDeviceSettings.qml");
+        QVERIFY(!settingsUi.isEmpty());
+        QVERIFY(settingsUi.contains(
+            QStringLiteral("Chosen output not connected")));
+    }
+
     void aPinnedMicrophoneNeverFallsBackToTheDefault()
     {
         SettingsManager settings;

@@ -25,7 +25,7 @@ namespace {
 constexpr auto kCanonical = "@bk010:localhs.test";
 constexpr auto kPassword = "synthetic-fixture-only";
 
-class FixtureSecrets final : public SecretStore
+class FixtureSecrets : public SecretStore
 {
 public:
     using SecretStore::SecretStore;
@@ -57,6 +57,16 @@ public:
 
 private:
     QHash<QString, QString> m_values;
+};
+
+// The keyringless stand-in: writable, but insecure and unable to vouch for
+// a miss.
+class StandInSecrets final : public FixtureSecrets
+{
+public:
+    bool isSecure() const override { return false; }
+    bool missesAreInconclusive() const override { return true; }
+    QString backendName() const override { return QStringLiteral("stand-in"); }
 };
 
 class LocalpartHomeserver : public QObject
@@ -290,6 +300,71 @@ private slots:
             QVERIFY2(failed.isEmpty(),
                      qPrintable(failed.value(0).value(0).toString()));
             QCOMPARE(homeserver.loginIdentifiers, QStringList{canonical});
+            matrix::app_data::AccountIdentity record;
+            QVERIFY(settings.resolveSavedIdentity(canonical, &record));
+            QCOMPARE(storesOnDisk(), QStringList{clean(record.rustStorePath)});
+            QVERIFY(client.detachSession());
+        }
+        QVERIFY(RustSdkMatrixClient::waitForRustRetirement(30000));
+    }
+
+    void aFreshProtectedSignInIsRefusedBeforeTheServerWhenNoStoreCanKeepKeys()
+    {
+        LocalpartHomeserver homeserver;
+        const quint16 port = homeserver.listen();
+        QVERIFY(port);
+        const QString server = QStringLiteral("http://127.0.0.1:%1").arg(port);
+        const QString canonical = QString::fromLatin1(kCanonical);
+        StandInSecrets secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        settings.setLabsProtectFreshStores(true);
+        {
+            RustSdkMatrixClient client(&settings);
+            client.setStoreProtectionRequested(true);
+            QSignalSpy succeeded(&client, &MatrixClient::loginSucceeded);
+            QSignalSpy failed(&client, &MatrixClient::loginFailed);
+            client.login(server, canonical, QString::fromLatin1(kPassword));
+            QCOMPARE(failed.count(), 1);
+            QVERIFY(succeeded.isEmpty());
+            const QString message = failed.first().at(0).toString();
+            QVERIFY2(message.contains(QStringLiteral("was not attempted")),
+                     qPrintable(message));
+            QVERIFY2(message.contains(QStringLiteral("Protect storage for new accounts")),
+                     qPrintable(message));
+            QVERIFY2(!message.contains(QStringLiteral("Check your details")),
+                     qPrintable(message));
+            QCOMPARE(homeserver.loginsAnswered, 0);
+            QVERIFY(homeserver.loginIdentifiers.isEmpty());
+            QVERIFY(!settings.hasSavedAccount(canonical));
+            QVERIFY(storesOnDisk().isEmpty());
+        }
+        QVERIFY(RustSdkMatrixClient::waitForRustRetirement(30000));
+    }
+
+    void aFreshProtectedSignInStillSucceedsWithASecureStore()
+    {
+        LocalpartHomeserver homeserver;
+        const quint16 port = homeserver.listen();
+        QVERIFY(port);
+        const QString server = QStringLiteral("http://127.0.0.1:%1").arg(port);
+        const QString canonical = QString::fromLatin1(kCanonical);
+        FixtureSecrets secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        settings.setLabsProtectFreshStores(true);
+        {
+            RustSdkMatrixClient client(&settings);
+            client.setStoreProtectionRequested(true);
+            QSignalSpy succeeded(&client, &MatrixClient::loginSucceeded);
+            QSignalSpy failed(&client, &MatrixClient::loginFailed);
+            client.login(server, canonical, QString::fromLatin1(kPassword));
+            QTRY_VERIFY_WITH_TIMEOUT(!succeeded.isEmpty() || !failed.isEmpty(), 30000);
+            QVERIFY2(failed.isEmpty(),
+                     qPrintable(failed.value(0).value(0).toString()));
+            QCOMPARE(succeeded.first().at(0).toString(), canonical);
+            QCOMPARE(homeserver.loginIdentifiers, QStringList{canonical});
+            QVERIFY(settings.hasSavedAccount(canonical));
             matrix::app_data::AccountIdentity record;
             QVERIFY(settings.resolveSavedIdentity(canonical, &record));
             QCOMPARE(storesOnDisk(), QStringList{clean(record.rustStorePath)});

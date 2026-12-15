@@ -21,6 +21,7 @@
   pipewire,
   libxcb,
   libsecret,
+  libpulseaudio,
   glib,
   xkeyboard_config,
   gst_all_1,
@@ -104,6 +105,7 @@ stdenv.mkDerivation {
     qt6.qtmultimedia
     pipewire
     libsecret
+    libpulseaudio
     glib
     xkeyboard_config
     # image format support, test using `lightning-matrix --image-format-status`

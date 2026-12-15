@@ -3563,6 +3563,150 @@ Item {
         QCOMPARE(m_controller->pagination()->savedSelection(roomA), QString());
     }
 
+    void leavingBeforeScrollSettleRestoresTheScrolledAwayViewport()
+    {
+        m_controller->settings()->setConversationReturnMode(2);
+        m_controller->settings()->setShowSelectionOnReturn(true);
+        openJoinedRoom();
+        const QString roomA = m_controller->currentRoomId();
+        auto *pane = item("timelinePane");
+        auto *view = item("timelineListView");
+        QVERIFY(pane);
+        QVERIFY(view);
+        QTest::keyClick(m_window, Qt::Key_Space,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(view->hasActiveFocus());
+        QTRY_VERIFY(!view->property("enteringMessageNavigation").toBool());
+        const QString selected =
+                pane->property("keyboardSelectedEventId").toString();
+        QTRY_VERIFY(!selected.isEmpty());
+        const qreal liveY = view->property("contentY").toReal();
+        for (int i = 0; i < 3; ++i) {
+            QTest::keyClick(m_window, Qt::Key_U);
+            QTest::qWait(60);
+        }
+        QTRY_VERIFY(!view->property("stickToBottom").toBool());
+        const qreal leftY = view->property("contentY").toReal();
+        const QString anchor = topEventId(view);
+        QVERIFY2(leftY > liveY + view->height() * 0.25,
+                 "fixture: the reader only moved a little");
+        QVERIFY2(anchor != selected,
+                 "fixture: the page move did not leave the selection behind");
+        QVERIFY(!rowIntersectsViewport(view, selected));
+        QCOMPARE(pane->property("keyboardSelectedEventId").toString(), QString());
+        QCOMPARE(m_controller->pagination()->savedSelection(roomA), QString());
+
+        const QString roomB = otherJoinedRoom(roomA);
+        QVERIFY(!roomB.isEmpty());
+        m_controller->openRoom(roomB);
+        QTRY_COMPARE(m_controller->currentRoomId(), roomB);
+        QTest::qWait(300);
+        QVERIFY2(m_controller->pagination()->hasHistoricalScrollAnchor(roomA),
+                 "the outgoing room kept its following-latest anchor instead "
+                 "of the scrolled-away viewport");
+        QSignalSpy located(m_controller->pagination(),
+                           &PaginationController::targetLocated);
+        QSignalSpy latest(m_controller->pagination(),
+                          &PaginationController::restoreLatestRequested);
+        m_controller->openRoom(roomA);
+        QTRY_COMPARE(m_controller->currentRoomId(), roomA);
+        qreal settledY = view->property("contentY").toReal();
+        for (int i = 0; i < 100 && qAbs(settledY - leftY) >= 10; ++i) {
+            QTest::qWait(100);
+            settledY = view->property("contentY").toReal();
+        }
+        QVERIFY2(qAbs(settledY - leftY) < 10,
+                 qPrintable(QStringLiteral("the reader returned to y=%1 "
+                                          "instead of the saved y=%2 "
+                                          "(live y=%3, anchor row=%4, "
+                                          "selection=%5, stick=%6, "
+                                          "located=%7, latest=%8)")
+                                .arg(settledY).arg(leftY).arg(liveY)
+                                .arg(anchor, selected)
+                                .arg(view->property("stickToBottom")
+                                         .toBool())
+                                .arg(located.count()).arg(latest.count())));
+        QCOMPARE(latest.count(), 0);
+        QCOMPARE(m_controller->pagination()->savedSelection(roomA), QString());
+        QCOMPARE(pane->property("keyboardSelectedEventId").toString(), QString());
+        QCOMPARE(pane->property("resumeSelectedEventId").toString(), QString());
+        QTRY_COMPARE(itemsNamed(QStringLiteral("keyboardMessageSelection")).size(), 0);
+    }
+
+    void leavingDuringRestoreGateKeepsTheHistoricalAnchor()
+    {
+        m_controller->settings()->setConversationReturnMode(2);
+        openJoinedRoom();
+        const QString roomA = m_controller->currentRoomId();
+        auto *pane = item("timelinePane");
+        auto *view = item("timelineListView");
+        QVERIFY(pane);
+        QVERIFY(view);
+        QTest::keyClick(m_window, Qt::Key_Space,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(view->hasActiveFocus());
+        QTRY_VERIFY(!view->property("enteringMessageNavigation").toBool());
+        const QString selected =
+                pane->property("keyboardSelectedEventId").toString();
+        QTRY_VERIFY(!selected.isEmpty());
+        const qreal liveY = view->property("contentY").toReal();
+        for (int i = 0; i < 3; ++i) {
+            QTest::keyClick(m_window, Qt::Key_U);
+            QTest::qWait(60);
+        }
+        QTRY_VERIFY(!view->property("stickToBottom").toBool());
+        QTest::qWait(400);
+        const qreal leftY = view->property("contentY").toReal();
+        const QString anchor = topEventId(view);
+        QVERIFY2(leftY > liveY + view->height() * 0.25,
+                 "fixture: the reader only moved a little");
+        QCOMPARE(m_controller->pagination()->savedSelection(roomA), QString());
+        QVERIFY2(m_controller->pagination()->hasHistoricalScrollAnchor(roomA),
+                 "fixture: the settle never saved a viewport anchor");
+
+        const QString roomB = otherJoinedRoom(roomA);
+        QVERIFY(!roomB.isEmpty());
+        m_controller->openRoom(roomB);
+        QTRY_COMPARE(m_controller->currentRoomId(), roomB);
+        QTest::qWait(300);
+        QVERIFY(m_controller->pagination()->hasHistoricalScrollAnchor(roomA));
+
+        m_controller->openRoom(roomA);
+        QTRY_COMPARE(m_controller->currentRoomId(), roomA);
+        QTRY_VERIFY_WITH_TIMEOUT(view->property("restoreHoldsGate").toBool(), 5000);
+        m_controller->openRoom(roomB);
+        QTRY_COMPARE(m_controller->currentRoomId(), roomB);
+        QTest::qWait(300);
+        QVERIFY2(m_controller->pagination()->hasHistoricalScrollAnchor(roomA),
+                 "leaving during the restore gate overwrote the historical "
+                 "anchor with the transient latest position");
+
+        QSignalSpy located(m_controller->pagination(),
+                           &PaginationController::targetLocated);
+        QSignalSpy latest(m_controller->pagination(),
+                          &PaginationController::restoreLatestRequested);
+        m_controller->openRoom(roomA);
+        QTRY_COMPARE(m_controller->currentRoomId(), roomA);
+        qreal settledY = view->property("contentY").toReal();
+        for (int i = 0; i < 100 && qAbs(settledY - leftY) >= 10; ++i) {
+            QTest::qWait(100);
+            settledY = view->property("contentY").toReal();
+        }
+        QVERIFY2(qAbs(settledY - leftY) < 10,
+                 qPrintable(QStringLiteral("the reader returned to y=%1 "
+                                          "instead of the saved y=%2 "
+                                          "(live y=%3, anchor row=%4, "
+                                          "selection=%5, stick=%6, "
+                                          "located=%7, latest=%8)")
+                                .arg(settledY).arg(leftY).arg(liveY)
+                                .arg(anchor, selected)
+                                .arg(view->property("stickToBottom")
+                                         .toBool())
+                                .arg(located.count()).arg(latest.count())));
+        QCOMPARE(latest.count(), 0);
+        QVERIFY(!located.isEmpty());
+    }
+
     void aSelectionStillOnScreenIsRestoredOnReturn()
     {
         m_controller->settings()->setConversationReturnMode(2);

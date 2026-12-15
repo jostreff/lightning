@@ -473,10 +473,10 @@ private Q_SLOTS:
         QVERIFY2(text.contains(QStringLiteral("no size")), qPrintable(text));
         QVERIFY(text != svg::userMessage(QStringLiteral("never_heard_of_it")));
         for (const char *code : { "no_size", "too_large", "external_image",
-                                  "text", "malformed", "compressed" })
+                                  "text", "compressed" })
             QVERIFY(!svg::isRetryable(QLatin1String(code)));
         for (const char *code : { "crashed", "helper_failed", "timeout",
-                                  "allocation" })
+                                  "allocation", "entities", "malformed" })
             QVERIFY(svg::isRetryable(QLatin1String(code)));
     }
 

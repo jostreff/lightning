@@ -104,6 +104,10 @@ private Q_SLOTS:
         QCOMPARE(oneLineSummary(e), QStringLiteral("Image"));
         e.mediaFilename = QStringLiteral("cat.png");
         QCOMPARE(oneLineSummary(e), QStringLiteral("cat.png"));
+        e.mediaFilename.clear();
+        e.body = QStringLiteral("t104 single caption here");
+        QCOMPARE(oneLineSummary(e), QStringLiteral("t104 single caption here"));
+        e.body.clear();
         e.mediaMimetype = QStringLiteral("image/gif");
         QCOMPARE(oneLineSummary(e), QStringLiteral("GIF"));
 

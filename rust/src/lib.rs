@@ -16696,13 +16696,13 @@ pub(crate) fn message_is_voice(msgtype: &MessageType) -> bool {
 
 pub(crate) fn media_filename_for_kind(
     kind: &str,
-    body: &str,
+    _body: &str,
     explicit_filename: Option<&str>,
 ) -> String {
     match kind {
         "file" | "image" | "video" | "audio" => match explicit_filename {
             Some(name) if !name.trim().is_empty() => name.to_owned(),
-            _ => body.to_owned(),
+            _ => String::new(),
         },
         _ => String::new(),
     }
@@ -32954,10 +32954,7 @@ mod message_row_kind_tests {
             media_filename_for_kind("file", "here you go", Some("report.pdf")),
             "report.pdf"
         );
-        assert_eq!(
-            media_filename_for_kind("file", "report.pdf", None),
-            "report.pdf"
-        );
+        assert_eq!(media_filename_for_kind("file", "report.pdf", None), "");
     }
 
     #[test]
@@ -32973,16 +32970,16 @@ mod message_row_kind_tests {
                 "cat.png",
                 "{kind}"
             );
-            assert_eq!(media_filename_for_kind(kind, "cat.png", Some("")), "cat.png");
+            assert_eq!(media_filename_for_kind(kind, "cat.png", Some("")), "");
         }
     }
 
     #[test]
-    fn image_video_and_audio_take_the_body_like_the_live_producer() {
+    fn image_video_and_audio_carry_no_filename_without_an_explicit_one() {
         for kind in ["image", "video", "audio"] {
             assert_eq!(
                 media_filename_for_kind(kind, "cat.png", None),
-                "cat.png",
+                "",
                 "{kind}"
             );
         }
@@ -33127,6 +33124,9 @@ mod store_close_tests;
 
 #[cfg(test)]
 mod sdk_store_migration_tests;
+
+#[cfg(test)]
+mod idle_wal_tests;
 
 #[cfg(test)]
 mod labs_tests {

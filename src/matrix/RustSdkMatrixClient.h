@@ -479,6 +479,7 @@ public:
     // Test seam: the same tracker bookkeeping as the public view calls, without
     // a live Rust handle or FFI dispatch.
     bool openRoomViewForTest(const QString &roomId);
+    void setOpenRoomTimelineForTest(bool on) { m_openRoomTimelineForTest = on; }
     void closeRoomViewForTest(const QString &roomId);
     bool openThreadViewForTest(const QString &roomId, const QString &rootEventId);
     void closeThreadViewForTest(const QString &roomId, const QString &rootEventId);
@@ -1181,6 +1182,10 @@ private:
     bool ensureRustHandleForStorePath(const QString &storePath,
                                       const QString &slug);
     void applyStoreProtection(const QString &slug);
+    // Refuses a fresh protected sign-in whose keys no store could keep,
+    // before any handle or store exists; `signedIn` says the server already
+    // accepted this sign-in (browser flows), so the words differ.
+    bool refuseFreshProtectedSignIn(bool signedIn);
     void adoptOpeningStoreKeys();
     void applySearchStoreKey(const QString &slug, const QString &storePath);
     void applyMediaStoreKey(const QString &slug);
@@ -1520,6 +1525,7 @@ private:
     void handleContextError(const QJsonObject &event);
     void handleContextClosed(const QJsonObject &event);
     void clearContextTimelineState();
+    void retireContextUnlessInRoom(const QString &roomId);
     void reopenRoomView(const QString &roomId);
     void reopenThreadView(const QString &timelineId);
     bool threadTimelineActiveFor(const QString &timelineId) const;
@@ -1600,6 +1606,7 @@ private:
     // explicit verification start so a stale context is refused.
     quint64 m_rustLifecycle = 0;
     bool m_restoredOffline = false;
+    bool m_openRoomTimelineForTest = false;
     QString m_mediaKeyOutcome;
     bool m_storeProtectionRequested = false;
     bool m_storeMaintenance = false;

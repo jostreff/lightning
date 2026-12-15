@@ -11,7 +11,9 @@ namespace lightning {
 namespace {
 const QRegularExpression &roomPattern()
 {
-    static const QRegularExpression re(QStringLiteral("^![^:]+:.+$"));
+    // v12 room IDs are the create event ID: 43 unpadded base64url characters.
+    static const QRegularExpression re(
+        QStringLiteral("^(?:![^:\\s]+:\\S+|![A-Za-z0-9_-]{43})$"));
     return re;
 }
 const QRegularExpression &eventPattern()

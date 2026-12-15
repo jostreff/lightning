@@ -1391,6 +1391,117 @@ QtObject {
         }
     }
 
+    void aFilenameLessImageAndGalleryShowTheirCaptions()
+    {
+        AppController controller(AppController::MockBackend);
+        QVariantMap fixture = baseFixture(controller);
+        fixture.insert(QStringLiteral("isImage"), true);
+        fixture.insert(QStringLiteral("mediaWidth"), 800);
+        fixture.insert(QStringLiteral("mediaHeight"), 600);
+        fixture.insert(QStringLiteral("mediaFilename"), QString{});
+        fixture.insert(QStringLiteral("body"),
+                       QStringLiteral("t104 single caption here"));
+        fixture.insert(QStringLiteral("mediaSourceAvailable"), true);
+        fixture.insert(QStringLiteral("mediaKey"),
+                       QStringLiteral("$fixture"));
+        Delegate d;
+        QVERIFY(createDelegate(controller, fixture, d));
+        QVERIFY2(QQmlProperty::read(d.root,
+                                     QStringLiteral("mediaCaptionBody"))
+                     .toBool(),
+                 "a filename-less body is not read as a caption");
+        auto *body = d.root->findChild<QQuickItem *>(
+            QStringLiteral("messageBody"));
+        QVERIFY(body != nullptr);
+        QVERIFY2(body->isVisible(), "filename-less caption hidden");
+        QVERIFY(body->property("text").toString()
+                    .contains(QStringLiteral("t104 single caption here")));
+
+        QVariantMap echo = fixture;
+        echo.insert(QStringLiteral("mediaFilename"),
+                    QStringLiteral("IMG_2041.jpg"));
+        echo.insert(QStringLiteral("body"), QStringLiteral("IMG_2041.jpg"));
+        Delegate e;
+        QVERIFY(createDelegate(controller, echo, e));
+        QVERIFY(!QQmlProperty::read(e.root,
+                                     QStringLiteral("mediaCaptionBody"))
+                      .toBool());
+        auto *echoBody = e.root->findChild<QQuickItem *>(
+            QStringLiteral("messageBody"));
+        QVERIFY(!echoBody || !echoBody->isVisible());
+
+        QVariantMap gallery = fixture;
+        gallery.insert(QStringLiteral("body"),
+                       QStringLiteral("t104 caption on image two"));
+        gallery.insert(QStringLiteral("galleryItems"), QVariantList{
+            galleryItem(QStringLiteral("$fixture"), QStringLiteral("image"),
+                        QString{}),
+            galleryItem(QStringLiteral("$fixture#item1"),
+                        QStringLiteral("image"), QString{}),
+        });
+        Delegate g;
+        QVERIFY(createDelegate(controller, gallery, g));
+        QVERIFY2(QQmlProperty::read(g.root,
+                                     QStringLiteral("mediaCaptionBody"))
+                     .toBool(),
+                 "a filename-less gallery caption is not read as a caption");
+        auto *galleryBody = g.root->findChild<QQuickItem *>(
+            QStringLiteral("messageBody"));
+        QVERIFY2(galleryBody && galleryBody->isVisible(),
+                 "filename-less gallery caption hidden");
+        QVERIFY(galleryBody->property("text").toString()
+                    .contains(QStringLiteral("t104 caption on image two")));
+
+        QVariantMap file = baseFixture(controller);
+        file.insert(QStringLiteral("isFile"), true);
+        file.insert(QStringLiteral("mediaFilename"), QString{});
+        file.insert(QStringLiteral("body"),
+                    QStringLiteral("here is the report"));
+        file.insert(QStringLiteral("mediaMimetype"),
+                    QStringLiteral("application/pdf"));
+        file.insert(QStringLiteral("mediaKey"),
+                    QStringLiteral("$fixture"));
+        Delegate f;
+        QVERIFY(createDelegate(controller, file, f));
+        auto *fileBody = f.root->findChild<QQuickItem *>(
+            QStringLiteral("messageBody"));
+        QVERIFY2(fileBody && fileBody->isVisible(),
+                 "filename-less file caption hidden");
+        QVERIFY(fileBody->property("text").toString()
+                    .contains(QStringLiteral("here is the report")));
+        auto *fileTitle = f.root->findChild<QQuickItem *>(
+            QStringLiteral("fileCardTitle"));
+        QVERIFY2(fileTitle && fileTitle->isVisible(), "no file card title");
+        QVERIFY2(fileTitle->property("text").toString()
+                     != QStringLiteral("here is the report"),
+                 qPrintable(QStringLiteral("file card title duplicates the "
+                                           "caption: %1")
+                                .arg(fileTitle->property("text").toString())));
+
+        QVariantMap audio = baseFixture(controller);
+        audio.insert(QStringLiteral("isAudio"), true);
+        audio.insert(QStringLiteral("mediaDurationMs"), 4000);
+        audio.insert(QStringLiteral("mediaFilename"), QString{});
+        audio.insert(QStringLiteral("body"), QStringLiteral("song.mp3"));
+        Delegate a;
+        QVERIFY(createDelegate(controller, audio, a));
+        auto *audioBody = a.root->findChild<QQuickItem *>(
+            QStringLiteral("messageBody"));
+        QVERIFY2(audioBody && audioBody->isVisible(),
+                 "filename-less audio caption hidden");
+        QVERIFY(audioBody->property("text").toString()
+                    .contains(QStringLiteral("song.mp3")));
+        auto *audioTitle = a.root->findChild<QQuickItem *>(
+            QStringLiteral("audioTitle"));
+        QVERIFY2(audioTitle && audioTitle->isVisible(), "no audio title");
+        QVERIFY2(audioTitle->property("text").toString()
+                     != QStringLiteral("song.mp3"),
+                 qPrintable(QStringLiteral("audio title duplicates the "
+                                           "caption: %1")
+                                .arg(audioTitle->property("text")
+                                         .toString())));
+    }
+
     void mediaCaptionsUseTheBodyFontSize_data()
     {
         QTest::addColumn<double>("scale");

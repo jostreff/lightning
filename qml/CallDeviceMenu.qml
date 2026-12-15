@@ -71,6 +71,34 @@ AppMenu {
         })
     }
 
+    // A long notice wraps inside the capped menu width instead of eliding.
+    component NoticeRow: Item {
+        id: noticeRow
+        property string text: ""
+        implicitWidth: 200
+        implicitHeight: visible ? noticeColumn.implicitHeight
+                                  + AppTheme.spacing6 * 2 : 0
+
+        ColumnLayout {
+            id: noticeColumn
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.topMargin: AppTheme.spacing6
+            anchors.leftMargin: AppTheme.menuItemPadding + 6
+            anchors.rightMargin: AppTheme.menuItemPadding + 6
+
+            Label {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                wrapMode: Text.WordWrap
+                text: noticeRow.text
+                color: AppTheme.warning
+                font.pixelSize: AppTheme.textMeta
+            }
+        }
+    }
+
     MenuSectionLabel {
         text: root.kind === "speaker" ? qsTr("Output device")
                                       : (root.kind === "camera"
@@ -173,14 +201,14 @@ AppMenu {
     }
 
     Loader {
+        objectName: "callMenuMicrophoneMissing"
         active: root.isMicrophone
                 && app.callDevices.preferredMicrophoneMissing
         visible: active
-        sourceComponent: AppMenuItem {
+        sourceComponent: NoticeRow {
             text: app.callDevices.microphonePinned
                   ? qsTr("Waiting for your chosen microphone. Choose another input to speak.")
                   : qsTr("Your chosen microphone isn't connected")
-            enabled: false
         }
     }
     Loader {
@@ -189,12 +217,11 @@ AppMenu {
                 && app.callDevices.preferredMicrophoneUnusable
                 && !app.callDevices.preferredMicrophoneMissing
         visible: active
-        sourceComponent: AppMenuItem {
+        sourceComponent: NoticeRow {
             text: app.callDevices.microphonePinned
                   ? qsTr("Your chosen microphone could not be opened. Choose another input to speak.")
                   : qsTr("Your chosen microphone couldn't be opened. The call "
                        + "uses the system default.")
-            enabled: false
         }
     }
     Loader {
@@ -213,9 +240,8 @@ AppMenu {
         active: root.kind === "speaker"
                 && app.callDevices.preferredSpeakerMissing
         visible: active
-        sourceComponent: AppMenuItem {
+        sourceComponent: NoticeRow {
             text: qsTr("Your chosen output device isn't connected")
-            enabled: false
         }
     }
 

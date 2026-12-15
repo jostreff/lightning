@@ -9,6 +9,7 @@
 #include <QtTest/QtTest>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QFileInfo>
 #include <QTemporaryDir>
 
 namespace {
@@ -2103,6 +2104,54 @@ private Q_SLOTS:
         controller.flushAnchors();
         QVERIFY2(!QFile::exists(path),
                  "a save after sign-out put the file back");
+    }
+
+    void continuousScrollingRewritesThePositionsFileOnceWhenItStops()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("scroll-positions.json"));
+        FakeClient client;
+        PaginationController controller;
+        controller.setClient(&client);
+        controller.setAnchorFileResolver(
+            [path](const QString &) { return path; });
+        controller.setRoomId(kRoomA);
+        controller.saveScrollAnchor(kRoomA, QStringLiteral("$start"), 1.0, false);
+        controller.flushAnchors();
+        QFile first(path);
+        QVERIFY(first.open(QIODevice::ReadOnly));
+        const QByteArray initial = first.readAll();
+        first.close();
+
+        for (int step = 2; step <= 11; ++step) {
+            controller.saveScrollAnchor(kRoomA, QStringLiteral("$start"),
+                                        double(step), false);
+            QTest::qWait(300);
+        }
+        QFile during(path);
+        QVERIFY(during.open(QIODevice::ReadOnly));
+        QCOMPARE(during.readAll(), initial);
+        during.close();
+
+        controller.saveScrollAnchor(kRoomA, QStringLiteral("$start"), 99.0, false);
+        const auto offsetOnDisk = [&path] {
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly))
+                return -1.0;
+            const QJsonObject rooms =
+                QJsonDocument::fromJson(file.readAll()).object()
+                    .value(QLatin1String("rooms")).toObject();
+            return rooms.value(kRoomA)
+                .toObject().value(QLatin1String("o")).toDouble(-1);
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(offsetOnDisk() == 99.0, 5000);
+
+        const QDateTime writtenAt = QFileInfo(path).lastModified();
+        controller.saveScrollAnchor(kRoomA, QStringLiteral("$start"), 99.0, false);
+        controller.flushAnchors();
+        QVERIFY2(QFileInfo(path).lastModified() == writtenAt,
+                 "re-saving the same position rewrote the file");
     }
 
     void theSavedPositionsFileIsCapped()

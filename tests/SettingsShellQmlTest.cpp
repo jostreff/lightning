@@ -108,8 +108,11 @@ class FlagSecretStore final : public SecretStore
 public:
     explicit FlagSecretStore(QObject *parent = nullptr) : SecretStore(parent) {}
     bool secure = true;
+    bool available = true;
+    QString kind;
     bool isSecure() const override { return secure; }
-    bool isAvailable() const override { return true; }
+    bool isAvailable() const override { return available; }
+    QString backendKind() const override { return kind; }
     QString backendName() const override { return QStringLiteral("flag-test"); }
     bool storeSecret(const QString &userId, const QString &key,
                      const QString &value) override
@@ -6870,10 +6873,15 @@ private slots:
     void protectFreshStoresToggleWritesSettingWithoutChangingState()
     {
         auto *settings = m_controller->settings();
+        SecretStore *originalStore = settings->secretStore();
+        FlagSecretStore secureStore(this);
         const auto restore = qScopeGuard([&] {
             settings->setLabsProtectFreshStores(false);
             m_controller->setStoreProtectionActualForTest(QString());
+            if (originalStore)
+                settings->setSecretStore(originalStore);
         });
+        settings->setSecretStore(&secureStore);
         QVERIFY(settings->saveSession(
             QStringLiteral("https://mock.local"),
             QStringLiteral("@alice:mock.local"),
@@ -6948,8 +6956,12 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(button->property("text").toString(),
                                   QStringLiteral("Set a passphrase\u2026"),
                                   3000);
-        QTRY_VERIFY(toggle->property("enabled").toBool());
-        QTRY_VERIFY(!unavailable->isVisible());
+        // Alice's vault serves Alice only; with no secure credential store
+        // the new-account preference stays honestly unavailable.
+        QTRY_VERIFY(!toggle->property("enabled").toBool());
+        QTRY_VERIFY(unavailable->isVisible());
+        QTRY_VERIFY(unavailable->property("text").toString().contains(
+            QStringLiteral("secure credential store")));
 
         auto *existingButton = item("labsProtectExistingButton");
         auto *existingUnavailable = item("labsProtectExistingUnavailable");
@@ -6997,6 +7009,192 @@ private slots:
         m_controller->setStoreProtectionActualForTest(QStringLiteral("unprotected"));
         openSection(QStringLiteral("labs"));
         QTRY_VERIFY(!button->isVisible());
+        QTRY_VERIFY(!toggle->property("enabled").toBool());
+        QTRY_VERIFY(unavailable->isVisible());
+    }
+
+    void enrolledVaultIsFoundAfterADivergentStoreSlugIsRecorded()
+    {
+        auto *settings = m_controller->settings();
+        const QString alice = QStringLiteral("@alice:mock.local");
+        const QString passphrase =
+            QStringLiteral("correct horse battery staple");
+        QVERIFY(settings->saveSession(
+            QStringLiteral("https://mock.local"), alice,
+            QStringLiteral("ALICEDEVICE"),
+            QStringLiteral("alice-fixture-token")));
+        settings->setStoreSlugFor(alice, QString());
+        matrix::app_data::AccountIdentity identity;
+        QVERIFY(settings->resolveSavedIdentity(alice, &identity));
+        const QString vaultPath =
+            QDir(identity.accountRoot).filePath(QStringLiteral("passphrase-vault.age"));
+        QVERIFY(QDir().mkpath(identity.accountRoot));
+        QFile::remove(vaultPath);
+        const auto restore = qScopeGuard([&] {
+            QFile::remove(vaultPath);
+            settings->setStoreSlugFor(alice, QString());
+            settings->setActiveAccountUserId(alice);
+            QCoreApplication::processEvents();
+        });
+
+        settings->setActiveAccountUserId(QString());
+        settings->setActiveAccountUserId(alice);
+        QCoreApplication::processEvents();
+        auto *unlock = m_controller->storeUnlock();
+        QVERIFY(unlock->available());
+        QVERIFY(!unlock->vaultExists());
+
+        QSignalSpy finished(unlock, &StoreUnlockController::finished);
+        const auto waitFinished = [&finished, unlock]() {
+            const int before = finished.count();
+            // The real age codec derives keys with scrypt; allow for a slow runner.
+            return QTest::qWaitFor(
+                       [&finished, unlock, before] {
+                           return finished.count() > before && !unlock->busy();
+                       },
+                       180000);
+        };
+        QVERIFY(unlock->enroll(passphrase, passphrase));
+        QVERIFY(waitFinished());
+        QVERIFY2(unlock->resultOk(), qPrintable(unlock->resultMessage()));
+        QVERIFY(unlock->vaultExists());
+        QVERIFY(unlock->unlocked());
+        QVERIFY(QFile::exists(vaultPath));
+        QFile enrolled(vaultPath);
+        QVERIFY(enrolled.open(QIODevice::ReadOnly));
+        const QByteArray enrolledBytes = enrolled.readAll();
+        enrolled.close();
+        QVERIFY(!enrolledBytes.isEmpty());
+
+        settings->setStoreSlugFor(alice,
+                                  QStringLiteral("alice_127.0.0.1_18008"));
+        matrix::app_data::AccountIdentity divergent;
+        QVERIFY(settings->resolveSavedIdentity(alice, &divergent));
+        QCOMPARE(divergent.effectiveStoreSlug(),
+                 QStringLiteral("alice_127.0.0.1_18008"));
+
+        settings->setActiveAccountUserId(QString());
+        settings->setActiveAccountUserId(alice);
+        QCoreApplication::processEvents();
+        QVERIFY(unlock->available());
+        QVERIFY2(unlock->vaultExists(),
+                 "vault enrolled under the canonical root was not detected");
+        QVERIFY(!unlock->unlocked());
+
+        QVERIFY(unlock->unlock(QStringLiteral("wrong passphrase entirely")));
+        QVERIFY(waitFinished());
+        QVERIFY(!unlock->resultOk());
+        QVERIFY(!unlock->unlocked());
+        QVERIFY(unlock->vaultExists());
+        QFile afterWrong(vaultPath);
+        QVERIFY(afterWrong.open(QIODevice::ReadOnly));
+        QCOMPARE(afterWrong.readAll(), enrolledBytes);
+
+        QVERIFY(unlock->unlock(passphrase));
+        QVERIFY(waitFinished());
+        QVERIFY2(unlock->resultOk(), qPrintable(unlock->resultMessage()));
+        QVERIFY(unlock->unlocked());
+        QVERIFY(unlock->vaultExists());
+    }
+
+    void aCanonicalRootRecordedForAnotherAccountIsNotAdoptedAsVault()
+    {
+        auto *settings = m_controller->settings();
+        const QString alice = QStringLiteral("@alice:mock.local");
+        const QString bob = QStringLiteral("@bob:mock.local");
+        QVERIFY(settings->saveSession(
+            QStringLiteral("https://mock.local"), alice,
+            QStringLiteral("ALICEDEVICE"),
+            QStringLiteral("alice-fixture-token")));
+        QVERIFY(settings->saveSession(
+            QStringLiteral("https://mock.local"), bob,
+            QStringLiteral("BOBDEVICE"),
+            QStringLiteral("bob-fixture-token")));
+        settings->setStoreSlugFor(alice, QString());
+        settings->setStoreSlugFor(
+            bob, matrix::app_data::safeUserSlug(alice));
+        matrix::app_data::AccountIdentity identity;
+        QVERIFY(settings->resolveSavedIdentity(alice, &identity));
+        const QString dummyVaultPath = QDir(identity.accountRoot).filePath(
+            QStringLiteral("passphrase-vault.age"));
+        QVERIFY(QDir().mkpath(identity.accountRoot));
+        QFile::remove(dummyVaultPath);
+        {
+            QFile dummy(dummyVaultPath);
+            QVERIFY(dummy.open(QIODevice::WriteOnly));
+        }
+        const auto restore = qScopeGuard([&] {
+            QFile::remove(dummyVaultPath);
+            settings->setStoreSlugFor(alice, QString());
+            settings->setStoreSlugFor(bob, QString());
+            settings->setActiveAccountUserId(alice);
+            QCoreApplication::processEvents();
+        });
+
+        settings->setStoreSlugFor(alice,
+                                  QStringLiteral("alice_127.0.0.1_18008"));
+        settings->setActiveAccountUserId(QString());
+        settings->setActiveAccountUserId(alice);
+        QCoreApplication::processEvents();
+        auto *unlock = m_controller->storeUnlock();
+        QVERIFY(unlock->available());
+        QVERIFY2(!unlock->vaultExists(),
+                 "another account's recorded root was adopted as the vault root");
+    }
+
+    void protectFreshStoresSwitchStaysEnabledToTurnOffWhenUnavailable()
+    {
+        auto *settings = m_controller->settings();
+        const QString alice = QStringLiteral("@alice:mock.local");
+        SecretStore *originalStore = settings->secretStore();
+        const auto restore = qScopeGuard([&] {
+            settings->setLabsProtectFreshStores(false);
+            m_controller->setStoreProtectionActualForTest(QString());
+            if (originalStore)
+                settings->setSecretStore(originalStore);
+            settings->setActiveAccountUserId(alice);
+        });
+        QVERIFY(settings->saveSession(QStringLiteral("https://mock.local"), alice,
+                                       QStringLiteral("ALICEDEVICE"),
+                                       QStringLiteral("alice-fixture-token")));
+        QVERIFY(!settings->secretsAreSecure());
+        settings->setLabsProtectFreshStores(true);
+        settings->setActiveAccountUserId(QString());
+        settings->setActiveAccountUserId(alice);
+        QCoreApplication::processEvents();
+        openSection(QStringLiteral("labs"));
+        auto *toggle = item("labsProtectFreshStoresSwitch");
+        auto *unavailable = item("labsProtectFreshStoresUnavailable");
+        QVERIFY(toggle && unavailable);
+        m_controller->setStoreProtectionActualForTest(QStringLiteral("unprotected"));
+        QTRY_VERIFY(toggle->property("enabled").toBool());
+        QTRY_COMPARE_WITH_TIMEOUT(toggle->property("checked").toBool(), true, 3000);
+
+        clickItem(toggle);
+        QTRY_VERIFY(!settings->labsProtectFreshStores());
+        QTRY_VERIFY(!toggle->property("enabled").toBool());
+        QTRY_VERIFY(unavailable->isVisible());
+    }
+
+    void aVaultKindStoreThatCannotAnswerDoesNotEnableProtection()
+    {
+        auto *settings = m_controller->settings();
+        SecretStore *originalStore = settings->secretStore();
+        FlagSecretStore vaultStore(this);
+        vaultStore.kind = QStringLiteral("passphrase-vault");
+        vaultStore.available = false;
+        const auto restore = qScopeGuard([&] {
+            m_controller->setStoreProtectionActualForTest(QString());
+            if (originalStore)
+                settings->setSecretStore(originalStore);
+        });
+        settings->setSecretStore(&vaultStore);
+        m_controller->setStoreProtectionActualForTest(QStringLiteral("unprotected"));
+        QVERIFY(!m_controller->storeProtectionAvailable());
+        openSection(QStringLiteral("labs"));
+        auto *toggle = item("labsProtectFreshStoresSwitch");
+        auto *unavailable = item("labsProtectFreshStoresUnavailable");
+        QVERIFY(toggle && unavailable);
         QTRY_VERIFY(!toggle->property("enabled").toBool());
         QTRY_VERIFY(unavailable->isVisible());
     }
