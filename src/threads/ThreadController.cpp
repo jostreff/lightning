@@ -851,6 +851,23 @@ void ThreadController::addAttachment(const QUrl &fileUrl)
         Q_EMIT attachmentRejected(reason);
 }
 
+void ThreadController::addAttachments(const QVariantList &fileUrls)
+{
+    if (!attachmentsSupported()) {
+        Q_EMIT attachmentRejected(
+            tr("Attachments are not supported on this backend."));
+        return;
+    }
+    for (const QVariant &value : fileUrls) {
+        const QUrl url = value.toUrl();
+        if (!url.isValid())
+            continue;
+        const QString reason = m_attachments->addFile(url, true);
+        if (!reason.isEmpty())
+            Q_EMIT attachmentRejected(reason);
+    }
+}
+
 void ThreadController::addDroppedAttachments(const QList<QUrl> &urls,
                                              const QString &portalKey)
 {
@@ -878,8 +895,11 @@ void ThreadController::addDroppedAttachments(const QList<QUrl> &urls,
                 Q_EMIT attachmentRejected(tr("That file cannot be read."));
                 return;
             }
-            for (const QUrl &url : resolved)
-                addAttachment(url);
+            for (const QUrl &url : resolved) {
+                const QString reason = m_attachments->addFile(url, true);
+                if (!reason.isEmpty())
+                    Q_EMIT attachmentRejected(reason);
+            }
         });
 }
 

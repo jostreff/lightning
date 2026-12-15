@@ -279,6 +279,7 @@ public:
     bool hasAttachments() const { return m_attachments && !m_attachments->isEmpty(); }
     bool attachmentsSupported() const;
     Q_INVOKABLE void addAttachment(const QUrl &fileUrl);
+    Q_INVOKABLE void addAttachments(const QVariantList &fileUrls);
     Q_INVOKABLE void addDroppedAttachments(const QList<QUrl> &urls,
                                            const QString &portalKey);
     Q_INVOKABLE bool pasteFromClipboard();

@@ -10,6 +10,7 @@
 #include <QtTest/QtTest>
 
 #include <QBuffer>
+#include <QClipboard>
 #include <QFile>
 #include <QFileInfo>
 #include <QFont>
@@ -2637,6 +2638,103 @@ private slots:
             QMetaObject::invokeMethod(scheduler, "cancel", Q_ARG(QString, id));
         QTest::qWait(30);
         m_controller->setCurrentRoomId(previousRoom);
+    }
+
+    void largeClipboardImagePasteStagesOffTheGuiThread()
+    {
+        const QString previousRoom = m_controller->currentRoomId();
+        const auto restoreRoom = qScopeGuard([&] {
+            m_controller->setCurrentRoomId(previousRoom);
+        });
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        QTest::qWait(30);
+        auto *composer = m_controller->composer();
+        QVERIFY(composer);
+        QVERIFY(!composer->hasAttachments());
+
+        QImage image(2560, 2560, QImage::Format_RGB32);
+        quint32 state = 0x1234567u;
+        uchar *bits = image.bits();
+        for (int y = 0; y < image.height(); ++y) {
+            uchar *row = bits + y * image.bytesPerLine();
+            for (int x = 0; x < image.width(); ++x) {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                row[x * 4 + 0] = uchar(state);
+                row[x * 4 + 1] = uchar(state >> 8);
+                row[x * 4 + 2] = uchar(state >> 16);
+                row[x * 4 + 3] = 0xff;
+            }
+        }
+        QGuiApplication::clipboard()->setImage(image);
+
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(composer->pasteFromClipboard());
+        const qint64 returnedMs = timer.elapsed();
+        // The scale and PNG encode run on a worker: nothing is staged yet.
+        QCOMPARE(composer->attachments()->rowCount(), 0);
+        qInfo() << "paste large image: returned ms=" << returnedMs;
+        QTRY_COMPARE_WITH_TIMEOUT(composer->attachments()->rowCount(), 1,
+                                  15000);
+        composer->attachments()->removeAt(0);
+        QGuiApplication::clipboard()->setText(QStringLiteral(""));
+    }
+
+    void typingInALargeDraftStaysCheap()
+    {
+        const QString previousRoom = m_controller->currentRoomId();
+        const auto restoreRoom = qScopeGuard([&] {
+            m_controller->setCurrentRoomId(previousRoom);
+        });
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *settings = m_controller->settings();
+        ModeScope scope{settings, settings->composerMode(),
+                        m_controller->composer()};
+        auto *composer = m_controller->composer();
+        auto *editor = editorFor(QStringLiteral("markdown"));
+        QVERIFY(editor);
+
+        const QString big = QString(200000, QLatin1Char('x'))
+            + QStringLiteral(" hello @ali and /ni and :smi");
+        composer->setText(big);
+        editor->setProperty("cursorPosition", big.size());
+        QTest::qWait(20);
+
+        QElapsedTimer timer;
+        timer.start();
+        int hits = 0;
+        for (int i = 0; i < 20; ++i)
+            hits += composer->emojiCompletionsAt(big.size()).size();
+        const qint64 emojiMs = timer.elapsed();
+
+        timer.restart();
+        for (int i = 0; i < 10; ++i)
+            QTest::keyClick(m_window, 'y');
+        const qint64 typingMs = timer.elapsed();
+
+        timer.restart();
+        for (int i = 0; i < 10; ++i) {
+            composer->beginReply(QStringLiteral("$ev:mock.local"),
+                                 QStringLiteral("Bob"),
+                                 QStringLiteral("preview"));
+            composer->cancelReplyOrEdit();
+            composer->beginEdit(
+                QStringLiteral("$ev:mock.local"),
+                QStringLiteral("some **bold** text with `code`"), QString());
+            composer->cancelReplyOrEdit();
+        }
+        const qint64 switchMs = timer.elapsed();
+
+        qInfo() << "composer perf: emojiScans20=" << emojiMs
+                << "ms typing10in200k=" << typingMs
+                << "ms replyEditSwitches10=" << switchMs << "ms";
+        QVERIFY(hits > 0);
+        QVERIFY(emojiMs < 5000);
+        QVERIFY(typingMs < 5000);
+        QVERIFY(switchMs < 5000);
+        composer->clear();
     }
 
     // Scheduling is atomic: while a chosen copy prepares, the dialog refuses

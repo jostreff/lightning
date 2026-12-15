@@ -2,6 +2,8 @@
 #include "matrix/MockMatrixClient.h"
 #include "models/MentionSuggestionModel.h"
 
+#include <QElapsedTimer>
+#include <QSignalSpy>
 #include <QtTest/QtTest>
 
 namespace {
@@ -303,6 +305,61 @@ false,false,
                                      QStringLiteral("!t:example.org"), true);
         QVERIFY(model.roomMentionAllowed());
         QCOMPARE(model.rowCount(QModelIndex()), 1);
+    }
+
+    void bigRoomQueriesStayCheapAndSkipUnchangedReset()
+    {
+        MemberMock mock;
+        MentionSuggestionModel model;
+        model.setClient(&mock);
+        model.setRoomId(QStringLiteral("!big:hs"));
+        model.setRoomMentionAllowed(false);
+
+        QVariantList members;
+        members.reserve(12000);
+        for (int i = 0; i < 12000; ++i) {
+            members.append(member(
+                QStringLiteral("@user%1:hs").arg(i),
+                QStringLiteral("User Number %1").arg(i)));
+        }
+        members.append(member(QStringLiteral("@alice:hs"),
+                              QStringLiteral("Alice Example")));
+        mock.deliver(mock.m_op, QStringLiteral("!big:hs"), members);
+        QVERIFY(model.membersLoaded());
+
+        QElapsedTimer timer;
+        timer.start();
+        const QStringList queries = {
+            QStringLiteral("a"), QStringLiteral("al"),
+            QStringLiteral("ali"), QStringLiteral("alic"),
+            QStringLiteral("alice"), QStringLiteral("user1"),
+            QStringLiteral("user12"), QStringLiteral("zzz"),
+        };
+        for (const QString &query : queries) {
+            model.setQuery(query);
+            QCoreApplication::processEvents();
+        }
+        const qint64 elapsed = timer.elapsed();
+        qInfo() << "mention big-room queries ms=" << elapsed
+                << "members=12000";
+        QVERIFY2(elapsed < 2000,
+                 qPrintable(QStringLiteral("%1 ms for 8 queries over "
+                                           "12000 members")
+                                .arg(elapsed)));
+        QCOMPARE(model.get(0).value(QStringLiteral("userId")).toString(),
+                 QStringLiteral("@alice:hs"));
+
+        model.setQuery(QStringLiteral("alice"));
+        QCOMPARE(model.count(), 1);
+        QSignalSpy resets(&model,
+                          &QAbstractItemModel::modelAboutToBeReset);
+        // Same trimmed query, same results: no reset, so the popup list
+        // keeps its delegates instead of tearing them down per keystroke.
+        model.setQuery(QStringLiteral("alice "));
+        QCOMPARE(resets.count(), 0);
+        model.setQuery(QStringLiteral("user1"));
+        QCOMPARE(resets.count(), 1);
+        QVERIFY(model.count() > 1);
     }
 };
 

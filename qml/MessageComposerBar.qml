@@ -607,6 +607,9 @@ Item {
         var card = composerCard.mapToItem(Overlay.overlay, 0, 0)
         return Qt.point(p.x, card.y)
     }
+    property int lastRichMentionCursor: -1
+    property int lastRichMentionLength: -1
+    property int lastRichMentionVersion: -1
     function updateRichMentionState() {
         if (!root.richMode)
             return
@@ -615,6 +618,13 @@ Item {
             mentionPopup.close()
             return
         }
+        if (richInput.cursorPosition === root.lastRichMentionCursor
+                && richInput.length === root.lastRichMentionLength
+                && root.richTextVersion === root.lastRichMentionVersion)
+            return
+        root.lastRichMentionCursor = richInput.cursorPosition
+        root.lastRichMentionLength = richInput.length
+        root.lastRichMentionVersion = root.richTextVersion
         var plain = richInput.getText(0, richInput.length)
         var tok = pane.composer.mentionTokenAt(plain, richInput.cursorPosition)
         if (tok && tok.active === true
@@ -1017,6 +1027,15 @@ Item {
 
     property bool emojiPopupDismissed: false
     property bool emojiAutoConverting: false
+    // One keystroke fires both textChanged and cursorPositionChanged; the
+    // second scan of the same text and caret is pure waste.
+    property string lastEmojiScanText: ""
+    property int lastEmojiScanCursor: -1
+    property int lastEmojiRichCursor: -1
+    property int lastEmojiRichLength: -1
+    property int lastEmojiRichVersion: -1
+    property bool lastEmojiDismissed: false
+    property int richTextVersion: 0
     function checkEmojiAutoConvert(editor) {
         if (root.emojiAutoConverting)
             return
@@ -1057,6 +1076,25 @@ Item {
                 || root.vimNormal) {
             emojiPopup.close()
             return
+        }
+        if (root.richMode) {
+            if (richInput.cursorPosition === root.lastEmojiRichCursor
+                    && richInput.length === root.lastEmojiRichLength
+                    && root.richTextVersion === root.lastEmojiRichVersion
+                    && root.emojiPopupDismissed === root.lastEmojiDismissed)
+                return
+            root.lastEmojiRichCursor = richInput.cursorPosition
+            root.lastEmojiRichLength = richInput.length
+            root.lastEmojiRichVersion = root.richTextVersion
+            root.lastEmojiDismissed = root.emojiPopupDismissed
+        } else {
+            if (input.text === root.lastEmojiScanText
+                    && input.cursorPosition === root.lastEmojiScanCursor
+                    && root.emojiPopupDismissed === root.lastEmojiDismissed)
+                return
+            root.lastEmojiScanText = input.text
+            root.lastEmojiScanCursor = input.cursorPosition
+            root.lastEmojiDismissed = root.emojiPopupDismissed
         }
         var comps = pane.composer.emojiCompletionsAt(editor.cursorPosition)
         if (comps.length > 0 && !root.emojiPopupDismissed) {
@@ -1652,8 +1690,7 @@ Item {
         currentFolder: app.defaultFileDialogFolder()
         fileMode: "openMany"
         onAccepted: {
-            for (var i = 0; i < selectedFiles.length; ++i)
-                pane.composer.addAttachment(selectedFiles[i])
+            pane.composer.addAttachments(selectedFiles)
             root.focusStagedAttachmentSend()
         }
     }
@@ -3271,6 +3308,7 @@ Item {
                             enabled: pane.roomId !== ""
                             background: Rectangle { color: "transparent" }
                             onTextChanged: {
+                                root.richTextVersion += 1
                                 richSpellTimer.restart()
                                 root.refreshRichBlank()
                                 if (root.richSyncing || !root.richMode) {

@@ -163,6 +163,7 @@ public:
     Q_INVOKABLE void beginReply(const QString &eventId);
     Q_INVOKABLE void cancelReply();
     Q_INVOKABLE void addAttachment(const QUrl &fileUrl);
+    Q_INVOKABLE void addAttachments(const QVariantList &fileUrls);
     Q_INVOKABLE void addDroppedAttachments(const QList<QUrl> &urls,
                                            const QString &portalKey);
     Q_INVOKABLE bool pasteFromClipboard();

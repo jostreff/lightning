@@ -83,6 +83,13 @@ void EmojiCatalog::load()
         entry.searchKey.replace(QLatin1Char(':'), QLatin1Char(' '));
         if (entry.searchKey.contains(QLatin1String("technologist")))
             entry.searchKey += QStringLiteral(" developer coder programmer");
+        entry.foldedName = entry.name.toCaseFolded();
+        entry.foldedWords =
+            entry.foldedName.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        entry.foldedAliases = entry.keywords.isEmpty()
+            ? QStringList()
+            : entry.keywords.toCaseFolded().split(QLatin1Char(' '),
+                                                  Qt::SkipEmptyParts);
         const int index = m_entries.size();
         m_byEmoji.insert(entry.emoji, index);
         m_variants[entry.baseEmoji].append(index);
@@ -399,11 +406,8 @@ QVariantList EmojiCatalog::completionsForPrefix(const QString &prefix,
         const Entry &entry = m_entries.at(i);
         if (entry.emoji != entry.baseEmoji)
             continue;
-        const QString name = entry.name.toCaseFolded();
-        const QStringList aliases = entry.keywords.isEmpty()
-            ? QStringList()
-            : entry.keywords.toCaseFolded()
-                  .split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        const QString &name = entry.foldedName;
+        const QStringList &aliases = entry.foldedAliases;
         int tier = -1;
         if (name.startsWith(needle)) {
             tier = 0;
@@ -413,9 +417,7 @@ QVariantList EmojiCatalog::completionsForPrefix(const QString &prefix,
             }
         }
         if (tier < 0) {
-            const QStringList words =
-                name.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-            for (const QString &word : words) {
+            for (const QString &word : entry.foldedWords) {
                 if (word.startsWith(needle)) { tier = 1; break; }
             }
         }

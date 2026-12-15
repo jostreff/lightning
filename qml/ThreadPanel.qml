@@ -3720,8 +3720,7 @@ Rectangle {
         fileMode: "openMany"
         onAccepted: {
             if (panel.threadPostBlocked) return
-            for (var i = 0; i < selectedFiles.length; ++i)
-                pane.thread.addAttachment(selectedFiles[i])
+            pane.thread.addAttachments(selectedFiles)
         }
     }
 

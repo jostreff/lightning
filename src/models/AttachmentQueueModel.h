@@ -179,7 +179,7 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    Q_INVOKABLE QString addFile(const QUrl &fileUrl);
+    Q_INVOKABLE QString addFile(const QUrl &fileUrl, bool deferCapture = false);
     Q_INVOKABLE quint64 inspectPhoto(int row, const QString &mode);
     Q_INVOKABLE void reviewFolder(const QUrl &folder);
     Q_INVOKABLE void cancelFolderReview();
@@ -214,7 +214,7 @@ public:
         std::function<void(const QList<QUrl> &resolved)> done);
 
     QString addImageData(const QByteArray &bytes, const QString &mime,
-                         int width, int height);
+                         int width, int height, bool deferCapture = false);
     Q_INVOKABLE void removeAt(int row);
     Q_INVOKABLE void clearAll();
     Q_INVOKABLE void retryAt(int row);
