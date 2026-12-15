@@ -207,7 +207,7 @@ async fn landed_announcement(target: &Room, space: &str, revision: &str) -> Opti
                 }
             }
         }
-        from = page.end?;
+        from = Some(page.end?);
     }
     None
 }
