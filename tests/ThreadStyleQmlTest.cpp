@@ -1078,17 +1078,16 @@ ApplicationWindow {
             if (model.at(i).toMap().value(QStringLiteral("rootEventId")).toString() == anchor)
                 anchorRow = i;
         QVERIFY(anchorRow > 15);
-        QQuickItem *keptItem = nullptr;
-        QTRY_VERIFY_WITH_TIMEOUT(([&] {
-            QMetaObject::invokeMethod(list, "itemAtIndex",
-                                      Q_RETURN_ARG(QQuickItem *, keptItem),
-                                      Q_ARG(int, anchorRow));
-            return keptItem != nullptr;
-        })(), 4000);
-        const qreal keptOffset = list->property("contentY").toReal() - keptItem->y();
-        QVERIFY2(qAbs(keptOffset - offset) <= 2.0,
-                 qPrintable(QStringLiteral("kept offset %1, expected %2")
-                                .arg(keptOffset).arg(offset)));
+        const auto keptOffsetNow = [&] {
+            QQuickItem *keptItem = nullptr;
+            if (!QMetaObject::invokeMethod(list, "itemAtIndex",
+                                           Q_RETURN_ARG(QQuickItem *, keptItem),
+                                           Q_ARG(int, anchorRow))
+                || !keptItem)
+                return -999.0;
+            return list->property("contentY").toReal() - keptItem->y();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(keptOffsetNow() - offset) <= 2.0, 4000);
     }
 
     void panelStyleCanOpenThreadsInTheMainView()

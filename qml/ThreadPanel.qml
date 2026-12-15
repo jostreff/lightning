@@ -65,6 +65,7 @@ Rectangle {
         _forumAnchorOffset = offset
         threadListView.positionViewAtIndex(idx, ListView.Beginning)
         forumAnchorTimer.tries = 0
+        forumAnchorTimer.settled = 0
         forumAnchorTimer.restart()
     }
     readonly property bool forumNarrowed: forumFilter !== "all" || forumTag !== ""
@@ -860,6 +861,7 @@ Rectangle {
                 interval: 25
                 repeat: true
                 property int tries: 0
+                property int settled: 0
                 onTriggered: {
                     if (!panel._forumRestorePending) {
                         stop()
@@ -867,13 +869,28 @@ Rectangle {
                     }
                     threadListView.forceLayout()
                     var it = threadListView.itemAtIndex(panel._forumAnchorRow)
-                    if (it) {
-                        panel._forumRestorePending = false
-                        stop()
-                        threadListView.contentY = it.y + panel._forumAnchorOffset
-                    } else if (++tries >= 40) {
-                        panel._forumRestorePending = false
-                        stop()
+                    if (!it) {
+                        settled = 0
+                        if (++tries >= 40) {
+                            panel._forumRestorePending = false
+                            stop()
+                        }
+                        return
+                    }
+                    var target = it.y + panel._forumAnchorOffset
+                    if (Math.abs(threadListView.contentY - target) > 1)
+                        threadListView.contentY = target
+                    if (Math.abs(threadListView.contentY - target) <= 1) {
+                        if (++settled >= 5 || ++tries >= 40) {
+                            panel._forumRestorePending = false
+                            stop()
+                        }
+                    } else {
+                        settled = 0
+                        if (++tries >= 40) {
+                            panel._forumRestorePending = false
+                            stop()
+                        }
                     }
                 }
             }
