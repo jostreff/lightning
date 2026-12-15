@@ -272,3 +272,48 @@ test-nonrust:
     when: always
     paths: [out/]
     expire_in: 1 week
+
+build-ai-runtimes:
+  image: nixos/nix:latest
+  tags: [saas-linux-2xlarge-amd64]
+  timeout: 2h 50m
+  rules:
+    - if: $PACKAGE_LANE == "1"
+      when: never
+    - if: $AI_RUNTIMES == "1"
+    - when: never
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+  cache:
+    - key:
+        files:
+          - flake.lock
+          - nix/*.nix
+        prefix: nix-closure
+      paths: [.ci-nix/]
+      when: always
+  script:
+    - !reference [.nix-cache-restore, script]
+    - !reference [.nix-cache-populate, script]
+    - |
+      pkg=$(nix build --no-link --print-out-paths ".#lightning-matrix-client")
+      echo "lightning package: $pkg"
+      sys=$(nix eval --raw --impure --expr 'builtins.currentSystem')
+      engines="whisper tesseract llama"
+      if [ "$sys" = "x86_64-linux" ]; then engines="$engines bergamot"; fi
+      mkdir -p out/ai-runtimes
+      paths=""
+      for engine in $engines; do
+        src="$pkg/libexec/lightning/lightning-ai-$engine"
+        test -x "$src"
+        cp "$src" out/ai-runtimes/
+        paths="$paths $src"
+      done
+      nix-store --export $(nix-store -qR $paths | sort -u) > out/ai-runtimes.closure
+      QT_QPA_PLATFORM=offscreen LIGHTNING_AI_RUNTIME_DIR="$PWD/out/ai-runtimes" "$pkg/bin/lightning-matrix" --ai-status > out/ai-status.txt
+      cat out/ai-status.txt
+      for engine in $engines; do grep -q "^engine=$engine installed=yes" out/ai-status.txt; done
+  artifacts:
+    when: always
+    paths: [out/ai-runtimes/, out/ai-runtimes.closure, out/ai-status.txt]
+    expire_in: 1 week

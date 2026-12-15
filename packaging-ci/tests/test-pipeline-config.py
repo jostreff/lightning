@@ -2730,6 +2730,29 @@ for _script in sorted(set(re.findall(r"\./(packaging-ci/scripts/[\w./-]+\.sh)", 
     check(os.path.isfile(_path) and os.access(_path, os.X_OK),
           f"{_script}, run by a CI job, is executable")
 
+# The opt-in AI-runtimes job in the mirror CI file (parsed there in full by
+# test-ci-test-gates.py): present, AI_RUNTIMES-gated, three artifact paths.
+class _RefLoader(yaml.SafeLoader):
+    pass
+
+
+_RefLoader.add_constructor(
+    "!reference", lambda _l, _n: ("!reference", _l.construct_sequence(_n)))
+with open(os.path.join(HERE, "..", "..", ".gitlab", "remote-build.yml"),
+          encoding="utf-8") as _fh:
+    _rb_doc = yaml.load(_fh, Loader=_RefLoader)
+_ai_job = _rb_doc.get("build-ai-runtimes") or {}
+check(isinstance(_rb_doc.get("build-ai-runtimes"), dict),
+      "build-ai-runtimes is defined in remote-build.yml")
+check('$AI_RUNTIMES == "1"' in [r.get("if") for r in _ai_job.get("rules", [])],
+      "build-ai-runtimes requires AI_RUNTIMES==1")
+check(all(r.get("when") == "never" or r.get("if") in ('$AI_RUNTIMES == "1"', '$PACKAGE_LANE == "1"')
+          for r in _ai_job.get("rules", [])),
+      "build-ai-runtimes runs on no other condition")
+check(sorted(_ai_job.get("artifacts", {}).get("paths", []))
+      == sorted(["out/ai-runtimes/", "out/ai-runtimes.closure", "out/ai-status.txt"]),
+      "build-ai-runtimes uploads the runtimes, closure and status")
+
 if errors:
     print(f"\nPipeline config tests FAILED ({len(errors)})", file=sys.stderr)
     sys.exit(1)
