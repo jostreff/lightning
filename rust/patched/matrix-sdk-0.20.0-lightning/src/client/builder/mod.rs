@@ -711,7 +711,7 @@ impl ClientBuilder {
             client
         };
 
-        let http_client = HttpClient::new(
+        let mut http_client = HttpClient::new(
             #[cfg_attr(target_family = "wasm", allow(clippy::infallible_destructuring_match))]
             match self.http_cfg.unwrap_or_default() {
                 #[cfg(not(target_family = "wasm"))]
