@@ -310,6 +310,7 @@ build-ai-runtimes:
         paths="$paths $src"
       done
       nix-store --export $(nix-store -qR $paths | sort -u) > out/ai-runtimes.closure
+      ls -lh out/ai-runtimes.closure out/ai-runtimes
       QT_QPA_PLATFORM=offscreen LIGHTNING_AI_RUNTIME_DIR="$PWD/out/ai-runtimes" "$pkg/bin/lightning-matrix" --ai-status > out/ai-status.txt
       cat out/ai-status.txt
       for engine in $engines; do grep -q "^engine=$engine installed=yes" out/ai-status.txt; done
