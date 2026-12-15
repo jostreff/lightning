@@ -535,6 +535,11 @@ check(windows.get("artifacts", {}).get("expire_in") == "7 days",
       "Windows test artifacts expire in seven days")
 check(windows.get("artifacts", {}).get("access") == "developer",
       "Windows test artifacts are limited to developers")
+with open(os.path.join(HERE, "..", "infrastructure", "windows-runner",
+                       "config.example.toml"), encoding="utf-8") as _f:
+    _win_runner_cfg = _f.read()
+check(_win_runner_cfg.count(f'"{WINDOWS_IMAGE}"') >= 2,
+      "the example runner config runs the pinned Windows builder image and allowlists it")
 
 windows_gate = windows["rules"]
 windows_vars = {
