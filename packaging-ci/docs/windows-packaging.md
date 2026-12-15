@@ -18,7 +18,7 @@ requires Qt Core, Gui, Qml, Quick, Quick Controls 2, Network, Sql, Widgets, and
 Multimedia
 (minimum Qt 6.5). Qt DBus and libsecret are optional. At the time of this
 decision (2026-07-22) the development shell used Qt 6.11.1 and Rust 1.95.0.
-Fedora 44 provides a coherent Qt 6.11.2
+Fedora 44 provides a coherent Qt 6.11.3
 MinGW cross-toolchain, so this image does not downgrade Qt. Rust officially
 supports cross-compiling the Tier-1 `x86_64-pc-windows-gnu` target, and the
 source's Unix-only permission APIs are protected by `cfg(unix)`.
@@ -32,7 +32,7 @@ test must still pass before the application artifact can be called successful.
 
 Fedora's MinGW QtMultimedia package has the target library and Windows Media
 Foundation backend but omits the `QtMultimedia` QML import used by Lightning.
-The builder verifies the official Qt 6.11.2 qtmultimedia source archive by
+The builder verifies the official Qt 6.11.3 qtmultimedia source archive by
 SHA-256 and cross-builds that matching QML module. Runtime staging then copies
 the QML imports, explicit Qt plugins, and the recursively closed PE DLL graph;
 it does not copy the Qt SDK.

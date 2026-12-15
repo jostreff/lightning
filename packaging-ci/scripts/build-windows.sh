@@ -210,7 +210,7 @@ jq -n \
     '{version:$version, source_commit:$source_commit,
       packaging_commit:$packaging_commit, target:"x86_64-pc-windows-gnu",
       build_kind:$build_kind, runner_kind:"linux-cross", signed:$signed,
-      qt_version:"6.11.2", rust_version:"1.98.1", build_timestamp:$timestamp,
+      qt_version:"6.11.3", rust_version:"1.98.1", build_timestamp:$timestamp,
       gif_keys_embedded:$gif_keys_embedded, native_windows_tested:false}' \
     >"$STAGE_DIR/build-info.json"
 cp /usr/local/share/lightning-windows-rpms.txt "$REPORT_DIR/builder-rpms.txt"

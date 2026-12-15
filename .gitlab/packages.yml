@@ -725,7 +725,7 @@ build-windows-amd64:
   extends: .pkg-build
   rules:
     - if: '$PACKAGE_LANE == "1" && $PACKAGE_ARCH =~ /^(all|amd64)$/ && $PACKAGE_FORMATS =~ /^all$|(^|,)windows(,|$)/'
-  image: registry.gitlab.com/lightning-matrix/lightning/windows-builder@sha256:84a86df5eb3087350cd26ca4412797d2e17f9fc8d4d09f4013e810f63d3b36d6 # fedora44-qt6.11.2-ffmpeg7.1.1-gst1.28.5-rust1.98.1-v9
+  image: registry.gitlab.com/lightning-matrix/lightning/windows-builder@sha256:84a86df5eb3087350cd26ca4412797d2e17f9fc8d4d09f4013e810f63d3b36d6 # fedora44-qt6.11.3-ffmpeg7.1.1-gst1.28.5-rust1.98.1-v9
   tags: [saas-linux-2xlarge-amd64]
   timeout: 2h
   variables:
