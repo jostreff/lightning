@@ -207,7 +207,12 @@ check(sorted(_ai_paths) == sorted(["out/ai-runtimes/", "out/ai-runtimes.closure"
 _ai_script = "\n".join(str(x) for x in (_ai or {}).get("script", []))
 for _needle in ('".#lightning-matrix-client"', "nix-store --export", "nix-store -qR",
                 "out/ai-runtimes.closure", "LIGHTNING_AI_RUNTIME_DIR", "--ai-status",
-                "out/ai-status.txt", "installed=yes"):
+                "out/ai-status.txt", "installed=yes",
+                'engines="whisper tesseract llama"',
+                'if [ "$sys" = "x86_64-linux" ]; then engines="$engines bergamot"; fi',
+                'src="$pkg/libexec/lightning/lightning-ai-$engine"',
+                'cp "$src" out/ai-runtimes/',
+                'test -x "out/ai-runtimes/lightning-ai-$engine"'):
     check(_needle in _ai_script, f"build-ai-runtimes script uses {_needle}")
 _ai_expanded = "\n".join(str(x) for x in script_of("build-ai-runtimes")) if isinstance(_ai, dict) else ""
 check(".ci-nix/nix-cache-info" in _ai_expanded and "populating .ci-nix" in _ai_expanded,

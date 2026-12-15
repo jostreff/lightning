@@ -309,6 +309,7 @@ build-ai-runtimes:
         cp "$src" out/ai-runtimes/
         paths="$paths $src"
       done
+      for engine in $engines; do test -x "out/ai-runtimes/lightning-ai-$engine"; done
       nix-store --export $(nix-store -qR $paths | sort -u) > out/ai-runtimes.closure
       ls -lh out/ai-runtimes.closure out/ai-runtimes
       QT_QPA_PLATFORM=offscreen LIGHTNING_AI_RUNTIME_DIR="$PWD/out/ai-runtimes" "$pkg/bin/lightning-matrix" --ai-status > out/ai-status.txt
