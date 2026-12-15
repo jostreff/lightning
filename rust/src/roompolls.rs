@@ -494,13 +494,13 @@ mod tests {
             relating("@mallory:x", 2400, None),
         ];
         let (voters, you_voted, ended) =
-            tally(&start, &relations, |user| user.as_str() == "@alice:x", own);
+            tally(&start, &relations, |user| user.as_str() == "@alice:x", &own);
         assert_eq!(voters, 2, "bob's spoiled latest vote counts for nothing");
         assert!(you_voted);
         assert!(!ended, "a stranger's end does not close the poll");
 
         let (voters, _, ended) =
-            tally(&start, &relations, |user| user.as_str() == "@mallory:x", own);
+            tally(&start, &relations, |user| user.as_str() == "@mallory:x", &own);
         assert!(ended);
         assert_eq!(voters, 2);
     }
@@ -515,7 +515,7 @@ mod tests {
             relating("@carol:x", 3000, Some(&["b"])),
         ];
         let (voters, _, ended) =
-            tally(&start, &relations, |user| user.as_str() == "@alice:x", own);
+            tally(&start, &relations, |user| user.as_str() == "@alice:x", &own);
         assert!(ended);
         assert_eq!(voters, 1);
     }

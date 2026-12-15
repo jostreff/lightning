@@ -1965,7 +1965,7 @@ void MockMatrixClient::seedMockData()
                                 evMultilineLinks, evShortAfterLong, ev9 };
 
     {
-        auto makePoll = [this, &now](const QString &sender,
+        auto makePoll = [this, &now, &general](const QString &sender,
                                      const QString &name,
                                      const QString &question,
                                      int secondsAgo) {
