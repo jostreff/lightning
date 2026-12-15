@@ -8,6 +8,7 @@
 #include "models/MessageSearchController.h"
 #include "profile/UserProfileResolver.h"
 
+#include <QElapsedTimer>
 #include <QFile>
 #include <QSet>
 #include <QSettings>
@@ -1019,6 +1020,81 @@ private Q_SLOTS:
         QCOMPARE(client.limits.last(), 100);
         QTRY_COMPARE(model.rowCount(), 100);
         QVERIFY(model.canLoadMore());
+    }
+
+    // A grown local page re-asks with a bigger limit, so its first rows are
+    // the rows already shown: appending must insert the tail, not reset the
+    // model and rebuild every delegate.
+    void aLocalLoadMoreAppendsRowsWithoutResettingTheModel()
+    {
+        PagedLocalSearchClient client;
+        QVERIFY(login(client));
+        client.available = 500;
+        MessageSearchController model;
+        model.setDebounceMs(0);
+        model.setClient(&client);
+        model.setQuery(QStringLiteral("needle"));
+        QTRY_COMPARE(model.rowCount(), 50);
+
+        QSignalSpy resets(&model, &QAbstractItemModel::modelAboutToBeReset);
+        QSignalSpy inserts(&model, &QAbstractItemModel::rowsAboutToBeInserted);
+        QElapsedTimer timer;
+        timer.start();
+        model.loadMore();
+        QTRY_COMPARE(model.rowCount(), 100);
+        qInfo() << "PERF local loadMore append 50->100 rows took"
+                << timer.elapsed() << "ms";
+        QCOMPARE(resets.count(), 0);
+        QCOMPARE(inserts.count(), 1);
+        QCOMPARE(model.rowAt(99).value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$e99"));
+
+        timer.restart();
+        model.loadMore();
+        QTRY_COMPARE(model.rowCount(), 150);
+        qInfo() << "PERF local loadMore append 100->150 rows took"
+                << timer.elapsed() << "ms";
+        QCOMPARE(resets.count(), 0);
+        QCOMPARE(inserts.count(), 2);
+        QCOMPARE(model.rowAt(149).value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$e149"));
+    }
+
+    // When the grown page's prefix moved (a newer hit indexed in front), the
+    // append shortcut must not splice onto the wrong rows: reset instead.
+    void aGrownLocalPageWithADifferentPrefixStillResets()
+    {
+        ManualSearchClient client;
+        QVERIFY(login(client));
+        MessageSearchController model;
+        model.setDebounceMs(0);
+        model.setClient(&client);
+        model.setQuery(QStringLiteral("needle"));
+        QVariantList firstPage;
+        for (int i = 0; i < 50; ++i) {
+            firstPage.append(resultRow(
+                QStringLiteral("!general:mock.local"),
+                QStringLiteral("$e%1").arg(i),
+                QStringLiteral("needle %1").arg(i)));
+        }
+        client.answerLocal(firstPage);
+        QTRY_COMPARE(model.rowCount(), 50);
+        QVERIFY(model.canLoadMore());
+
+        QSignalSpy resets(&model, &QAbstractItemModel::modelAboutToBeReset);
+        model.loadMore();
+        QVariantList grown;
+        grown.append(resultRow(QStringLiteral("!general:mock.local"),
+                               QStringLiteral("$new"),
+                               QStringLiteral("needle new")));
+        grown.append(firstPage);
+        client.answerLocal(grown);
+        QTRY_COMPARE(model.rowCount(), 51);
+        QCOMPARE(resets.count(), 1);
+        QCOMPARE(model.rowAt(0).value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$new"));
+        QCOMPARE(model.rowAt(50).value(QStringLiteral("eventId")).toString(),
+                 QStringLiteral("$e49"));
     }
 
     // The next limit grows from the raw page, not from the filtered rows: a
