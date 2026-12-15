@@ -376,6 +376,41 @@ private slots:
         delete m_controller;
     }
 
+    void neverOpenedSettingsPagesAreBuiltBeforeTheFirstSwitch()
+    {
+        m_controller->showSettings();
+        QCoreApplication::processEvents();
+        auto *screen = findItem(m_window->contentItem(),
+                                QStringLiteral("settingsScreenRoot"));
+        QVERIFY(screen);
+        QCOMPARE(screen->property("section").toString(),
+                 QStringLiteral("appearance"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            findItem(m_window->contentItem(),
+                     QStringLiteral("ignoredUsersCard")) != nullptr,
+            5000);
+        QCOMPARE(screen->property("section").toString(),
+                 QStringLiteral("appearance"));
+        auto *card = findItem(m_window->contentItem(),
+                              QStringLiteral("ignoredUsersCard"));
+        QVERIFY(card && !card->isVisible());
+        m_controller->showMain();
+        QCoreApplication::processEvents();
+        QVERIFY(screen->property("keptSections").toStringList().contains(
+            QStringLiteral("privacy")));
+        m_controller->showSettings();
+        screen->setProperty("section", QStringLiteral("privacy"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            findItem(m_window->contentItem(),
+                     QStringLiteral("ignoredUsersCard")) != nullptr
+                && findItem(m_window->contentItem(),
+                            QStringLiteral("ignoredUsersCard"))->isVisible(),
+            3000);
+        screen->setProperty("section", QStringLiteral("appearance"));
+        QCoreApplication::processEvents();
+        m_controller->showMain();
+    }
+
     void gifSettingsCombosDisplayPersistedValuesOnFirstOpen()
     {
         m_controller->settings()->setGifAutoplay(2);
