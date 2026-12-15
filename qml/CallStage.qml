@@ -124,28 +124,10 @@ Rectangle {
                     + "decrypted and is being dropped.")
     }
 
-    // Number of live cameras. A JS scan isn't a binding, so the model's change
-    // signals drive an explicit recount. dataChanged also fires for speaker
-    // levels; the walk is cheap for call-sized lists.
-    property int camerasOn: 0
-    function recountCameras() {
-        var n = 0;
-        if (root.participantModel) {
-            for (var i = 0; i < root.participantModel.count; ++i) {
-                var row = root.participantModel.get(i);
-                if (row && row.cameraOn === true)
-                    ++n;
-            }
-        }
-        root.camerasOn = n;
-    }
-    Connections {
-        target: root.participantModel
-        function onDataChanged() { root.recountCameras() }
-        function onCountChanged() { root.recountCameras() }
-    }
+    // The model owns the count: speaker-level dataChanged must not re-walk rows.
+    readonly property int camerasOn:
+        root.participantModel ? root.participantModel.camerasOn : 0
     Component.onCompleted: {
-        root.recountCameras();
         // The host's Loader rebuilds the stage on every room change while the
         // call outlives it, so full screen may already be on at creation.
         root.syncFullScreenWindow();
@@ -813,6 +795,7 @@ Rectangle {
             // full screen so two tiles never compete for one routing key.
             Loader {
                 anchors.fill: parent
+                asynchronous: true
                 active: !root.collapsed && !root.fullScreenActive
                         && root.effectiveLayout === "grid"
                 visible: active
@@ -834,6 +817,7 @@ Rectangle {
 
             Loader {
                 anchors.fill: parent
+                asynchronous: true
                 active: !root.collapsed && !root.fullScreenActive
                         && root.effectiveLayout === "spotlight"
                 visible: active
@@ -863,6 +847,7 @@ Rectangle {
                         Loader {
                             anchors.fill: parent
                             anchors.margins: 1
+                            asynchronous: true
                             sourceComponent: focusedSurface
                         }
 
@@ -1186,6 +1171,7 @@ Rectangle {
 
             Loader {
                 anchors.fill: parent
+                asynchronous: true
                 // Only while shown: a hidden Window still instantiates
                 // children, and an unseen VideoOutput would hold a frame and a
                 // router key.

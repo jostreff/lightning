@@ -34,6 +34,7 @@ class CallParticipantModel : public QAbstractListModel
                     "app.groupCall.participantModel")
 
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
+    Q_PROPERTY(int camerasOn READ camerasOn NOTIFY camerasOnChanged)
 
 public:
     enum Roles {
@@ -66,6 +67,8 @@ public:
 
     explicit CallParticipantModel(QObject *parent = nullptr);
 
+    int camerasOn() const { return m_camerasOn; }
+
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
@@ -97,6 +100,7 @@ public:
 
 Q_SIGNALS:
     void countChanged();
+    void camerasOnChanged();
 
 private:
     struct Entry {
@@ -112,9 +116,11 @@ private:
     };
 
     int indexOf(const QString &identity) const;
+    void refreshCamerasOn();
     void rearmReactionTimer(qint64 nowMs);
     static QList<int> mergeRow(Entry &entry, const CallParticipantRow &row);
 
     QVector<Entry> m_rows;
+    int m_camerasOn = 0;
     QTimer m_reactionTimer;
 };

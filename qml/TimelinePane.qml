@@ -2298,6 +2298,7 @@ Rectangle {
             objectName: "timelineCallStageHost"
             Layout.fillWidth: true
             Layout.preferredHeight: active ? root.callPanelHeight : 0
+            asynchronous: true
             active: root.callStageOwnsColumn
             visible: active
             sourceComponent: CallStage {
