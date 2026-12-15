@@ -82,9 +82,9 @@ gst-plugins-good while the published 0.9.8 macOS bundle carries none at all.
 **Known gaps, stated rather than glossed.** The AppImage's FFmpeg closure
 (`libavcodec`, `libavformat`, `libavutil` and the codec libraries they use) is
 built from Debian's GPL-enabled FFmpeg and is therefore **GPL-2-or-later**, not
-LGPL. The Windows package does not yet carry licence text for FFmpeg or for the
-Qt/GStreamer support libraries listed above, and the macOS bundle carries only
-part of its set. Both are tracked in
+LGPL. The Windows package carries the SDK's FFmpeg LGPL text with the GStreamer
+set, alongside the Qt licence directories listed above; the macOS bundle carries
+only part of its set. Both are tracked in
 [`docs/open-items.md`](open-items.md); the corresponding-source offer those
 GPL libraries require is an open decision recorded there.
 

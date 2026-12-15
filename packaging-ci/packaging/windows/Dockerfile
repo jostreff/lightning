@@ -344,7 +344,7 @@ RUN set -eu; \
     for licensed in \
         gstreamer-1.0 gst-plugins-base-1.0 gst-plugins-bad-1.0 gst-plugins-rs \
         libnice opus libvpx libsrtp orc zlib webrtc-audio-processing \
-        mingw-runtime; do \
+        mingw-runtime ffmpeg; do \
         cp -a "$src/share/licenses/$licensed" /usr/share/licenses/lightning-gstreamer/; \
     done; \
     x86_64-w64-mingw32-gcc \
