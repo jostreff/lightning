@@ -499,14 +499,22 @@ private slots:
             QSize size;
             ~Restore()
             {
-                QQmlExpression scale(qmlContext(t->m_root), nullptr,
-                                     QStringLiteral("AppTheme.textScale = 1.0"));
-                scale.evaluate();
-                t->m_window->resize(size);
-                if (auto *d = t->find(QStringLiteral("signOutConfirmDialog")))
+                if (auto *d = t->find(QStringLiteral("signOutConfirmDialog"))) {
                     QMetaObject::invokeMethod(d, "close");
+                    for (int i = 0; i < 100 && d->property("opened").toBool(); ++i)
+                        QTest::qWait(10);
+                }
+                if (t->m_root) {
+                    QQmlExpression scale(qmlContext(t->m_root), nullptr,
+                                         QStringLiteral("AppTheme.textScale = 1.0"));
+                    scale.evaluate();
+                }
+                t->m_window->resize(size);
+                for (int i = 0; i < 100 && t->m_window->size() != size; ++i)
+                    QTest::qWait(10);
                 if (auto *h = t->m_controller->cryptoHealth())
                     h->setSupported(false);
+                QTest::mouseMove(t->m_window, QPoint(1, 1));
                 QCoreApplication::processEvents();
             }
         } restore{this, originalSize};
@@ -542,8 +550,6 @@ private slots:
         Q_EMIT client->backupProgress(QStringLiteral("unknown"),
                                       QStringLiteral("unknown"), 0, 0);
 
-        auto *dialog = qobject_cast<QQuickItem *>(dialogObj);
-        QVERIFY(dialog);
         auto *warning = find(QStringLiteral("signOutKeyWarning"));
         auto *confirm = find(QStringLiteral("signOutConfirmButton"));
         auto *setUp = find(QStringLiteral("signOutSetUpRecovery"));
@@ -558,10 +564,10 @@ private slots:
                     && qobject_cast<QQuickItem *>(setUp)->isVisible()
                     && confirm->property("text").toString()
                            == QStringLiteral("Sign out anyway"));
-        QVERIFY2(dialog->width() > 420,
+        QVERIFY2(dialogObj->property("width").toReal() > 420,
                  qPrintable(QStringLiteral(
                      "dialog is %1 px wide at 150% in a 900 px window")
-                                .arg(dialog->width())));
+                                .arg(dialogObj->property("width").toReal())));
         for (QObject *candidate : { warning, confirm, setUp, accountName }) {
             auto *item = qobject_cast<QQuickItem *>(candidate);
             QVERIFY2(item && item->width() > 0 && item->height() > 0,
@@ -569,17 +575,24 @@ private slots:
                                     .arg(candidate->objectName())));
         }
 
-        const auto offenders = [dialog]() {
+        auto *windowContent = m_window->contentItem();
+        QVERIFY(windowContent);
+        const auto offenders = [dialogObj, windowContent]() {
+            const QRectF dialogRect(dialogObj->property("x").toReal(),
+                                    dialogObj->property("y").toReal(),
+                                    dialogObj->property("width").toReal(),
+                                    dialogObj->property("height").toReal());
             QStringList out;
-            for (QQuickItem *item : dialog->findChildren<QQuickItem *>()) {
+            for (QQuickItem *item : dialogObj->findChildren<QQuickItem *>()) {
                 if (!item->isVisible() || item->width() <= 0
                     || item->height() <= 0)
                     continue;
                 const QRectF rect = item->mapRectToItem(
-                    dialog, QRectF(QPointF(), item->size()));
-                if (rect.left() < -0.5 || rect.top() < -0.5
-                    || rect.right() > dialog->width() + 0.5
-                    || rect.bottom() > dialog->height() + 0.5) {
+                    windowContent, QRectF(QPointF(), item->size()));
+                if (rect.left() < dialogRect.left() - 0.5
+                    || rect.top() < dialogRect.top() - 0.5
+                    || rect.right() > dialogRect.right() + 0.5
+                    || rect.bottom() > dialogRect.bottom() + 0.5) {
                     const QString name = item->objectName().isEmpty()
                         ? QStringLiteral("<%1>")
                               .arg(QLatin1String(item->metaObject()->className()))
@@ -594,7 +607,8 @@ private slots:
         QTRY_VERIFY2(offenders().isEmpty(),
                      qPrintable(QStringLiteral(
                                     "items outside the %1x%2 dialog at 150%: %3")
-                                    .arg(dialog->width()).arg(dialog->height())
+                                    .arg(dialogObj->property("width").toReal())
+                                    .arg(dialogObj->property("height").toReal())
                                     .arg(offenders().join(QStringLiteral("; ")))));
     }
 
