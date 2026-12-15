@@ -168,10 +168,31 @@ pub(crate) fn tally(
     (voters, you_voted, end.is_some())
 }
 
+fn enqueue_failure(
+    events: &crate::EventQueueRef,
+    lifecycle: u64,
+    room_id: &str,
+    op_id: u64,
+    window_days: u32,
+    category: &str,
+) {
+    enqueue(events, json!({
+        "type": "room_polls",
+        "op_id": op_id,
+        "lifecycle": lifecycle,
+        "room_id": room_id,
+        "ok": false,
+        "category": category,
+        "entries": [],
+        "window_days": window_days,
+        "has_more": false,
+    }));
+}
+
 async fn poll_relations(
     room: &Room,
     poll_id: &EventId,
-) -> Vec<crate::stablepoll::Relating> {
+) -> Result<Vec<crate::stablepoll::Relating>, String> {
     let mut relations = Vec::new();
     let mut from = None;
     for _ in 0..RELATION_PAGES {
@@ -184,9 +205,12 @@ async fn poll_relations(
             ),
             recurse: true,
         };
-        let Ok(page) = room.relations(poll_id.to_owned(), options).await else {
-            break;
-        };
+        let page = room
+            .relations(poll_id.to_owned(), options)
+            .await
+            .map_err(|err| {
+                crate::rooms::classify_room_error(&err.to_string()).to_owned()
+            })?;
         for relation in &page.chunk {
             let raw = relation.raw();
             if crate::timeline::is_redacted(raw)
@@ -204,7 +228,7 @@ async fn poll_relations(
             break;
         }
     }
-    relations
+    Ok(relations)
 }
 
 // The timeline menu's rule: only the poll's creator may end it.
@@ -214,11 +238,15 @@ fn can_end_poll(creator: &UserId, own: Option<&UserId>, ended: bool) -> bool {
 
 fn has_more_polls(
     budget_exhausted: bool,
+    budget_can_grow: bool,
     error: bool,
     stopped_covered_with_end: bool,
     saw_pre_cutoff_poll: bool,
 ) -> bool {
-    budget_exhausted || error || stopped_covered_with_end || saw_pre_cutoff_poll
+    (budget_exhausted && budget_can_grow)
+        || error
+        || stopped_covered_with_end
+        || saw_pre_cutoff_poll
 }
 
 fn window_cutoff(window_days: u32) -> u64 {
@@ -229,9 +257,11 @@ fn window_cutoff(window_days: u32) -> u64 {
     now_ms.saturating_sub(u64::from(window_days.max(1)) * DAY_MS)
 }
 
+const SCAN_PAGE_CAP: usize = 240;
+
 fn scan_pages(window_days: u32) -> usize {
     let blocks = (u64::from(window_days.max(1)) + 29) / 30;
-    ((blocks * 40) as usize).min(240)
+    ((blocks * 40) as usize).min(SCAN_PAGE_CAP)
 }
 
 pub(crate) fn fetch_room_polls(
@@ -265,7 +295,7 @@ pub(crate) fn fetch_room_polls(
             }
         }
 
-        let mut error = false;
+        let mut error_category: Option<String> = None;
         let mut stopped_covered_with_end = false;
         let mut broke = false;
         let mut from: Option<String> = None;
@@ -284,8 +314,16 @@ pub(crate) fn fetch_room_polls(
             .await;
             let page = match page {
                 Ok(Ok(page)) => page,
-                _ => {
-                    error = true;
+                Ok(Err(err)) => {
+                    error_category = Some(
+                        crate::rooms::classify_room_error(&err.to_string())
+                            .to_owned(),
+                    );
+                    broke = true;
+                    break;
+                }
+                Err(_) => {
+                    error_category = Some("network".to_owned());
                     broke = true;
                     break;
                 }
@@ -340,9 +378,23 @@ pub(crate) fn fetch_room_polls(
                 }
             }
         }
+        if let Some(category) = &error_category {
+            if timelines.lifecycle_current(lifecycle) {
+                enqueue_failure(
+                    &events,
+                    lifecycle,
+                    &room_id,
+                    op_id,
+                    window_days,
+                    category,
+                );
+            }
+            return;
+        }
         let has_more = has_more_polls(
             !broke,
-            error,
+            scan_pages(window_days) < SCAN_PAGE_CAP,
+            false,
             stopped_covered_with_end,
             saw_pre_cutoff_poll,
         );
@@ -360,7 +412,22 @@ pub(crate) fn fetch_room_polls(
             if !timelines.lifecycle_current(lifecycle) {
                 return;
             }
-            let relations = poll_relations(&room, &start.event_id).await;
+            let relations = match poll_relations(&room, &start.event_id).await {
+                Ok(relations) => relations,
+                Err(category) => {
+                    if timelines.lifecycle_current(lifecycle) {
+                        enqueue_failure(
+                            &events,
+                            lifecycle,
+                            &room_id,
+                            op_id,
+                            window_days,
+                            &category,
+                        );
+                    }
+                    return;
+                }
+            };
             let creator = start.sender.clone();
             let (total_voters, you_voted, ended) = match own_id.as_deref() {
                 Some(own) => tally(&start, &relations, |user| {
@@ -545,13 +612,29 @@ mod tests {
     #[test]
     fn has_more_covers_each_stop_reason() {
         // Covered the window while older history remains.
-        assert!(has_more_polls(false, false, true, false));
+        assert!(has_more_polls(false, true, false, true, false));
         // Room start reached, but a poll older than the window was seen.
-        assert!(has_more_polls(false, false, false, true));
+        assert!(has_more_polls(false, true, false, false, true));
         // Room start reached and no older poll exists.
-        assert!(!has_more_polls(false, false, false, false));
-        assert!(has_more_polls(true, false, false, false));
-        assert!(has_more_polls(false, true, false, false));
+        assert!(!has_more_polls(false, true, false, false, false));
+        assert!(has_more_polls(true, true, false, false, false));
+        assert!(has_more_polls(false, true, true, false, false));
+        // Budget exhausted below the cap: a wider window scans further.
+        assert!(has_more_polls(
+            true,
+            scan_pages(30) < SCAN_PAGE_CAP,
+            false,
+            false,
+            false
+        ));
+        // Budget exhausted at the capped window: widening cannot grow it.
+        assert!(!has_more_polls(
+            true,
+            scan_pages(180) < SCAN_PAGE_CAP,
+            false,
+            false,
+            false
+        ));
     }
 
     #[test]
@@ -572,5 +655,115 @@ mod tests {
         assert_eq!(scan_pages(60), 80);
         assert_eq!(scan_pages(900), 240);
         assert!(window_cutoff(30) < window_cutoff(1));
+    }
+
+    fn test_bridge() -> crate::RustClient {
+        crate::RustClient::new(std::path::PathBuf::new()).expect("bridge")
+    }
+
+    fn bridge_with_joined_room(
+        bridge: &crate::RustClient,
+    ) -> (matrix_sdk::test_utils::mocks::MatrixMockServer, String) {
+        use matrix_sdk::ruma::room_id;
+        bridge.runtime.block_on(async {
+            let server = matrix_sdk::test_utils::mocks::MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            let room = server
+                .sync_joined_room(&client, room_id!("!polls:localhost"))
+                .await;
+            let room_id = room.room_id().to_owned();
+            *bridge.client.lock().expect("client slot") = Some(client);
+            (server, room_id.to_string())
+        })
+    }
+
+    fn drain_room_polls(bridge: &crate::RustClient, op_id: u64) -> serde_json::Value {
+        bridge.runtime.block_on(async {
+            let deadline =
+                tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+            loop {
+                let found = {
+                    let mut queue = bridge.events.lock().expect("events");
+                    let index = queue.iter().position(|line| {
+                        serde_json::from_str::<serde_json::Value>(line)
+                            .map(|value| {
+                                value["type"] == "room_polls"
+                                    && value["op_id"] == op_id
+                            })
+                            .unwrap_or(false)
+                    });
+                    index.map(|index| {
+                        let line = queue.remove(index).expect("queued event");
+                        serde_json::from_str(&line).expect("event json")
+                    })
+                };
+                if let Some(event) = found {
+                    return event;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "no room_polls event arrived"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+    }
+
+    #[test]
+    fn messages_failure_is_an_error_snapshot_not_an_empty_list() {
+        let bridge = test_bridge();
+        let (server, room_id) = bridge_with_joined_room(&bridge);
+        bridge.runtime.block_on(async {
+            server.mock_room_messages().error500().mount().await;
+        });
+
+        fetch_room_polls(&bridge, room_id, 30, 9101).expect("fetch accepted");
+        let event = drain_room_polls(&bridge, 9101);
+        assert_eq!(event["ok"], json!(false), "event: {event}");
+        assert!(
+            event["category"].as_str().is_some_and(|category| !category.is_empty()),
+            "category must be set: {event}"
+        );
+        assert_eq!(event["entries"].as_array().map(Vec::len), Some(0));
+        assert_eq!(event["has_more"], json!(false));
+    }
+
+    #[test]
+    fn relations_failure_is_an_error_snapshot_not_a_zero_tally() {
+        use matrix_sdk::ruma::AnyTimelineEvent;
+        use matrix_sdk::test_utils::mocks::RoomMessagesResponseTemplate;
+
+        let bridge = test_bridge();
+        let (server, room_id) = bridge_with_joined_room(&bridge);
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_millis() as u64;
+        let poll = json!({
+            "type": "m.poll.start", "event_id": "$poll", "room_id": room_id,
+            "sender": "@alice:localhost", "origin_server_ts": now_ms - 60_000,
+            "content": {
+                "m.text": [{"body": "Lunch?"}],
+                "m.poll": {"kind": "m.disclosed", "max_selections": 1,
+                    "question": {"m.text": [{"body": "Lunch?"}]},
+                    "answers": [{"m.id": "a", "m.text": [{"body": "Pizza"}]},
+                                {"m.id": "b", "m.text": [{"body": "Soup"}]}]}}});
+        let chunk: Raw<AnyTimelineEvent> = serde_json::from_value(poll).unwrap();
+        bridge.runtime.block_on(async {
+            server
+                .mock_room_messages()
+                .ok(RoomMessagesResponseTemplate::default().events(vec![chunk]))
+                .mount()
+                .await;
+            server.mock_room_relations().error500().mount().await;
+        });
+
+        fetch_room_polls(&bridge, room_id, 30, 9102).expect("fetch accepted");
+        let event = drain_room_polls(&bridge, 9102);
+        assert_eq!(event["ok"], json!(false), "event: {event}");
+        assert!(
+            event["category"].as_str().is_some_and(|category| !category.is_empty()),
+            "category must be set: {event}"
+        );
     }
 }
