@@ -9549,6 +9549,19 @@ if(BUILD_TESTING)
     set_tests_properties(creation-dialog-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # Dialog open/close latency sweep: creation/invite/join/leave/profile
+    # surfaces and the Settings shortcut rows timed offscreen, plus the
+    # room-roster lookups they drive timed against a large roster.
+    qt_add_executable(dialog-latency-qml-test
+        tests/DialogLatencyQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(dialog-latency-qml-test)
+    target_link_libraries(dialog-latency-qml-test PRIVATE Qt6::Test)
+    add_test(NAME dialog-latency-qml COMMAND dialog-latency-qml-test)
+    set_tests_properties(dialog-latency-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # SendLaterDialog through the keyboard on the real dialog: Return in the
     # date/time fields and on Schedule, Return committing a pending entry's
     # edit (the delegate is rebuilt mid-handler), a future prefill.
