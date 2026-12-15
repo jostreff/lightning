@@ -1258,6 +1258,8 @@ Popup {
             id: thumbStrip
             objectName: "viewerThumbnailStrip"
             orientation: ListView.Horizontal
+            // Window reloads replace the model; reuse avoids recreating every delegate in the navigation handler.
+            reuseItems: true
             model: viewer.entries
             spacing: 4
             clip: true
