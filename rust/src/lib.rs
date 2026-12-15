@@ -11618,13 +11618,10 @@ async fn unread_gap_events(
 ) -> Vec<matrix_sdk::deserialized_responses::TimelineEvent> {
     use matrix_sdk::room::MessagesOptions;
     let counts = room.read_receipts();
-    // 0 means the count is unknown (a limited sync can hide it), so only the stop, history end and deadline bound the fetch.
+    // Only the server count bounds the fetch: client counts cover delivered events alone and would cut a gap short.
+    // 0 means it is unknown, so only the stop, history end and deadline bound the fetch.
     let server_counts = room.unread_notification_counts();
-    let unread_bound = server_counts
-        .notification_count
-        .max(server_counts.highlight_count)
-        .max(counts.num_unread as u64)
-        .max(counts.num_notifications as u64);
+    let unread_bound = server_counts.notification_count.max(server_counts.highlight_count);
     let receipt = counts.latest_active.map(|r| r.event_id);
     let now_ms = push_verdict::now_ms();
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
