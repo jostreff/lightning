@@ -286,6 +286,17 @@ void RustSessionLifecycleTest::aPasswordSignInFailureNeverShowsTheBackendsMessag
         QStringLiteral("client_build_failed"),
         QStringLiteral("failed to build Matrix Rust SDK client: Error from the SQLite store"));
     QVERIFY2(!build.contains(QLatin1String("SQLite")) && !leaks(build), qPrintable(build));
+    const QString protectedStore = passwordText(
+        QStringLiteral("client_build_failed"),
+        QStringLiteral("the account's protected storage cannot be opened: "
+                       "a store key was not delivered"));
+    QVERIFY2(protectedStore.contains(QLatin1String("protected local storage")),
+             qPrintable(protectedStore));
+    QVERIFY2(protectedStore.contains(QLatin1String("store key was not delivered")),
+             qPrintable(protectedStore));
+    QVERIFY2(!protectedStore.contains(QLatin1String("Check your details")),
+             qPrintable(protectedStore));
+    QVERIFY(!protectedStore.contains(QLatin1String("server address")));
     QVERIFY2(passwordText(QStringLiteral("proxy_unreachable"), backend)
                  .startsWith(QStringLiteral("Can't reach the proxy.")),
              qPrintable(passwordText(QStringLiteral("proxy_unreachable"), backend)));

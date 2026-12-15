@@ -5,8 +5,12 @@
 
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QString>
+#include <QStringList>
 #include <QVariantList>
+
+#include <atomic>
 #include <QtQml/qqmlregistration.h>
 
 class QMediaDevices;
@@ -110,10 +114,24 @@ public:
     void noteCameraSwitchedOff(quint64 callGeneration);
     void noteCameraCallEnded(quint64 callGeneration);
 
+    struct AudioDeviceRow {
+        QString id;
+        QString description;
+        bool isDefault = false;
+    };
+
     using Selection = lightning::calls::DeviceChoice;
     Selection cameraSelection() const;
     Selection microphoneSelection() const;
     Selection speakerSelection() const;
+
+    /// Test seam: replaces Qt's speaker/microphone enumeration (which may
+    /// be stale); the rows are trusted until `applyPresentAudioForTest`
+    /// feeds independently probed names through the production apply path.
+    void setAudioDevicesForTest(const QVariantList &speakers,
+                                const QVariantList &microphones);
+    void applyPresentAudioForTest(const QSet<QString> &presentSpeakers,
+                                  const QSet<QString> &presentMicrophones);
 
 Q_SIGNALS:
     void devicesChanged();
@@ -132,6 +150,13 @@ private:
     bool cameraSwitchStateChanged(
         const lightning::calls::CameraSwitchState &before) const;
     void cancelCameraSwitchFailure();
+    QList<AudioDeviceRow> speakerRows() const;
+    QList<AudioDeviceRow> microphoneRows() const;
+    bool rowPresent(const AudioDeviceRow &row, bool speaker) const;
+    void launchPresentAudioProbe();
+    void applyPresentAudio(const QStringList &speakers,
+                           const QStringList &microphones);
+    void announceDeviceState();
 
     mutable QMediaDevices *m_devices = nullptr;
     lightning::calls::CameraSwitchState m_cameraSwitch;
@@ -143,4 +168,12 @@ private:
     bool m_lastCameraMissing = false;
     bool m_lastSpeakerMissing = false;
     QString m_microphoneFellBackFrom;
+    mutable QList<AudioDeviceRow> m_testSpeakers;
+    mutable QList<AudioDeviceRow> m_testMicrophones;
+    mutable bool m_hasTestAudioDevices = false;
+    mutable QSet<QString> m_presentSpeakers;
+    mutable QSet<QString> m_presentMicrophones;
+    mutable bool m_presentAudioKnown = false;
+    std::atomic_bool m_probeRunning{false};
+    std::atomic_bool m_probePending{false};
 };

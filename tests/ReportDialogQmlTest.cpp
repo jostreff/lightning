@@ -812,6 +812,62 @@ private Q_SLOTS:
         QCOMPARE(mock->mockIgnoreCallCount, 1);
     }
 
+    void aSecondSentReportStartsWithTheIgnoreBoxUnchecked()
+    {
+        auto *mock = m_app->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString user = QStringLiteral("@troll:mock.local");
+
+        const auto sendUserReport = [this]() {
+            m_app->moderation()->beginUserReport(
+                QStringLiteral("@troll:mock.local"),
+                QStringLiteral("!room:mock.local"));
+            m_app->moderation()->setCategory(QStringLiteral("spam"));
+            m_app->moderation()->submitReportDraft();
+            QTRY_COMPARE_WITH_TIMEOUT(
+                m_app->moderation()->reportDraft()
+                    .value(QStringLiteral("state")).toString(),
+                QStringLiteral("sent"), 2000);
+        };
+
+        sendUserReport();
+        auto *ignore = findVisual(content(),
+                                  QStringLiteral("reportIgnoreCheck"));
+        QVERIFY2(ignore, "a sent user report has no ignore action");
+        QVERIFY(ignore->isVisible());
+        QVERIFY2(!ignore->property("checked").toBool(),
+                 "the first sent screen pre-ticks the ignore box");
+        ignore->setProperty("checked", true);
+        QMetaObject::invokeMethod(ignore, "clicked");
+        QTRY_VERIFY_WITH_TIMEOUT(m_app->moderation()->isIgnored(user), 2000);
+        QCOMPARE(mock->mockIgnoreCallCount, 1);
+
+        auto *done = findVisual(content(), QStringLiteral("reportDoneButton"));
+        QVERIFY(done);
+        QVERIFY(done->isVisible());
+        QMetaObject::invokeMethod(done, "clicked");
+        settle();
+        QVERIFY(m_app->moderation()->reportDraft().isEmpty());
+
+        m_app->moderation()->unignoreUser(user);
+        QTRY_VERIFY_WITH_TIMEOUT(!m_app->moderation()->isIgnored(user), 2000);
+        const int ignores = mock->mockIgnoreCallCount;
+
+        sendUserReport();
+        ignore = findVisual(content(), QStringLiteral("reportIgnoreCheck"));
+        QVERIFY2(ignore, "the second sent report has no ignore action");
+        QTRY_VERIFY(ignore->isVisible());
+        QVERIFY2(!ignore->property("checked").toBool(),
+                 "the second sent screen pre-ticks the ignore box");
+
+        done = findVisual(content(), QStringLiteral("reportDoneButton"));
+        QVERIFY(done);
+        QMetaObject::invokeMethod(done, "clicked");
+        settle();
+        QCOMPARE(mock->mockIgnoreCallCount, ignores);
+        QVERIFY(!m_app->moderation()->isIgnored(user));
+    }
+
     void theStateReasonIsNamed()
     {
         QVariant value;

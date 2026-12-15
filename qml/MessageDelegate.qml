@@ -1638,11 +1638,12 @@ Item {
     readonly property real uploadProgress:
         model.uploadProgress === undefined ? -1 : model.uploadProgress
     readonly property bool mediaCaptionBody: {
-        if (!mediaRowBody) return false
+        if (!mediaRowBody || model.isSticker === true) return false
         var body = (model.body || "").trim()
         var name = (model.mediaFilename || "").trim()
-        return body.length > 0 && name.length > 0
-               && body.toLowerCase() !== name.toLowerCase()
+        return body.length > 0
+               && (name.length === 0
+                   || body.toLowerCase() !== name.toLowerCase())
     }
     readonly property bool isEmoteRow:
         model.eventType === 1 && model.redacted !== true
@@ -3423,6 +3424,9 @@ Item {
                                                     .arg(ts)
                                             if (why === "verified_user_unsigned_device")
                                                 return qsTr("%1 • not sent: a recipient's device is unsigned")
+                                                    .arg(ts)
+                                            if (why === "unsupported_encryption")
+                                                return qsTr("%1 • not sent: unsupported encryption in this room")
                                                     .arg(ts)
                                             return qsTr("%1 • not sent: an unknown error occurred")
                                                 .arg(ts)
@@ -8231,7 +8235,7 @@ Item {
                 event.accepted = true
             }
             readonly property string coverName:
-                model.mediaFilename || model.body || qsTr("video")
+                model.mediaFilename || qsTr("video")
             activeFocusOnTab: !videoBox.playerActive && root.rowActionsEnabled
             Keys.onPressed: (event) => {
                 if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier
@@ -8279,7 +8283,7 @@ Item {
                     anchors.bottomMargin: 30
                     width: Math.min(implicitWidth, videoBox.dispW - 48)
                     horizontalAlignment: Text.AlignHCenter
-                    text: model.mediaFilename || model.body || qsTr("Video")
+                    text: model.mediaFilename || qsTr("Video")
                     textFormat: Text.PlainText
                     color: AppTheme.textMuted
                     font.pixelSize: AppTheme.textMeta
@@ -8494,7 +8498,7 @@ Item {
             senderId: model.sender || ""
             senderAvatarMxc: model.senderAvatarMxc || ""
             threadRootId: model.threadRootId || ""
-            filename: model.mediaFilename || model.body || ""
+            filename: model.mediaFilename || ""
             mimetype: model.mediaMimetype || ""
             fileSize: model.mediaSize || 0
             durationMs: model.mediaDurationMs || 0
@@ -8619,7 +8623,8 @@ Item {
                     Layout.fillWidth: true
                     spacing: 1
                     Label {
-                        text: model.mediaFilename || model.body || qsTr("File")
+                        objectName: "fileCardTitle"
+                        text: model.mediaFilename || qsTr("File")
                         textFormat: Text.PlainText
                         color: AppTheme.text
                         font.pixelSize: AppTheme.textMeta

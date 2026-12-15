@@ -201,6 +201,8 @@ Token summaryToken(const TimelineEvent &event, const QString &actorLabel)
                  QString::number(event.galleryItems.size()) };
     }
 
+    const QString mediaName =
+        event.mediaFilename.isEmpty() ? event.body : event.mediaFilename;
     switch (event.type) {
     case TimelineEvent::Location:
         if (event.locationLive) {
@@ -213,23 +215,23 @@ Token summaryToken(const TimelineEvent &event, const QString &actorLabel)
         if (event.mediaMimetype.compare(QLatin1String("image/gif"),
                                         Qt::CaseInsensitive) == 0)
             return { Kind::Gif, {} };
-        return event.mediaFilename.isEmpty()
+        return mediaName.isEmpty()
             ? Token{ Kind::Image, {} }
-            : text(normalizePreviewText(event.mediaFilename));
+            : text(normalizePreviewText(mediaName));
     case TimelineEvent::File:
-        return event.mediaFilename.isEmpty()
+        return mediaName.isEmpty()
             ? Token{ Kind::File, {} }
-            : Token{ Kind::FileNamed, normalizePreviewText(event.mediaFilename) };
+            : Token{ Kind::FileNamed, normalizePreviewText(mediaName) };
     case TimelineEvent::Video:
-        return event.mediaFilename.isEmpty()
+        return mediaName.isEmpty()
             ? Token{ Kind::Video, {} }
-            : text(normalizePreviewText(event.mediaFilename));
+            : text(normalizePreviewText(mediaName));
     case TimelineEvent::Audio:
         if (event.mediaIsVoice)
             return { Kind::Voice, {} };
-        return event.mediaFilename.isEmpty()
+        return mediaName.isEmpty()
             ? Token{ Kind::Audio, {} }
-            : text(normalizePreviewText(event.mediaFilename));
+            : text(normalizePreviewText(mediaName));
     case TimelineEvent::Sticker:
         return { Kind::Sticker, {} };
     case TimelineEvent::Poll: {

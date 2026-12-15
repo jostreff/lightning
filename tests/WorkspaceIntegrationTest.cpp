@@ -1,4 +1,5 @@
 #include "support/LabsAppHarness.h"
+#include "support/SettledClick.h"
 
 #include "app/AppController.h"
 #include "app/ConversationPane.h"
@@ -523,6 +524,56 @@ private Q_SLOTS:
         compareSizes(paneSizes(), sizesBefore);
     }
 
+    void narrowPaneSwitcherClickSwitchesTheVisiblePane()
+    {
+        QVERIFY(startMock());
+        m_app->setCurrentRoomId(kGeneral);
+        QTRY_COMPARE(m_app->panes()->rowCount(), 1);
+        m_app->workspaces()->openInNewPane(kDevs);
+        QTRY_COMPARE_WITH_TIMEOUT(m_app->panes()->rowCount(), 2, 3000);
+        m_app->workspaces()->openInNewPane(kDm);
+        QTRY_COMPARE_WITH_TIMEOUT(m_app->panes()->rowCount(), 3, 3000);
+        QVERIFY(m_app->panes()->focusPane(QStringLiteral("p1")));
+
+        m_window->resize(640, 360);
+        QTest::qWait(350);
+        QCOMPARE(visiblePaneCount(), 1);
+        QCOMPARE(m_app->panes()->focusedPaneId(), QStringLiteral("p1"));
+        QQuickItem *switcher = visibleItem(QStringLiteral("paneSwitcherButton"));
+        QVERIFY(switcher);
+        QCOMPARE(switcher->property("text").toString(),
+                 QStringLiteral("Pane 1 of 3"));
+
+        QVERIFY(switchViaPaneSwitcher(QStringLiteral("p3")));
+        QTRY_COMPARE_WITH_TIMEOUT(m_app->panes()->focusedPaneId(),
+                                  QStringLiteral("p3"), 3000);
+        QCOMPARE(visiblePaneCount(), 1);
+        QQuickItem *p3Slot = findItem(m_window->contentItem(),
+                                      QStringLiteral("paneSlot_p3"));
+        QQuickItem *p1Slot = findItem(m_window->contentItem(),
+                                      QStringLiteral("paneSlot_p1"));
+        QVERIFY(p3Slot && p1Slot);
+        QVERIFY(p3Slot->isVisible());
+        QVERIFY(!p1Slot->isVisible());
+        switcher = visibleItem(QStringLiteral("paneSwitcherButton"));
+        QVERIFY(switcher);
+        QCOMPARE(switcher->property("text").toString(),
+                 QStringLiteral("Pane 3 of 3"));
+        QQuickItem *composer = findItem(p3Slot,
+                                        QStringLiteral("composerInput"));
+        QVERIFY(composer);
+        QTRY_VERIFY_WITH_TIMEOUT(composer->hasActiveFocus(), 3000);
+
+        QVERIFY(switchViaPaneSwitcher(QStringLiteral("p2")));
+        QTRY_COMPARE_WITH_TIMEOUT(m_app->panes()->focusedPaneId(),
+                                  QStringLiteral("p2"), 3000);
+        QCOMPARE(visiblePaneCount(), 1);
+        switcher = visibleItem(QStringLiteral("paneSwitcherButton"));
+        QVERIFY(switcher);
+        QCOMPARE(switcher->property("text").toString(),
+                 QStringLiteral("Pane 2 of 3"));
+    }
+
     void threadPaneUsesTheMainPlacementEvenWhenThreadsAreSide()
     {
         QVERIFY(startMock());
@@ -783,6 +834,85 @@ private:
             return !m_app->accountSwitching()
                 && m_app->auth()->currentUserId() == userId;
         }, 5000);
+    }
+
+    QObject *openedPaneSwitcherMenu() const
+    {
+        auto menus = m_root->findChildren<QObject *>(
+            QStringLiteral("paneSwitcherMenu"));
+        menus += m_window->findChildren<QObject *>(
+            QStringLiteral("paneSwitcherMenu"));
+        qInfo() << "pane switcher menus found:" << menus.size();
+        for (QObject *menu : menus) {
+            qInfo() << "menu opened=" << menu->property("opened").toBool()
+                    << "visible=" << menu->property("visible").toBool()
+                    << "count=" << menu->property("count").toInt();
+            if (menu->property("opened").toBool())
+                return menu;
+        }
+        return nullptr;
+    }
+
+    QQuickItem *visibleSwitcherRow(const QString &paneId) const
+    {
+        return visibleItem(QStringLiteral("paneSwitcherItem_") + paneId);
+    }
+
+    bool switchViaPaneSwitcher(const QString &paneId)
+    {
+        QQuickItem *switcher = visibleItem(QStringLiteral("paneSwitcherButton"));
+        if (!switcher) {
+            qInfo() << "switcher button not found";
+            return false;
+        }
+        qInfo() << "switcher button" << switcher->width() << switcher->height()
+                << switcher->mapToScene(QPointF(0, 0));
+        if (!testsupport::clickWhenSettled(m_window, switcher)) {
+            qInfo() << "switcher button click never settled";
+            return false;
+        }
+        QQuickItem *row = nullptr;
+        for (int i = 0; i < 60 && !row; ++i) {
+            QTest::qWait(50);
+            row = visibleSwitcherRow(paneId);
+        }
+        if (!row) {
+            qInfo() << "no visible switcher row after mouse click on the button,"
+                       " invoking click()";
+            QMetaObject::invokeMethod(switcher, "click");
+            for (int i = 0; i < 60 && !row; ++i) {
+                QTest::qWait(50);
+                row = visibleSwitcherRow(paneId);
+            }
+        }
+        if (!row) {
+            qInfo() << "switcher row never became visible; opened menu:"
+                    << openedPaneSwitcherMenu();
+            return false;
+        }
+        QObject *menu = row->property("menu").value<QObject *>();
+        qInfo() << "switcher row" << row->objectName() << row->width()
+                << row->height() << row->mapToScene(QPointF(0, 0))
+                << "menu=" << menu;
+        if (!testsupport::clickWhenSettled(m_window, row)) {
+            qInfo() << "switcher row click never settled";
+            return false;
+        }
+        if (menu
+            && !QTest::qWaitFor(
+                   [menu] { return !menu->property("opened").toBool(); },
+                   1500)) {
+            qInfo() << "switcher menu still opened after row click, clicking again";
+            if (!testsupport::clickWhenSettled(m_window, row))
+                return false;
+        }
+        if (!menu)
+            return m_app->panes()->focusedPaneId() == paneId;
+        const bool closed = QTest::qWaitFor(
+            [menu] { return !menu->property("opened").toBool(); }, 3000);
+        if (!closed)
+            qInfo() << "switcher menu never closed";
+        return closed;
     }
 
     static QQuickItem *findItem(QQuickItem *parent, const QString &name)

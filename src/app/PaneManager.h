@@ -152,6 +152,7 @@ private:
     QString m_focusedId;
     QSet<ConversationPane *> m_attached;
     QHash<QString, int> m_roomRefs;
+    QSet<QString> m_offlineCachedRooms;
     QSet<QString> m_openRooms;
     QString m_pendingSingleOpen;
     int m_lastVisibleCount = 0;

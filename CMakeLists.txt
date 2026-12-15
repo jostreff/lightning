@@ -583,6 +583,19 @@ elseif(LIGHTNING_REQUIRE_WEBRTC)
         "(or PkgConfig is unavailable). Pick one.")
 endif()
 
+# A fresh PulseAudio device list, independent of Qt Multimedia's cached
+# enumeration: Qt's PulseAudio backend may keep a removed sink/source.
+set(HAVE_LIGHTNING_LIBPULSE OFF)
+if(UNIX AND NOT APPLE AND PkgConfig_FOUND)
+    pkg_check_modules(LIBPULSE IMPORTED_TARGET libpulse)
+    if(LIBPULSE_FOUND)
+        set(HAVE_LIGHTNING_LIBPULSE ON)
+        message(STATUS "libpulse found — audio device lists are probed in")
+    else()
+        message(STATUS "libpulse not found — audio device lists trust Qt enumeration")
+    endif()
+endif()
+
 set(APP_SOURCES
     src/main.cpp
 
@@ -2022,6 +2035,11 @@ function(_lightning_configure_qml_module target _scope)
         target_link_libraries(${target} ${_scope} PkgConfig::GSTWEBRTC
             ${LIGHTNING_NOISE_LIBRARIES})
         target_compile_definitions(${target} ${_scope} HAVE_LIGHTNING_WEBRTC=1)
+    endif()
+
+    if(HAVE_LIGHTNING_LIBPULSE)
+        target_link_libraries(${target} ${_scope} PkgConfig::LIBPULSE)
+        target_compile_definitions(${target} ${_scope} LIGHTNING_HAVE_LIBPULSE=1)
     endif()
 
     # Windows Credential Manager backend for SecretStore (CredWriteW/ReadW/

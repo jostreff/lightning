@@ -3,6 +3,7 @@
 // privacy sweep scans includes the SDK store and its siblings.
 
 #include "storage/AppDataPaths.h"
+#include "storage/SecretStore.h"
 #include "storage/StoreKeyCustody.h"
 
 #include <QDir>
@@ -63,6 +64,7 @@ private Q_SLOTS:
     void aSearchKeyIsDeliveredWithItsOwnState();
     void everyStoreKindHasADistinctSecretName();
     void theAccountInventoryCoversTheStoreAndItsSiblings();
+    void onlyACustodyCapableStoreCanCreateNewKeys();
 };
 
 void StoreProtectionTest::aProtectionRequestIsNotProof()
@@ -191,6 +193,50 @@ void StoreProtectionTest::theAccountInventoryCoversTheStoreAndItsSiblings()
     QVERIFY2(found.contains(store),
              "the inventory does not find the account's SDK store");
     QVERIFY(matrix::app_data::allRoots().contains(matrix::app_data::primaryRoot()));
+}
+
+void StoreProtectionTest::onlyACustodyCapableStoreCanCreateNewKeys()
+{
+    struct FakeStore final : public SecretStore
+    {
+        bool secure = true;
+        bool available = true;
+        bool unlocked = true;
+        bool inconclusive = false;
+        bool isSecure() const override { return secure; }
+        bool isAvailable() const override { return available; }
+        QString backendName() const override { return QStringLiteral("fake"); }
+        bool storeSecret(const QString &, const QString &, const QString &) override
+        {
+            return true;
+        }
+        QString readSecret(const QString &, const QString &) const override
+        {
+            return {};
+        }
+        bool deleteSecret(const QString &, const QString &) override { return true; }
+        bool clearAccountSecrets(const QString &) override { return true; }
+        QString lastError() const override { return {}; }
+        bool unlockedForWriting() override { return unlocked; }
+        bool missesAreInconclusive() const override { return inconclusive; }
+    };
+
+    QVERIFY(!stk::canCustodyNewKeys(nullptr));
+    FakeStore capable;
+    QVERIFY(stk::canCustodyNewKeys(&capable));
+    capable.secure = false;
+    QVERIFY2(!stk::canCustodyNewKeys(&capable),
+             "an insecure stand-in must not be trusted with new store keys");
+    capable.secure = true;
+    capable.inconclusive = true;
+    QVERIFY2(!stk::canCustodyNewKeys(&capable),
+             "a stand-in whose misses are inconclusive cannot create keys");
+    capable.inconclusive = false;
+    capable.unlocked = false;
+    QVERIFY(!stk::canCustodyNewKeys(&capable));
+    capable.unlocked = true;
+    capable.available = false;
+    QVERIFY(!stk::canCustodyNewKeys(&capable));
 }
 
 QTEST_GUILESS_MAIN(StoreProtectionTest)

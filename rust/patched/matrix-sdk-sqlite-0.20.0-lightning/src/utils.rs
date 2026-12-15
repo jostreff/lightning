@@ -513,7 +513,8 @@ pub(crate) trait SqliteKeyValueStoreConnExt {
 impl SqliteKeyValueStoreConnExt for rusqlite::Connection {
     fn set_kv(&self, key: &str, value: &[u8]) -> rusqlite::Result<()> {
         self.execute(
-            "INSERT INTO kv VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2",
+            "INSERT INTO kv VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2 \
+             WHERE kv.value IS NOT excluded.value",
             (key, value),
         )?;
         Ok(())

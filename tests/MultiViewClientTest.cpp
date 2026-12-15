@@ -2,6 +2,7 @@
 #include "matrix/CppHttpMatrixClient.h"
 #include "matrix/MockMatrixClient.h"
 #include "matrix/RustTimelineIngest.h"
+#include "matrix/RustTimelineMirror.h"
 
 #ifdef ENABLE_RUST_SDK_BACKEND
 #include "matrix/RustSdkMatrixClient.h"
@@ -30,8 +31,11 @@ private slots:
     void closeThenReopenThroughThePublicApiIgnoresTheOldView();
     void deferredRecoveryIsScopedToTheSameViewRequest();
     void warmSubscriptionFollowsSuccessfulViewAdmission();
+    void openingATimelineErasesItsTrackerBeforeRetiringTheMirror();
 #ifdef ENABLE_RUST_SDK_BACKEND
     void failedIdentityOperationOutcomeReachesIdentityHandling();
+    void closingTheTimelineTrimsTheRoomMirror();
+    void aClosedViewEventTrimsTheRoomMirror();
 #endif
 
 private:
@@ -152,6 +156,12 @@ void MultiViewClientTest::reloadRetiresOnlyTheOtherViews()
              "the retained view keeps its subscription binding");
     QVERIFY2(reload.contains(QStringLiteral("Q_EMIT roomViewClosed(roomId)")),
              "a failed reload also retires the reloaded view");
+    const qsizetype eraseAt = reload.indexOf(
+        QStringLiteral("m_timelineTrackers.remove(oldRoom)"));
+    const qsizetype retireAt = reload.indexOf(
+        QStringLiteral("retireRoomTimelineMirror(oldRoom)"));
+    QVERIFY2(eraseAt >= 0 && retireAt > eraseAt,
+             "the other views' mirrors retire after their trackers go");
 }
 
 void MultiViewClientTest::reloadAndReuseReachTheIdentityRegistry()
@@ -565,6 +575,76 @@ void MultiViewClientTest::failedIdentityOperationOutcomeReachesIdentityHandling(
 
     client.handleRustEventForTest(event);
     QCOMPARE(finished.count(), 1);
+}
+#endif
+
+void MultiViewClientTest::openingATimelineErasesItsTrackerBeforeRetiringTheMirror()
+{
+    const QString source = sourceFile(QStringLiteral("RustSdkMatrixClient.cpp"));
+    QVERIFY2(!source.isEmpty(), "RustSdkMatrixClient.cpp not readable");
+
+    const qsizetype start = source.indexOf(
+        QStringLiteral("void RustSdkMatrixClient::openRoomTimeline("));
+    QVERIFY(start >= 0);
+    const qsizetype end = source.indexOf(
+        QStringLiteral("bool RustSdkMatrixClient::openRoomView("), start);
+    QVERIFY(end > start);
+    const QString body = source.mid(start, end - start);
+    const qsizetype eraseAt = body.indexOf(
+        QStringLiteral("m_timelineTrackers.remove(oldRoom)"));
+    const qsizetype retireAt = body.indexOf(
+        QStringLiteral("retireRoomTimelineMirror(oldRoom)"));
+    QVERIFY2(eraseAt >= 0 && retireAt > eraseAt, qPrintable(body));
+}
+
+#ifdef ENABLE_RUST_SDK_BACKEND
+namespace {
+QList<TimelineEvent> bigMirror(int rows)
+{
+    QList<TimelineEvent> events;
+    events.reserve(rows);
+    for (int i = 0; i < rows; ++i) {
+        TimelineEvent event;
+        event.eventId = QStringLiteral("$ev%1:localhost").arg(i);
+        events.append(event);
+    }
+    return events;
+}
+} // namespace
+
+void MultiViewClientTest::closingTheTimelineTrimsTheRoomMirror()
+{
+    SettingsManager settings;
+    RustSdkMatrixClient client(&settings);
+    const QString room = QStringLiteral("!big:localhost");
+    client.m_timelineTrackers[room].request(room);
+    client.m_timelines.insert(room, bigMirror(5000));
+
+    client.closeRoomTimeline();
+
+    QCOMPARE(client.m_timelines.value(room).size(),
+             matrix::rust_timeline::kBackgroundMirrorCap);
+    QVERIFY(!client.m_timelineTrackers.contains(room));
+}
+
+void MultiViewClientTest::aClosedViewEventTrimsTheRoomMirror()
+{
+    SettingsManager settings;
+    RustSdkMatrixClient client(&settings);
+    const QString room = QStringLiteral("!big:localhost");
+    auto &tracker = client.m_timelineTrackers[room];
+    tracker.request(room);
+    QVERIFY(tracker.adoptReset(room, 5));
+    client.m_timelines.insert(room, bigMirror(5000));
+
+    QJsonObject event;
+    event.insert(QStringLiteral("type"), QStringLiteral("timeline_closed"));
+    event.insert(QStringLiteral("room_id"), room);
+    event.insert(QStringLiteral("room_generation"), 5);
+    client.handleRustEventForTest(event);
+
+    QCOMPARE(client.m_timelines.value(room).size(),
+             matrix::rust_timeline::kBackgroundMirrorCap);
 }
 #endif
 

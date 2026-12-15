@@ -1,19 +1,148 @@
 #include "calls/CallDeviceController.h"
 
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QAudioDevice>
 #include <QCameraDevice>
+#include <QLoggingCategory>
 #include <QMediaDevices>
 #include <QVariantMap>
+
+#include <chrono>
+#include <functional>
+#include <thread>
 
 #include "app/SandboxEnvironment.h"
 #include "app/SettingsManager.h"
 #include "calls/CaptureDeviceSelection.h"
+#include "calls/PulseServerProbe.h"
+
+#if defined(LIGHTNING_HAVE_LIBPULSE)
+#include <pulse/pulseaudio.h>
+#endif
+
+Q_LOGGING_CATEGORY(lcCallDevices, "lightning.calls.devices")
 
 namespace {
 enum DeviceKind { Microphone, Speaker, Camera };
 
+#if defined(LIGHTNING_HAVE_LIBPULSE)
+struct PulseDeviceNames {
+    QStringList sinks;
+    QStringList sources;
+};
+
+struct PulseNameSink {
+    QStringList names;
+    bool done = false;
+};
+
+void collectPulseSourceName(pa_context *, const pa_source_info *info, int eol,
+                            void *userdata)
+{
+    auto *sink = static_cast<PulseNameSink *>(userdata);
+    if (eol) {
+        sink->done = true;
+        return;
+    }
+    if (info && info->name)
+        sink->names.append(QString::fromUtf8(info->name));
 }
+
+void collectPulseSinkName(pa_context *, const pa_sink_info *info, int eol,
+                          void *userdata)
+{
+    auto *sink = static_cast<PulseNameSink *>(userdata);
+    if (eol) {
+        sink->done = true;
+        return;
+    }
+    if (info && info->name)
+        sink->names.append(QString::fromUtf8(info->name));
+}
+
+bool pumpPulseUntil(pa_mainloop *mainloop, pa_context *context,
+                    const std::function<bool()> &done, int budgetMs)
+{
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(budgetMs);
+    while (!done() && std::chrono::steady_clock::now() < deadline) {
+        const pa_context_state state = pa_context_get_state(context);
+        if (state == PA_CONTEXT_FAILED || state == PA_CONTEXT_TERMINATED)
+            return false;
+        int retval = 0;
+        pa_mainloop_iterate(mainloop, 0, &retval);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return done();
+}
+
+bool probePulseAudioNames(PulseDeviceNames *out)
+{
+    if (!lightning::calls::qtPulseThreadRunning()
+        || !lightning::calls::pulseServerReachable())
+        return false;
+    pa_mainloop *mainloop = pa_mainloop_new();
+    if (!mainloop)
+        return false;
+    pa_context *context =
+        pa_context_new(pa_mainloop_get_api(mainloop), "Lightning audio devices");
+    if (!context) {
+        pa_mainloop_free(mainloop);
+        return false;
+    }
+    const auto cleanup = [&] {
+        pa_context_disconnect(context);
+        pa_context_unref(context);
+        pa_mainloop_free(mainloop);
+    };
+    if (pa_context_connect(context, nullptr, PA_CONTEXT_NOFLAGS, nullptr) < 0) {
+        cleanup();
+        return false;
+    }
+    if (!pumpPulseUntil(mainloop, context,
+                        [context] {
+                            return pa_context_get_state(context)
+                                == PA_CONTEXT_READY;
+                        },
+                        800)) {
+        cleanup();
+        return false;
+    }
+    PulseNameSink sinks;
+    pa_operation *operation = pa_context_get_sink_info_list(
+        context, collectPulseSinkName, &sinks);
+    if (!operation) {
+        cleanup();
+        return false;
+    }
+    const bool sinksDone =
+        pumpPulseUntil(mainloop, context, [&sinks] { return sinks.done; }, 800);
+    pa_operation_unref(operation);
+    if (!sinksDone) {
+        cleanup();
+        return false;
+    }
+    PulseNameSink sources;
+    operation = pa_context_get_source_info_list(context, collectPulseSourceName,
+                                                &sources);
+    if (!operation) {
+        cleanup();
+        return false;
+    }
+    const bool sourcesDone = pumpPulseUntil(
+        mainloop, context, [&sources] { return sources.done; }, 800);
+    pa_operation_unref(operation);
+    cleanup();
+    if (!sourcesDone)
+        return false;
+    out->sinks = sinks.names;
+    out->sources = sources.names;
+    return true;
+}
+#endif
+
+} // namespace
 
 CallDeviceController::CallDeviceController(QObject *parent) : QObject(parent)
 {
@@ -67,15 +196,15 @@ QString CallDeviceController::resolveActive(const QString &preferred,
     const auto present = [&](const QString &id) {
         switch (kind) {
         case Microphone:
-            for (const QAudioDevice &d : QMediaDevices::audioInputs()) {
-                if (QString::fromUtf8(d.id()) == id)
-                    return true;
+            for (const AudioDeviceRow &row : microphoneRows()) {
+                if (row.id == id)
+                    return rowPresent(row, false);
             }
             return false;
         case Speaker:
-            for (const QAudioDevice &d : QMediaDevices::audioOutputs()) {
-                if (QString::fromUtf8(d.id()) == id)
-                    return true;
+            for (const AudioDeviceRow &row : speakerRows()) {
+                if (row.id == id)
+                    return rowPresent(row, true);
             }
             return false;
         default:
@@ -198,13 +327,21 @@ void CallDeviceController::refreshDevices()
 bool CallDeviceController::hasMicrophone() const
 {
     ensureBackend();
-    return !QMediaDevices::audioInputs().isEmpty();
+    for (const AudioDeviceRow &row : microphoneRows()) {
+        if (rowPresent(row, false))
+            return true;
+    }
+    return false;
 }
 
 bool CallDeviceController::hasSpeaker() const
 {
     ensureBackend();
-    return !QMediaDevices::audioOutputs().isEmpty();
+    for (const AudioDeviceRow &row : speakerRows()) {
+        if (rowPresent(row, true))
+            return true;
+    }
+    return false;
 }
 
 bool CallDeviceController::camerasChosenByDesktop() const
@@ -229,14 +366,16 @@ QVariantList CallDeviceController::microphones() const
     const QString active = activeMicrophoneId();
     const QString preferred =
         m_settings ? m_settings->preferredMicrophoneId() : QString();
-    for (const QAudioDevice &device : QMediaDevices::audioInputs()) {
-        const QString id = QString::fromUtf8(device.id());
+    for (const AudioDeviceRow &device : microphoneRows()) {
+        if (!rowPresent(device, false))
+            continue;
+        const QString id = device.id;
         QVariantMap row;
         row.insert(QStringLiteral("id"), id);
-        row.insert(QStringLiteral("description"), device.description());
-        row.insert(QStringLiteral("isDefault"), device.isDefault());
+        row.insert(QStringLiteral("description"), device.description);
+        row.insert(QStringLiteral("isDefault"), device.isDefault);
         row.insert(QStringLiteral("active"),
-                   active.isEmpty() ? device.isDefault() : id == active);
+                   active.isEmpty() ? device.isDefault : id == active);
         row.insert(QStringLiteral("chosen"), id == preferred);
         out.append(row);
     }
@@ -250,14 +389,16 @@ QVariantList CallDeviceController::speakers() const
     const QString active = activeSpeakerId();
     const QString preferred =
         m_settings ? m_settings->preferredSpeakerId() : QString();
-    for (const QAudioDevice &device : QMediaDevices::audioOutputs()) {
-        const QString id = QString::fromUtf8(device.id());
+    for (const AudioDeviceRow &device : speakerRows()) {
+        if (!rowPresent(device, true))
+            continue;
+        const QString id = device.id;
         QVariantMap row;
         row.insert(QStringLiteral("id"), id);
-        row.insert(QStringLiteral("description"), device.description());
-        row.insert(QStringLiteral("isDefault"), device.isDefault());
+        row.insert(QStringLiteral("description"), device.description);
+        row.insert(QStringLiteral("isDefault"), device.isDefault);
         row.insert(QStringLiteral("active"),
-                   active.isEmpty() ? device.isDefault() : id == active);
+                   active.isEmpty() ? device.isDefault : id == active);
         row.insert(QStringLiteral("chosen"), id == preferred);
         out.append(row);
     }
@@ -487,14 +628,14 @@ void CallDeviceController::noteCameraCallEnded(quint64 callGeneration)
 
 namespace {
 
-template <typename ListT>
-QString describe(const ListT &devices, const QString &id)
+QString describe(const QList<CallDeviceController::AudioDeviceRow> &devices,
+                 const QString &id)
 {
     if (id.isEmpty())
         return {};
     for (const auto &device : devices) {
-        if (QString::fromUtf8(device.id()) == id)
-            return device.description();
+        if (device.id == id)
+            return device.description;
     }
     return {};
 }
@@ -521,19 +662,25 @@ CallDeviceController::Selection CallDeviceController::microphoneSelection() cons
     ensureBackend();
     const QString id = activeMicrophoneId();
     if (microphonePinned())
-        return {m_pinnedMicrophoneId, describe(QMediaDevices::audioInputs(), id),
+        return {m_pinnedMicrophoneId, describe(microphoneRows(), id),
                 id.isEmpty(), true};
-    return {id, describe(QMediaDevices::audioInputs(), id)};
+    return {id, describe(microphoneRows(), id)};
 }
 
 CallDeviceController::Selection CallDeviceController::speakerSelection() const
 {
     ensureBackend();
     const QString id = activeSpeakerId();
-    return {id, describe(QMediaDevices::audioOutputs(), id)};
+    return {id, describe(speakerRows(), id)};
 }
 
 void CallDeviceController::onDeviceListChanged()
+{
+    launchPresentAudioProbe();
+    announceDeviceState();
+}
+
+void CallDeviceController::announceDeviceState()
 {
     const bool unpinned = !m_pinnedMicrophoneId.isEmpty() && !microphonePinned();
     if (unpinned)
@@ -557,4 +704,154 @@ void CallDeviceController::onDeviceListChanged()
     m_lastSpeakerMissing = speakerMissing;
     if (moved)
         Q_EMIT activeDevicesChanged();
+}
+
+QList<CallDeviceController::AudioDeviceRow>
+CallDeviceController::speakerRows() const
+{
+    ensureBackend();
+    if (m_hasTestAudioDevices)
+        return m_testSpeakers;
+    QList<AudioDeviceRow> rows;
+    for (const QAudioDevice &device : QMediaDevices::audioOutputs()) {
+        rows.append({QString::fromUtf8(device.id()), device.description(),
+                     device.isDefault()});
+    }
+    return rows;
+}
+
+QList<CallDeviceController::AudioDeviceRow>
+CallDeviceController::microphoneRows() const
+{
+    ensureBackend();
+    if (m_hasTestAudioDevices)
+        return m_testMicrophones;
+    QList<AudioDeviceRow> rows;
+    for (const QAudioDevice &device : QMediaDevices::audioInputs()) {
+        rows.append({QString::fromUtf8(device.id()), device.description(),
+                     device.isDefault()});
+    }
+    return rows;
+}
+
+bool CallDeviceController::rowPresent(const AudioDeviceRow &row,
+                                      bool speaker) const
+{
+    if (!m_presentAudioKnown)
+        return true;
+    return speaker ? m_presentSpeakers.contains(row.id)
+                   : m_presentMicrophones.contains(row.id);
+}
+
+void CallDeviceController::launchPresentAudioProbe()
+{
+#if defined(LIGHTNING_HAVE_LIBPULSE)
+    if (m_hasTestAudioDevices)
+        return;
+    bool expected = false;
+    if (!m_probeRunning.compare_exchange_strong(expected, true)) {
+        m_probePending.store(true);
+        return;
+    }
+    QPointer<CallDeviceController> guard(this);
+    std::thread([guard] {
+        PulseDeviceNames names;
+        const bool answered = probePulseAudioNames(&names);
+        QCoreApplication *app = QCoreApplication::instance();
+        if (!app)
+            return;
+        QMetaObject::invokeMethod(
+            app,
+            [guard, answered, names] {
+                auto *devices = guard.data();
+                if (!devices)
+                    return;
+                devices->m_probeRunning.store(false);
+                if (answered)
+                    devices->applyPresentAudio(names.sinks, names.sources);
+                if (devices->m_probePending.exchange(false))
+                    devices->launchPresentAudioProbe();
+            },
+            Qt::QueuedConnection);
+    }).detach();
+#endif
+}
+
+void CallDeviceController::applyPresentAudio(const QStringList &speakers,
+                                             const QStringList &microphones)
+{
+    const QSet<QString> presentSpeakers(speakers.begin(), speakers.end());
+    const QSet<QString> presentMicrophones(microphones.begin(),
+                                           microphones.end());
+    if (m_presentAudioKnown && presentSpeakers == m_presentSpeakers
+        && presentMicrophones == m_presentMicrophones)
+        return;
+
+    bool anyListed = false;
+    for (const AudioDeviceRow &row : speakerRows()) {
+        if (presentSpeakers.contains(row.id)) {
+            anyListed = true;
+            break;
+        }
+    }
+    if (!anyListed) {
+        for (const AudioDeviceRow &row : microphoneRows()) {
+            if (presentMicrophones.contains(row.id)) {
+                anyListed = true;
+                break;
+            }
+        }
+    }
+    if (!anyListed) {
+        // The probe's names match nothing Qt lists (another audio backend),
+        // so filtering by them would empty the menus; trust Qt instead.
+        qCWarning(lcCallDevices)
+            << "audio device probe names no listed device; trusting Qt's list";
+        return;
+    }
+
+    const QString speakerBefore = activeSpeakerId();
+    const bool speakerMissingBefore = preferredSpeakerMissing();
+    const bool wasKnown = m_presentAudioKnown;
+    m_presentSpeakers = presentSpeakers;
+    m_presentMicrophones = presentMicrophones;
+    m_presentAudioKnown = true;
+    qCInfo(lcCallDevices)
+        << "audio devices probed: sinks=" << presentSpeakers.size()
+        << "sources=" << presentMicrophones.size() << "known-before=" << wasKnown;
+    announceDeviceState();
+    if (activeSpeakerId() != speakerBefore
+        || preferredSpeakerMissing() != speakerMissingBefore)
+        Q_EMIT audioOutputsChanged();
+}
+
+void CallDeviceController::setAudioDevicesForTest(
+    const QVariantList &speakers, const QVariantList &microphones)
+{
+    const auto rows = [](const QVariantList &list) {
+        QList<AudioDeviceRow> out;
+        for (const QVariant &value : list) {
+            const QVariantMap row = value.toMap();
+            out.append({row.value(QStringLiteral("id")).toString(),
+                        row.value(QStringLiteral("description")).toString(),
+                        row.value(QStringLiteral("isDefault")).toBool()});
+        }
+        return out;
+    };
+    m_testSpeakers = rows(speakers);
+    m_testMicrophones = rows(microphones);
+    m_hasTestAudioDevices = true;
+    m_presentSpeakers.clear();
+    m_presentMicrophones.clear();
+    m_presentAudioKnown = false;
+    announceDeviceState();
+}
+
+void CallDeviceController::applyPresentAudioForTest(
+    const QSet<QString> &presentSpeakers,
+    const QSet<QString> &presentMicrophones)
+{
+    applyPresentAudio(QStringList(presentSpeakers.begin(), presentSpeakers.end()),
+                      QStringList(presentMicrophones.begin(),
+                                  presentMicrophones.end()));
 }

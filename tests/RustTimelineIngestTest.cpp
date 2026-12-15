@@ -740,6 +740,7 @@ void RustTimelineIngestTest::sendRefusalCategoriesReachTheModelBoundary()
         QStringLiteral("own_session_unverified"),
         QStringLiteral("verified_identity_changed"),
         QStringLiteral("verified_user_unsigned_device"),
+        QStringLiteral("unsupported_encryption"),
         QStringLiteral("unknown"),
     };
     for (const QString &category : categories) {

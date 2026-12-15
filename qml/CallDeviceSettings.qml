@@ -79,8 +79,11 @@ ColumnLayout {
             Layout.fillWidth: true
             restoreAfterModelReset: false
             enabled: picker.entries.length > 0
-            displayText: picker.missing ? (picker.kind === "camera" ? qsTr("Chosen camera not connected")
-                                                                  : qsTr("Chosen microphone not connected"))
+            displayText: picker.missing ? (picker.kind === "camera"
+                                             ? qsTr("Chosen camera not connected")
+                                             : picker.kind === "speaker"
+                                               ? qsTr("Chosen output not connected")
+                                               : qsTr("Chosen microphone not connected"))
                                         : currentText
             model: {
                 var names = [qsTr("System default")];
@@ -448,6 +451,10 @@ ColumnLayout {
         activeId: {
             var _ = root.refreshTick;
             return app.callDevices.activeSpeakerId;
+        }
+        missing: {
+            var _ = root.refreshTick;
+            return root.activated && app.callDevices.preferredSpeakerMissing;
         }
     }
 

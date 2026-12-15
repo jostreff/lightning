@@ -822,8 +822,10 @@ void CppHttpMatrixClient::processTimelineEvent(const QString &roomId,
                 te.mediaMxcUrl.clear();
             } else {
                 te.mediaMxcUrl   = content.value(QStringLiteral("url")).toString();
-                te.mediaFilename = te.body;
                 const auto info = content.value(QStringLiteral("info")).toObject();
+                te.mediaFilename = content.value(QStringLiteral("filename")).toString();
+                if (te.mediaFilename.isEmpty())
+                    te.mediaFilename = info.value(QStringLiteral("filename")).toString();
                 te.mediaMimetype = info.value(QStringLiteral("mimetype")).toString();
                 te.mediaSize     = static_cast<qint64>(
                     info.value(QStringLiteral("size")).toDouble());
@@ -1733,8 +1735,10 @@ void CppHttpMatrixClient::loadOlderMessages(const QString &roomId)
                     te.type = isImage ? TimelineEvent::Image : TimelineEvent::File;
                     if (!content.contains(QStringLiteral("file"))) {
                         te.mediaMxcUrl   = content.value(QStringLiteral("url")).toString();
-                        te.mediaFilename = te.body;
                         const auto info = content.value(QStringLiteral("info")).toObject();
+                        te.mediaFilename = content.value(QStringLiteral("filename")).toString();
+                        if (te.mediaFilename.isEmpty())
+                            te.mediaFilename = info.value(QStringLiteral("filename")).toString();
                         te.mediaMimetype = info.value(QStringLiteral("mimetype")).toString();
                         te.mediaSize     = static_cast<qint64>(
                             info.value(QStringLiteral("size")).toDouble());

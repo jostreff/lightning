@@ -397,6 +397,22 @@ mod tests {
             ),
         ));
         assert_eq!(category(&olm), "cross_signing_missing");
+
+        let unsupported = matrix_sdk::Error::OlmError(Box::new(
+            matrix_sdk_base::crypto::OlmError::EventError(
+                matrix_sdk_base::crypto::EventError::UnsupportedAlgorithm,
+            ),
+        ));
+        assert_eq!(category(&unsupported), "unsupported_encryption");
+
+        let rebuilt = matrix_sdk::Error::SendQueueWedgeError(Box::new(
+            matrix_sdk::QueueWedgeError::GenericApiError {
+                msg: "the Encrypted message has been encrypted with a unsupported \
+                      algorithm."
+                    .to_owned(),
+            },
+        ));
+        assert_eq!(category(&rebuilt), "unsupported_encryption");
     }
 
     #[test]

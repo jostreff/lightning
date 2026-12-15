@@ -231,6 +231,7 @@ private Q_SLOTS:
     void consecutiveDeletionsCollapseIntoOneRow();
     void consecutiveImagesFromOneSenderFormGridsOfAtMostFour();
     void anImageGridBreaksOnSenderTextCaptionTimeAndThread();
+    void anImageGridLeavesOutAFilenameLessCaptionedImage();
     void anImageGridLeavesOutReactedRedactedEditedAndPendingImages();
     void anImageGridRegroupsWhenARowIsInsertedOrRemovedInTheMiddle();
     void anImageGridRowHostsItsMembersReceipts();
@@ -1533,6 +1534,7 @@ void TimelineModelDiffTest::sendRefusalCategoriesAreAllowListedWithoutResending(
         QStringLiteral("own_session_unverified"),
         QStringLiteral("verified_identity_changed"),
         QStringLiteral("verified_user_unsigned_device"),
+        QStringLiteral("unsupported_encryption"),
     };
     for (const QString &category : fixed) {
         TimelineEvent failed = makeEvent(QString(), QStringLiteral("nope"),
@@ -4802,6 +4804,35 @@ void TimelineModelDiffTest::anImageGridBreaksOnSenderTextCaptionTimeAndThread()
              (QList<int>{ 0, 1, 0, 1, -1, -1, -1, -1, 0, 1, 0, 1 }));
     QCOMPARE(gridMembers(m_model, 10),
              (QStringList{ QStringLiteral("$t1"), QStringLiteral("$t2") }));
+}
+
+void TimelineModelDiffTest::anImageGridLeavesOutAFilenameLessCaptionedImage()
+{
+    TimelineEvent captioned = makeImage(QStringLiteral("$n0"), kAlice, 0);
+    captioned.body = QStringLiteral("t104 caption on image two");
+    captioned.mediaFilename.clear();
+    m_client->mirror = { captioned,
+                         makeImage(QStringLiteral("$n1"), kAlice, 10),
+                         makeImage(QStringLiteral("$n2"), kAlice, 20) };
+    Q_EMIT m_client->timelineReset(kRoom);
+
+    QCOMPARE(gridIndices(m_model), (QList<int>{ -1, 0, 1 }));
+    QVERIFY2(m_model->layoutMetadataAt(0)
+                 .value(QStringLiteral("hasCaption"))
+                 .toBool(),
+             "a filename-less body is not metadata as a caption");
+    QCOMPARE(m_model->copyTextForEvent(QStringLiteral("$n0")),
+             QStringLiteral("t104 caption on image two"));
+
+    m_client->mirror = { makeImage(QStringLiteral("$s0"), kAlice, 0),
+                         makeImage(QStringLiteral("$s1"), kAlice, 10) };
+    Q_EMIT m_client->timelineReset(kRoom);
+
+    QCOMPARE(gridIndices(m_model), (QList<int>{ 0, 1 }));
+    QVERIFY(!m_model->layoutMetadataAt(0)
+                 .value(QStringLiteral("hasCaption"))
+                 .toBool());
+    QCOMPARE(m_model->copyTextForEvent(QStringLiteral("$s0")), QString());
 }
 
 void TimelineModelDiffTest::anImageGridLeavesOutReactedRedactedEditedAndPendingImages()

@@ -155,6 +155,36 @@ private slots:
         QDir(m_home.path() + QStringLiteral("/data")).removeRecursively();
     }
 
+    void aFreshProtectedBrowserSignInIsRefusedWhenNoStoreCanKeepKeys()
+    {
+#ifndef ENABLE_RUST_SDK_BACKEND
+        QSKIP("Browser sign-in exists on the Rust backend only.");
+#else
+        SettingsManager settings;
+        InMemorySecretStore secrets;
+        settings.setSecretStore(&secrets);
+        settings.setLabsProtectFreshStores(true);
+        RustSdkMatrixClient client(&settings);
+        client.setStoreProtectionRequested(true);
+        QSignalSpy failed(&client, &MatrixClient::loginFailed);
+        const QString alice = QStringLiteral("@alice:example.org");
+
+        Restore restore;
+        adopt(client, alice, QStringLiteral("DEVICEONE"), restore);
+        QCOMPARE(failed.count(), 1);
+        const QString message = failed.first().at(0).toString();
+        QVERIFY2(message.contains(
+                     QStringLiteral("did not save this account here")),
+                 qPrintable(message));
+        QVERIFY2(message.contains(
+                     QStringLiteral("Protect storage for new accounts")),
+                 qPrintable(message));
+        QCOMPARE(restore.calls, 0);
+        QVERIFY(!settings.hasSavedAccount(alice));
+        QVERIFY(!QFileInfo::exists(storeOf(alice)));
+#endif
+    }
+
     void aFailedRestoreLeavesNothingThatBlocksTheNextSignIn()
     {
 #ifndef ENABLE_RUST_SDK_BACKEND

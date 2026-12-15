@@ -1590,10 +1590,6 @@ bool CustomThemeStore::parseShared(const QString &payload, Theme *out,
         theme.groups = array.toVariantList();
     }
     normalizeColorGroups(&theme.groups, &theme.colors, theme.gradients);
-    if (theme.colors.isEmpty() && theme.gradients.isEmpty()) {
-        *error = tr("That theme has no colours in it.");
-        return false;
-    }
     *out = theme;
     return true;
 }

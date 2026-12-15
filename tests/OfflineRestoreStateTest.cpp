@@ -1,5 +1,6 @@
 
 #include "app/AppController.h"
+#include "app/ConversationPane.h"
 #include "app/SettingsManager.h"
 #include "auth/AccountManager.h"
 #include "storage/AppDataPaths.h"
@@ -7,6 +8,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -91,6 +93,30 @@ private:
                                     QStringLiteral("DEVICEID"), QString());
         openingAs(rust, userId);
         rust->handleRustEventForTest(restoredLoginOkFor(userId));
+        return rust->isLoggedIn()
+               && app.currentScreen() == AppController::MainScreen;
+    }
+
+    static bool restoredOfflineInRoom(AppController &app,
+                                      RustSdkMatrixClient *rust,
+                                      const QString &userId,
+                                      const QString &roomId)
+    {
+        app.settings()->setSecretStore(nullptr);
+        app.settings()->saveSession(revokeServer(), userId,
+                                     QStringLiteral("DEVICEID"), QString());
+        openingAs(rust, userId);
+        rust->handleRustEventForTest(
+            event(QStringLiteral("session_restored_offline")));
+        rust->handleRustEventForTest(restoredLoginOkFor(userId));
+        rust->handleRustEventForTest(QJsonObject{
+            {QStringLiteral("type"), QStringLiteral("rooms")},
+            {QStringLiteral("rooms"), QJsonArray{QJsonObject{
+                {QStringLiteral("id"), roomId},
+                {QStringLiteral("name"), QStringLiteral("Room")},
+                {QStringLiteral("last_activity_ms"), 1900000000000.0},
+                {QStringLiteral("membership"), QStringLiteral("joined")}}}}});
+        rust->handleRustEventForTest(syncState(QStringLiteral("offline")));
         return rust->isLoggedIn()
                && app.currentScreen() == AppController::MainScreen;
     }
@@ -351,6 +377,72 @@ private slots:
         QVERIFY2(!shown.isEmpty(), "sync stopped and the home page said nothing");
         QVERIFY2(!shown.contains(QStringLiteral("offline"), Qt::CaseInsensitive),
                  qPrintable(shown));
+#endif
+    }
+
+    void openRoomOpensTheLiveViewForAnAlreadyCurrentRestoredPane()
+    {
+#ifndef ENABLE_RUST_SDK_BACKEND
+        QSKIP("The offline restore path exists on the Rust backend only.");
+#else
+        QCoreApplication::setApplicationName(
+            QStringLiteral("offline-restore-openroom"));
+        const QString alice = QStringLiteral("@alice-open:example.org");
+        const QString room = QStringLiteral("!room-open:example.org");
+        AppController app(AppController::RustBackend);
+        auto *rust = app.findChild<RustSdkMatrixClient *>();
+        QVERIFY(rust);
+        QVERIFY(restoredOfflineInRoom(app, rust, alice, room));
+        QCOMPARE(rust->connectionState(), MatrixClient::Offline);
+        QVERIFY(!rust->initialSyncDone());
+
+        app.setCurrentRoomId(room);
+        ConversationPane *pane = app.focusedPane();
+        QVERIFY(pane);
+        QCOMPARE(pane->roomId(), room);
+        QTRY_COMPARE_WITH_TIMEOUT(pane->availability(),
+                                  int(ConversationPane::Available), 3000);
+        QVERIFY(pane->isVisible());
+        QVERIFY(!rust->openRoomViews().contains(room));
+
+        rust->setOpenRoomTimelineForTest(true);
+        app.openRoom(room);
+        QVERIFY(rust->openRoomViews().contains(room));
+#endif
+    }
+
+    void openRoomKeepsTheThreadTimelineOfAThreadPane()
+    {
+#ifndef ENABLE_RUST_SDK_BACKEND
+        QSKIP("The offline restore path exists on the Rust backend only.");
+#else
+        QCoreApplication::setApplicationName(
+            QStringLiteral("offline-restore-threadpane"));
+        const QString alice = QStringLiteral("@alice-thread:example.org");
+        const QString room = QStringLiteral("!room-thread:example.org");
+        const QString root = QStringLiteral("$rootopen:example.org");
+        AppController app(AppController::RustBackend);
+        auto *rust = app.findChild<RustSdkMatrixClient *>();
+        QVERIFY(rust);
+        QVERIFY(restoredOfflineInRoom(app, rust, alice, room));
+
+        app.setCurrentRoomId(room);
+        ConversationPane *pane = app.focusedPane();
+        QVERIFY(pane);
+        QTRY_COMPARE_WITH_TIMEOUT(pane->availability(),
+                                  int(ConversationPane::Available), 3000);
+        QVERIFY(pane->isVisible());
+
+        const QString timelineId = MatrixClient::threadTimelineId(room, root);
+        QVERIFY(rust->openThreadViewForTest(room, root));
+        QVERIFY(rust->m_threadTrackers.contains(timelineId));
+        pane->setTarget(room, root);
+        QCOMPARE(pane->threadRootId(), root);
+
+        rust->setOpenRoomTimelineForTest(true);
+        app.openRoom(room);
+        QVERIFY(rust->m_threadTrackers.contains(timelineId));
+        QVERIFY(!rust->openRoomViews().contains(room));
 #endif
     }
 

@@ -1148,6 +1148,110 @@ private Q_SLOTS:
         QCOMPARE(mock->openRoomViews().size(), 2);
     }
 
+    void offlineCachedRoomsAreAvailableBeforeInitialSync()
+    {
+        AppController app(AppController::MockBackend, false,
+                          inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        app.setCurrentRoomId(kRoomA);
+        app.workspaces()->openInNewPane(kRoomB);
+        QTRY_COMPARE_WITH_TIMEOUT(app.panes()->rowCount(), 2, 3000);
+        ConversationPane *a = app.panes()->paneForRoom(kRoomA);
+        ConversationPane *b = app.panes()->paneForRoom(kRoomB);
+        QVERIFY(a && b);
+
+        mock->setInitialSyncDoneForTest(false);
+        QTRY_COMPARE_WITH_TIMEOUT(a->availability(),
+                                  int(ConversationPane::Loading), 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(b->availability(),
+                                  int(ConversationPane::Loading), 3000);
+        QVERIFY(mock->openRoomViews().isEmpty());
+
+        mock->setConnectionStateForTest(MatrixClient::Offline);
+        QTRY_COMPARE_WITH_TIMEOUT(a->availability(),
+                                  int(ConversationPane::Available), 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(b->availability(),
+                                  int(ConversationPane::Available), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(mock->openRoomViews().contains(kRoomA), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(mock->openRoomViews().contains(kRoomB), 3000);
+        QVERIFY(a->timeline()->rowCount() > 0);
+        QVERIFY(b->timeline()->rowCount() > 0);
+
+        mock->setConnectionStateForTest(MatrixClient::Syncing);
+        QCOMPARE(a->availability(), int(ConversationPane::Available));
+        QCOMPARE(b->availability(), int(ConversationPane::Available));
+        QVERIFY(mock->openRoomViews().contains(kRoomA));
+
+        mock->setInitialSyncDoneForTest(true);
+        QTRY_COMPARE_WITH_TIMEOUT(a->availability(),
+                                  int(ConversationPane::Available), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(mock->openRoomViews().contains(kRoomB), 3000);
+    }
+
+    void aSingleOfflineCachedPaneIsAvailableBeforeInitialSync()
+    {
+        AppController app(AppController::MockBackend, false,
+                          inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        app.setCurrentRoomId(kRoomA);
+        ConversationPane *pane = app.focusedPane();
+        QVERIFY(pane);
+        QCOMPARE(app.panes()->rowCount(), 1);
+        QVERIFY(pane->timeline()->rowCount() > 0);
+
+        mock->setInitialSyncDoneForTest(false);
+        QTRY_COMPARE_WITH_TIMEOUT(pane->availability(),
+                                  int(ConversationPane::Loading), 3000);
+        QVERIFY(pane->timeline()->roomId().isEmpty());
+        QCOMPARE(pane->timeline()->rowCount(), 0);
+
+        mock->setConnectionStateForTest(MatrixClient::Offline);
+        QTRY_COMPARE_WITH_TIMEOUT(pane->availability(),
+                                  int(ConversationPane::Available), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(mock->openRoomViews().contains(kRoomA), 3000);
+        QCOMPARE(pane->timeline()->roomId(), kRoomA);
+        QVERIFY(pane->timeline()->rowCount() > 0);
+
+        mock->setConnectionStateForTest(MatrixClient::Syncing);
+        QCOMPARE(pane->availability(), int(ConversationPane::Available));
+        QVERIFY(pane->timeline()->rowCount() > 0);
+
+        mock->setInitialSyncDoneForTest(true);
+        QTRY_COMPARE_WITH_TIMEOUT(pane->availability(),
+                                  int(ConversationPane::Available), 3000);
+        QVERIFY(mock->openRoomViews().contains(kRoomA));
+    }
+
+    void anAccountSwitchDropsTheOfflineCachedLatch()
+    {
+        AppController app(AppController::MockBackend, false,
+                          inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        app.setCurrentRoomId(kRoomA);
+        ConversationPane *pane = app.focusedPane();
+        QVERIFY(pane);
+
+        mock->setInitialSyncDoneForTest(false);
+        QTRY_COMPARE_WITH_TIMEOUT(pane->availability(),
+                                  int(ConversationPane::Loading), 3000);
+        mock->setConnectionStateForTest(MatrixClient::Offline);
+        QTRY_COMPARE_WITH_TIMEOUT(pane->availability(),
+                                  int(ConversationPane::Available), 3000);
+
+        app.workspaces()->clearForAccountSwitch();
+        mock->setConnectionStateForTest(MatrixClient::Syncing);
+        app.panes()->setPaneTarget(pane->paneId(), kRoomA, QString());
+        QCOMPARE(pane->roomId(), kRoomA);
+        QTRY_COMPARE_WITH_TIMEOUT(pane->availability(),
+                                  int(ConversationPane::Loading), 3000);
+    }
+
     void aSingleUnavailablePaneKeepsItsTargetAndReopensOnRejoin()
     {
         AppController app(AppController::MockBackend, false,

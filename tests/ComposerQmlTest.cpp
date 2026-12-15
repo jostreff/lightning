@@ -3280,6 +3280,66 @@ private slots:
                                          .toReal())));
     }
 
+    void aMalformedHostileSvgChipShowsRetry()
+    {
+        const QString previousRoom = m_controller->currentRoomId();
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        QTest::qWait(30);
+        auto *composer = m_controller->composer();
+        QVERIFY(composer);
+        auto *queue = composer->attachments();
+        QVERIFY(queue);
+        const auto cleanup = qScopeGuard([&] {
+            queue->clearAll();
+            QTest::qWait(80);
+            m_controller->setCurrentRoomId(previousRoom);
+        });
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString svg = writeFile(
+            dir, QStringLiteral("hostile.svg"),
+            QByteArrayLiteral("<svg xmlns=\"http://www.w3.org/2000/svg\">"
+                              "<!ENTITY xxe SYSTEM \"file:///etc/passwd\">"
+                              "<rect width=\"24\" height=\"24\"/></svg>"));
+        QVERIFY(!svg.isEmpty());
+        composer->addAttachment(QUrl::fromLocalFile(svg));
+        QTRY_COMPARE_WITH_TIMEOUT(
+            queue->data(queue->index(0, 0),
+                        AttachmentQueueModel::StateRole).toString(),
+            QStringLiteral("failed"), 10000);
+        const QString error =
+            queue->data(queue->index(0, 0),
+                        AttachmentQueueModel::ErrorRole).toString();
+        QVERIFY2(error.contains(QStringLiteral("isn't a valid SVG")),
+                 qPrintable(error));
+        QVERIFY(queue->data(queue->index(0, 0),
+                            AttachmentQueueModel::RetryableRole).toBool());
+        QTest::qWait(80);
+
+        QList<QQuickItem *> retries;
+        QTRY_VERIFY((retries.clear(),
+                     collectItems(m_window->contentItem(),
+                                  QStringLiteral("composerAttachmentRetry"),
+                                  retries),
+                     retries.size() == 1));
+        QVERIFY(retries[0]->isVisible());
+        QVERIFY(retries[0]->isEnabled());
+        QCOMPARE(QQmlProperty::read(retries[0],
+                                     QStringLiteral("Accessible.name"),
+                                     qmlContext(retries[0])).toString(),
+                 QStringLiteral("Retry sending hostile.svg"));
+
+        QList<QQuickItem *> errors;
+        collectItems(m_window->contentItem(),
+                     QStringLiteral("composerAttachmentError"), errors);
+        QCOMPARE(errors.size(), 1);
+        QCOMPARE(QQmlProperty::read(errors[0],
+                                     QStringLiteral("Accessible.name"),
+                                     qmlContext(errors[0])).toString(),
+                 error);
+    }
+
     void backspaceOnAnEmptyComposerRemovesTheLastAttachment_data()
     {
         modeColumn();
