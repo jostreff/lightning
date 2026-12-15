@@ -1064,7 +1064,9 @@ Popup {
                 Item { Layout.fillWidth: true }
                 AppButton {
                     storm: true
+                    Layout.fillWidth: true
                     Layout.minimumWidth: 0
+                    Layout.maximumWidth: implicitWidth
                     text: qsTr("Cancel")
                     focus: true
                     onClicked: signOutConfirm.close()
@@ -1072,7 +1074,9 @@ Popup {
                 AppButton {
                     objectName: "signOutSetUpRecovery"
                     storm: true
+                    Layout.fillWidth: true
                     Layout.minimumWidth: 0
+                    Layout.maximumWidth: implicitWidth
                     visible: signOutConfirm.keyRisk.level === "no_backup"
                              || signOutConfirm.keyRisk.level === "no_recovery"
                     text: qsTr("Set up recovery")
@@ -1084,7 +1088,9 @@ Popup {
                 AppButton {
                     objectName: "signOutConfirmButton"
                     storm: true
+                    Layout.fillWidth: true
                     Layout.minimumWidth: 0
+                    Layout.maximumWidth: implicitWidth
                     kind: "danger"
                     text: signOutConfirm.keyRisk.warns && signOutConfirm.keyRisk.level !== "checking"
                           ? qsTr("Sign out anyway") : qsTr("Sign out")

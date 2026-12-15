@@ -2113,8 +2113,10 @@ Item {
 
     void signOutDialogContainsItsContentAt150PercentText()
     {
+        const QSize originalSize = m_window->size();
         struct Restore {
             IdentityCardAccountMenuTest *t;
+            QSize size;
             ~Restore()
             {
                 if (auto *d = t->find(QStringLiteral("signOutConfirmDialog"))) {
@@ -2132,12 +2134,15 @@ Item {
                                          QStringLiteral("AppTheme.textScale = 1.0"));
                     scale.evaluate();
                 }
+                t->m_window->resize(size);
+                for (int i = 0; i < 100 && t->m_window->size() != size; ++i)
+                    QTest::qWait(10);
                 if (auto *h = t->m_controller->cryptoHealth())
                     h->setSupported(false);
                 QTest::mouseMove(t->m_window, QPoint(1, 1));
                 QCoreApplication::processEvents();
             }
-        } restore{this};
+        } restore{this, originalSize};
 
         auto *health = m_controller->cryptoHealth();
         health->setSupported(true);
@@ -2153,6 +2158,9 @@ Item {
         QQmlExpression applied(qmlContext(m_root), nullptr,
                                QStringLiteral("AppTheme.textScale"));
         QCOMPARE(applied.evaluate().toReal(), 1.5);
+
+        m_window->resize(900, 700);
+        QTRY_COMPARE(m_window->width(), 900);
 
         openMenu();
         QMetaObject::invokeMethod(find(QStringLiteral("accountFooterSignOut")),
