@@ -2749,6 +2749,13 @@ check('$AI_RUNTIMES == "1"' in [r.get("if") for r in _ai_job.get("rules", [])],
 check(all(r.get("when") == "never" or r.get("if") in ('$AI_RUNTIMES == "1"', '$PACKAGE_LANE == "1"')
           for r in _ai_job.get("rules", [])),
       "build-ai-runtimes runs on no other condition")
+_ai_rules = _ai_job.get("rules", [])
+check(evaluate(_ai_rules, {"AI_RUNTIMES": "1"}),
+      "build-ai-runtimes runs for AI_RUNTIMES=1")
+check(not evaluate(_ai_rules, {}),
+      "build-ai-runtimes does not run by default")
+check(not evaluate(_ai_rules, {"PACKAGE_LANE": "1", "AI_RUNTIMES": "1"}),
+      "build-ai-runtimes does not run in the package lane")
 check(sorted(_ai_job.get("artifacts", {}).get("paths", []))
       == sorted(["out/ai-runtimes/", "out/ai-runtimes.closure", "out/ai-status.txt"]),
       "build-ai-runtimes uploads the runtimes, closure and status")

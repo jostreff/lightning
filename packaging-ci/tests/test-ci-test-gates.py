@@ -6,6 +6,7 @@ outcomes the gates accept. No build happens.
 Usage: test-ci-test-gates.py [path/to/remote-build.yml]
 """
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -169,6 +170,37 @@ check('$AI_RUNTIMES == "1"' in _ai_ifs, "build-ai-runtimes requires AI_RUNTIMES=
 check(all(r.get("when") == "never" or r.get("if") == '$AI_RUNTIMES == "1"'
           or r.get("if") == '$PACKAGE_LANE == "1"' for r in _ai_rules if isinstance(r, dict)),
       "build-ai-runtimes runs on no other condition (never on by default, never part of FULL)")
+
+
+def _ai_runs(variables):
+    for rule in _ai_rules:
+        if not isinstance(rule, dict):
+            continue
+        expr = rule.get("if")
+        if expr is None:
+            return rule.get("when", "on_success") != "never"
+        def _val(tok):
+            tok = tok.strip()
+            return variables.get(tok[1:], "") if tok.startswith("$") else tok.strip('"')
+        matched = True
+        for clause in expr.split("&&"):
+            m = re.match(r"\s*(\S+)\s*(==|!=)\s*(\S+)\s*$", clause)
+            if not m:
+                matched = False
+                break
+            _l, _op, _r = _val(m.group(1)), m.group(2), _val(m.group(3))
+            if (_op == "==" and _l != _r) or (_op == "!=" and _l == _r):
+                matched = False
+                break
+        if matched:
+            return rule.get("when", "on_success") != "never"
+    return False
+
+
+check(_ai_runs({"AI_RUNTIMES": "1"}), "build-ai-runtimes runs for AI_RUNTIMES=1")
+check(not _ai_runs({}), "build-ai-runtimes does not run by default")
+check(not _ai_runs({"PACKAGE_LANE": "1", "AI_RUNTIMES": "1"}),
+      "build-ai-runtimes does not run in the package lane")
 _ai_paths = ((_ai or {}).get("artifacts") or {}).get("paths") or []
 check(sorted(_ai_paths) == sorted(["out/ai-runtimes/", "out/ai-runtimes.closure", "out/ai-status.txt"]),
       f"build-ai-runtimes uploads exactly the runtimes, closure and status ({_ai_paths})")
