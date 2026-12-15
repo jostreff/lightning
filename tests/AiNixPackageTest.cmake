@@ -9,6 +9,8 @@ foreach(_needle IN ITEMS
         "whisper-cpp"
         "tesseract"
         "leptonica"
+        "libarchive"
+        "openblas"
         "llama-cpp"
         "LIGHTNING_AI_WHISPER\" \"ON\""
         "LIGHTNING_AI_TESSERACT\" \"ON\""

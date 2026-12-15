@@ -313,17 +313,24 @@ build-ai-runtimes:
         echo "lightning-ai-$engine startup stderr:"
         cat "out/$engine-startup.stderr"
       done
+      union=""
       for engine in $engines; do
-        roots=$(nix develop -c ldd "$pkg/libexec/lightning/lightning-ai-$engine" | awk '/=> \//{p=$3} $1 ~ /^\//{p=$1} p!=""{n=split(p,a,"/"); print "/"a[2]"/"a[3]"/"a[4]; p=""}' | sort -u)
+        ldd_out=$(nix develop -c ldd "$pkg/libexec/lightning/lightning-ai-$engine")
+        echo "$ldd_out"
+        if echo "$ldd_out" | grep -q "not found"; then echo "lightning-ai-$engine: missing library (see ldd above)"; exit 1; fi
+        roots=$(printf '%s\n' "$ldd_out" | awk '/=> \//{p=$3} !/=>/ && $1 ~ /^\//{p=$1} p!=""{n=split(p,a,"/"); print "/"a[2]"/"a[3]"/"a[4]; p=""}' | sort -u)
+        test -n "$roots"
         echo "lightning-ai-$engine closure roots: $roots"
-        nix-store --export $(nix-store -qR $roots | sort -u) | nix shell --inputs-from . nixpkgs#zstd -c zstd -19 -T0 -q -o "out/ai-runtimes-$engine.closure.zst"
-        ls -lh "out/ai-runtimes-$engine.closure.zst"
+        union="$union $roots"
       done
-      ls -lh out/ai-runtimes
+      test -n "$union"
+      nix-store --export $(nix-store -qR $union | sort -u) | nix shell --inputs-from . nixpkgs#zstd -c zstd -19 -T0 -q -o out/ai-runtimes.closure.zst
+      test -s out/ai-runtimes.closure.zst
+      ls -lh out/ai-runtimes.closure.zst out/ai-runtimes
       QT_QPA_PLATFORM=offscreen LIGHTNING_AI_RUNTIME_DIR="$PWD/out/ai-runtimes" "$pkg/bin/lightning-matrix" --ai-status > out/ai-status.txt
       cat out/ai-status.txt
       for engine in $engines; do grep -q "^engine=$engine installed=yes" out/ai-status.txt; done
   artifacts:
     when: always
-    paths: [out/ai-runtimes/, out/ai-runtimes-whisper.closure.zst, out/ai-runtimes-tesseract.closure.zst, out/ai-runtimes-bergamot.closure.zst, out/ai-runtimes-llama.closure.zst, out/ai-status.txt]
+    paths: [out/ai-runtimes/, out/ai-runtimes.closure.zst, out/ai-status.txt]
     expire_in: 1 week
