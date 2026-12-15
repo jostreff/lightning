@@ -7028,6 +7028,7 @@ if(BUILD_TESTING)
             message-search-ignored:MessageSearchIgnoredTest
             message-spoiler-selection-qml:MessageSpoilerSelectionQmlTest
             privacy-settings-qml:PrivacySettingsQmlTest
+            settings-latency-qml:SettingsLatencyQmlTest
             lock-screen-qml:LockScreenQmlTest
             main-lock-qml:MainLockQmlTest
             quick-switcher-keyboard-qml:QuickSwitcherKeyboardQmlTest

@@ -78,7 +78,6 @@ Item {
     onVisibleChanged: {
         if (!visible) {
             root.forgetTransientBackupState()
-            root.keptSections = []
             root.anchorCache = ({})
             if (settingsSearchField)
                 settingsSearchField.text = ""
@@ -1221,6 +1220,9 @@ Item {
             return node
         var kids = node.children
         for (var i = 0; i < kids.length; ++i) {
+            // setSource marks a Loader; a hidden one's kept section holds no shown anchor.
+            if (!kids[i].visible && typeof kids[i].setSource === "function")
+                continue
             var hit = root.findInPane(kids[i], name)
             if (hit)
                 return hit
@@ -1999,6 +2001,7 @@ Item {
     }
 
     property string section: "appearance"
+    // Kept across closes: clearing on hide destroys every visited section on the close frame and rebuilds it on the next visit.
     property var keptSections: []
     function sectionLive(key) {
         return root.section === key || root.keptSections.indexOf(key) >= 0
@@ -3661,6 +3664,7 @@ Item {
                             id: themeEditorLoader
                             objectName: "themeEditorLoader"
                             active: false
+                            asynchronous: true
                             sourceComponent: ThemeEditorDialog {
                                 initialRole: root.themeEditorStartRole
                             }
