@@ -28765,7 +28765,7 @@ Signing out and signing in again is the only fix.</source>
     <message numerus="yes">
         <location line="+103"/>
         <source>%n vote(s)</source>
-        <translation type="unfinished">
+        <translation>
             <numerusform>%n vote</numerusform>
             <numerusform>%n votes</numerusform>
         </translation>
