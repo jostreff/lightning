@@ -223,7 +223,7 @@ release, release-link, or tag action. It builds the project-6 source with the
 real Rust backend for `x86_64-pc-windows-gnu`, producing a **GUI-subsystem**
 `Lightning.exe` that **defaults to the Rust (E2EE) backend** and uses the
 **Windows Credential Manager** for token storage. It stages a dependency-closed
-Qt 6.11.1 runtime, creates a per-user NSIS installer and x64 MSI, inspects every
+Qt 6.11.3 runtime, creates a per-user NSIS installer and x64 MSI, inspects every
 PE and the MSI tables (asserting the GUI subsystem), scans for
 credentials/private build paths, and runs portable plus silent install/uninstall
 tests in disposable Wine prefixes — including a `--build-info` check that the
