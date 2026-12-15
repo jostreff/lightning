@@ -2478,7 +2478,7 @@ Jūsų šifravimo raktai, prisijungimas ir serveryje esančios žinutės nebus p
         <translation>Prisijunkite prie šios paskyros dar kartą, kad ir toliau gautumėte jos žinutes.</translation>
     </message>
     <message>
-        <location filename="../qml/LoginScreen.qml" line="+441"/>
+        <location filename="../qml/LoginScreen.qml" line="+443"/>
         <location filename="../src/app/AppController.cpp" line="-3204"/>
         <location line="+25"/>
         <location line="+840"/>
@@ -4004,7 +4004,7 @@ EXIF orientacija: %4</translation>
 <context>
     <name>AuthManager</name>
     <message>
-        <location filename="../src/auth/AuthManager.cpp" line="+441"/>
+        <location filename="../src/auth/AuthManager.cpp" line="+457"/>
         <source>This build cannot perform browser sign-in.</source>
         <translation>Ši versija negali atlikti prisijungimo prie naršyklės.</translation>
     </message>
@@ -16178,12 +16178,12 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+1212"/>
+        <location line="+1216"/>
         <source>Open %1</source>
         <translation>Atidaryti %1</translation>
     </message>
     <message>
-        <location line="-1097"/>
+        <location line="-1101"/>
         <source>Fix this account</source>
         <translation>Sutvarkyti šią paskyrą</translation>
     </message>
@@ -16194,12 +16194,12 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+430"/>
+        <location line="+433"/>
         <source>Sign in</source>
         <translation>Prisijunkite</translation>
     </message>
     <message>
-        <location line="-418"/>
+        <location line="-421"/>
         <source>Mock backend — any credentials work</source>
         <translation>Bandomoji posistemė – tinka bet kokie prisijungimo duomenys</translation>
     </message>
@@ -16209,7 +16209,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Prisijunkite naudodami savo Matrix paskyrą</translation>
     </message>
     <message>
-        <location line="+335"/>
+        <location line="+338"/>
         <source>username</source>
         <extracomment>Placeholder for the sign-in name field. The field takes a plain username - the server is the field above it - so the placeholder says so rather than showing a full @user:server id, which suggested the server had to be typed twice.</extracomment>
         <translation>naudotojo vardas</translation>
@@ -16242,7 +16242,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+2"/>
+        <location line="+3"/>
         <location line="+3"/>
         <source>Signing in…</source>
         <translation>Prisijungiama…</translation>
@@ -16264,14 +16264,14 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Arba</translation>
     </message>
     <message>
-        <location line="-206"/>
-        <location line="+259"/>
+        <location line="-207"/>
+        <location line="+260"/>
         <location line="+8"/>
         <source>Continue with %1</source>
         <translation>Tęsti su %1</translation>
     </message>
     <message>
-        <location line="-529"/>
+        <location line="-533"/>
         <location line="+25"/>
         <source>Server</source>
         <extracomment>Label above the field for the Matrix server the account is on, e.g. matrix.org.</extracomment>
@@ -16304,12 +16304,12 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Keisti serverį</translation>
     </message>
     <message>
-        <location line="+51"/>
+        <location line="+52"/>
         <source>Checking…</source>
         <translation>Tikrinama…</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+5"/>
         <source>Found</source>
         <extracomment>The server was found and answered.</extracomment>
         <translation>Rastas</translation>
@@ -16335,20 +16335,20 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Kur yra jūsų paskyra, pvz., matrix.org</translation>
     </message>
     <message>
-        <location line="-267"/>
-        <location line="+288"/>
-        <location line="+820"/>
+        <location line="-270"/>
+        <location line="+291"/>
+        <location line="+821"/>
         <location line="+9"/>
         <source>Try again</source>
         <translation>Bandyti dar kartą</translation>
     </message>
     <message>
-        <location line="-790"/>
+        <location line="-791"/>
         <source>Continue</source>
         <translation>Tęsti</translation>
     </message>
     <message>
-        <location line="+364"/>
+        <location line="+365"/>
         <source>Finish signing in with the page that opened in your browser, then return to Lightning.</source>
         <translation>Užbaikite prisijungti naudodami puslapį, kuris atidarytas jūsų naršyklėje, tada grįžkite į „Lightning“.</translation>
     </message>
@@ -16423,13 +16423,13 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Šis seansas buvo atjungtas nuotoliniu būdu</translation>
     </message>
     <message>
-        <location line="-494"/>
-        <location line="+288"/>
+        <location line="-495"/>
+        <location line="+289"/>
         <source>Opens %1&apos;s sign-in page in your browser.</source>
         <translation>Atidaro %1 prisijungimo puslapį jūsų naršyklėje.</translation>
     </message>
     <message>
-        <location line="-744"/>
+        <location line="-748"/>
         <source>Open offline archive…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16449,7 +16449,13 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Lightning nepavyko nuskaityti išsaugotų nustatymų, todėl šiame kompiuteryje esančios paskyros gali būti nesurašytos. Jų duomenys neištrinti.</translation>
     </message>
     <message>
-        <location line="+301"/>
+        <location line="+292"/>
+        <location line="+227"/>
+        <source>Too many attempts. Retrying…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-215"/>
         <source>Can&apos;t reach the proxy. Check that the proxy is running and its address and port are right.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16490,7 +16496,7 @@ Vienintelis sprendimas – atsijungti ir prisijungti iš naujo.</translation>
         <translation>Naudotojo vardas</translation>
     </message>
     <message>
-        <location line="+104"/>
+        <location line="+105"/>
         <source>Cancel sign-in</source>
         <translation>Atšaukti prisijungimą</translation>
     </message>
@@ -30889,7 +30895,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="-247"/>
-        <location line="+1020"/>
+        <location line="+1030"/>
         <source>This account&apos;s local storage name collides with a different account already saved on this device. Remove that account first if you want to sign in with this one.</source>
         <translation>Šios paskyros vietinės saugyklos pavadinimas susiduria su kita paskyra, jau išsaugota šiame įrenginyje. Pirmiausia pašalinkite tą paskyrą, jei norite prisijungti naudodami šią paskyrą.</translation>
     </message>
@@ -30899,16 +30905,16 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>Netinkamos vietinės šios paskyros saugyklos nepavyko perkelti. Patikrinkite failų sistemos leidimus ir bandykite dar kartą.</translation>
     </message>
     <message>
-        <location line="-1115"/>
+        <location line="-1125"/>
         <location line="+149"/>
         <location line="+152"/>
-        <location line="+967"/>
+        <location line="+977"/>
         <location line="+84"/>
         <source>Rust SDK backend could not be initialized.</source>
         <translation>Nepavyko inicijuoti Rust SDK posistemės.</translation>
     </message>
     <message>
-        <location line="-1211"/>
+        <location line="-1221"/>
         <location line="+153"/>
         <source>A homeserver is required.</source>
         <translation>Reikalingas namų serveris.</translation>
@@ -30922,13 +30928,13 @@ These links remain in room state. Open the successor from the room&apos;s replac
     <message>
         <location line="-135"/>
         <location line="+154"/>
-        <location line="+162"/>
+        <location line="+172"/>
         <location line="+50"/>
         <source>The sign-in could not be completed.</source>
         <translation>Nepavyko užbaigti prisijungimo.</translation>
     </message>
     <message>
-        <location line="-353"/>
+        <location line="-363"/>
         <location line="+38"/>
         <location line="+116"/>
         <location line="+41"/>
@@ -31053,7 +31059,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>Tai nėra serverio adresas. Įveskite tokį kaip matrix.org.</translation>
     </message>
     <message>
-        <location line="+1043"/>
+        <location line="+1053"/>
         <source>This sign-in belongs to another copy of Lightning on this computer. Sign in again.</source>
         <translation>Šis prisijungimas priklauso kitai Lightning kopijai šiame kompiuteryje. Prisijunkite dar kartą.</translation>
     </message>
@@ -31134,7 +31140,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+199"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+6798"/>
+        <location line="+6805"/>
         <location line="+161"/>
         <location line="+48"/>
         <location line="+27"/>
@@ -31143,15 +31149,15 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>Neprisijungęs.</translation>
     </message>
     <message>
-        <location line="-7301"/>
+        <location line="-7308"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+7096"/>
+        <location line="+7103"/>
         <source>Unknown room: %1</source>
         <translation>Nežinomas kambarys: %1</translation>
     </message>
     <message>
-        <location line="-7303"/>
+        <location line="-7310"/>
         <location line="+59"/>
         <location line="+152"/>
         <source>Cannot send to encrypted rooms yet: Rust SDK encrypted send is not verified.</source>
@@ -31159,13 +31165,13 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+963"/>
-        <location line="+4208"/>
+        <location line="+4215"/>
         <location line="+98"/>
         <source>The sticker could not be sent.</source>
         <translation>Nepavyko išsiųsti lipduko.</translation>
     </message>
     <message>
-        <location line="-2549"/>
+        <location line="-2556"/>
         <source>Lightning cannot send that yet.</source>
         <translation>„Lightning“ to dar negali išsiųsti.</translation>
     </message>
@@ -31191,7 +31197,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>Vietinis Lightning seansas nustatytas iš naujo. Galite prisijungti dar kartą.</translation>
     </message>
     <message>
-        <location line="+1164"/>
+        <location line="+1171"/>
         <source>%1 is already on this device, so this sign-in was not kept and the saved account was not changed. Switch to it from the account menu, or sign in with the full Matrix ID %1. The server now lists an unused session from this attempt; you can sign it out under Sessions.</source>
         <translation>Paskyra %1 jau yra šiame įrenginyje, todėl šis prisijungimas nebuvo išsaugotas, o išsaugota paskyra liko nepakeista. Pasirinkite ją paskyrų meniu arba prisijunkite naudodami visą Matrix ID %1. Po šio bandymo serverio seansų sąraše liko nenaudojamas seansas. Jį galite užbaigti skiltyje „Seansai“.</translation>
     </message>
@@ -31268,7 +31274,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>Nepavyko atlikti apklausos veiksmo.</translation>
     </message>
     <message>
-        <location line="-8756"/>
+        <location line="-8773"/>
         <source>This account&apos;s data is still in use by a background session. Wait a moment and try again.</source>
         <translation>Šios paskyros duomenis vis dar naudoja fonu veikiantis seansas. Palaukite akimirką ir bandykite dar kartą.</translation>
     </message>
@@ -31308,7 +31314,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>Įveskite slaptažodį.</translation>
     </message>
     <message>
-        <location line="+7537"/>
+        <location line="+7554"/>
         <source>Message could not be sent. You can retry from the message&apos;s Retry action.</source>
         <translation>Nepavyko išsiųsti žinutės. Galite bandyti dar kartą naudodami žinutės veiksmą Bandyti iš naujo.</translation>
     </message>

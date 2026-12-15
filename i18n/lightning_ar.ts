@@ -2514,7 +2514,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>سجّل الدخول إلى هذا الحساب مرة أخرى لمواصلة تلقي رسائله.</translation>
     </message>
     <message>
-        <location filename="../qml/LoginScreen.qml" line="+441"/>
+        <location filename="../qml/LoginScreen.qml" line="+443"/>
         <location filename="../src/app/AppController.cpp" line="-3204"/>
         <location line="+25"/>
         <location line="+840"/>
@@ -4043,7 +4043,7 @@ EXIF orientation: %4</source>
 <context>
     <name>AuthManager</name>
     <message>
-        <location filename="../src/auth/AuthManager.cpp" line="+441"/>
+        <location filename="../src/auth/AuthManager.cpp" line="+457"/>
         <source>This build cannot perform browser sign-in.</source>
         <translation>هذه النسخة لا تستطيع تسجيل الدخول عبر المتصفح.</translation>
     </message>
@@ -16352,12 +16352,12 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+1212"/>
+        <location line="+1216"/>
         <source>Open %1</source>
         <translation>فتح %1</translation>
     </message>
     <message>
-        <location line="-1097"/>
+        <location line="-1101"/>
         <source>Fix this account</source>
         <translation>إصلاح هذا الحساب</translation>
     </message>
@@ -16368,12 +16368,12 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+430"/>
+        <location line="+433"/>
         <source>Sign in</source>
         <translation>تسجيل الدخول</translation>
     </message>
     <message>
-        <location line="-418"/>
+        <location line="-421"/>
         <source>Mock backend — any credentials work</source>
         <translation>خلفية وهمية — أي بيانات اعتماد تعمل</translation>
     </message>
@@ -16383,7 +16383,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>سجّل الدخول بحساب Matrix الخاص بك</translation>
     </message>
     <message>
-        <location line="+342"/>
+        <location line="+345"/>
         <location line="+9"/>
         <source>Password</source>
         <translation>كلمة المرور</translation>
@@ -16410,7 +16410,7 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+2"/>
+        <location line="+3"/>
         <location line="+3"/>
         <source>Signing in…</source>
         <translation>جارٍ تسجيل الدخول…</translation>
@@ -16467,7 +16467,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>أو</translation>
     </message>
     <message>
-        <location line="-468"/>
+        <location line="-472"/>
         <location line="+25"/>
         <source>Server</source>
         <extracomment>Label above the field for the Matrix server the account is on, e.g. matrix.org.</extracomment>
@@ -16500,12 +16500,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>تغيير الخادوم</translation>
     </message>
     <message>
-        <location line="+51"/>
+        <location line="+52"/>
         <source>Checking…</source>
         <translation>جارٍ التحقق…</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+5"/>
         <source>Found</source>
         <extracomment>The server was found and answered.</extracomment>
         <translation>تم العثور عليه</translation>
@@ -16531,21 +16531,21 @@ Signing out and signing in again is the only fix.</source>
         <translation>مكان حسابك، مثل matrix.org</translation>
     </message>
     <message>
-        <location line="-267"/>
-        <location line="+288"/>
-        <location line="+820"/>
+        <location line="-270"/>
+        <location line="+291"/>
+        <location line="+821"/>
         <location line="+9"/>
         <source>Try again</source>
         <translation>حاول مجددًا</translation>
     </message>
     <message>
-        <location line="-780"/>
-        <location line="+288"/>
+        <location line="-781"/>
+        <location line="+289"/>
         <source>Opens %1&apos;s sign-in page in your browser.</source>
         <translation>يفتح صفحة تسجيل الدخول في %1 في متصفحك.</translation>
     </message>
     <message>
-        <location line="-258"/>
+        <location line="-259"/>
         <location line="+15"/>
         <source>Username</source>
         <translation>اسم المستخدم</translation>
@@ -16558,18 +16558,18 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="-55"/>
-        <location line="+259"/>
+        <location line="+260"/>
         <location line="+8"/>
         <source>Continue with %1</source>
         <translation>المتابعة مع %1</translation>
     </message>
     <message>
-        <location line="-266"/>
+        <location line="-267"/>
         <source>Continue</source>
         <translation>متابعة</translation>
     </message>
     <message>
-        <location line="+433"/>
+        <location line="+434"/>
         <location line="+2"/>
         <location line="+2"/>
         <source>This local session doesn&apos;t match this account</source>
@@ -16632,7 +16632,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>إنشاء حساب</translation>
     </message>
     <message>
-        <location line="-843"/>
+        <location line="-847"/>
         <source>Open offline archive…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16652,7 +16652,13 @@ Signing out and signing in again is the only fix.</source>
         <translation>تعذّر على Lightning قراءة إعداداته المحفوظة، لذا قد لا تظهر الحسابات الموجودة على هذا الحاسوب. لم تُحذف بياناتها.</translation>
     </message>
     <message>
-        <location line="+301"/>
+        <location line="+292"/>
+        <location line="+227"/>
+        <source>Too many attempts. Retrying…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-215"/>
         <source>Can&apos;t reach the proxy. Check that the proxy is running and its address and port are right.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16687,7 +16693,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>تسجيل الدخول بكلمة المرور</translation>
     </message>
     <message>
-        <location line="+135"/>
+        <location line="+136"/>
         <source>Cancel sign-in</source>
         <translation>إلغاء تسجيل الدخول</translation>
     </message>
@@ -31285,7 +31291,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="-247"/>
-        <location line="+1020"/>
+        <location line="+1030"/>
         <source>This account&apos;s local storage name collides with a different account already saved on this device. Remove that account first if you want to sign in with this one.</source>
         <translation>اسم التخزين المحلي لهذا الحساب يتعارض مع حساب آخر محفوظ على هذا الجهاز. أزل ذلك الحساب أولًا إن أردت تسجيل الدخول بهذا.</translation>
     </message>
@@ -31295,16 +31301,16 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>تعذّر تنحية مخزن محلي غير صالح لهذا الحساب. تحقّق من أذونات نظام الملفات وأعد المحاولة.</translation>
     </message>
     <message>
-        <location line="-1115"/>
+        <location line="-1125"/>
         <location line="+149"/>
         <location line="+152"/>
-        <location line="+967"/>
+        <location line="+977"/>
         <location line="+84"/>
         <source>Rust SDK backend could not be initialized.</source>
         <translation>تعذّرت تهيئة خلفية Rust SDK.</translation>
     </message>
     <message>
-        <location line="-1211"/>
+        <location line="-1221"/>
         <location line="+153"/>
         <source>A homeserver is required.</source>
         <translation>الخادوم المنزلي مطلوب.</translation>
@@ -31318,13 +31324,13 @@ These links remain in room state. Open the successor from the room&apos;s replac
     <message>
         <location line="-135"/>
         <location line="+154"/>
-        <location line="+162"/>
+        <location line="+172"/>
         <location line="+50"/>
         <source>The sign-in could not be completed.</source>
         <translation>تعذّر إتمام تسجيل الدخول.</translation>
     </message>
     <message>
-        <location line="-353"/>
+        <location line="-363"/>
         <location line="+38"/>
         <location line="+116"/>
         <location line="+41"/>
@@ -31449,7 +31455,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>هذا ليس عنوان خادوم. أدخل عنوانًا مثل matrix.org.</translation>
     </message>
     <message>
-        <location line="+1043"/>
+        <location line="+1053"/>
         <source>This sign-in belongs to another copy of Lightning on this computer. Sign in again.</source>
         <translation>هذا تسجيل الدخول يخص نسخة أخرى من Lightning على هذا الحاسوب. سجّل الدخول مجددًا.</translation>
     </message>
@@ -31530,7 +31536,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+199"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+6798"/>
+        <location line="+6805"/>
         <location line="+161"/>
         <location line="+48"/>
         <location line="+27"/>
@@ -31539,15 +31545,15 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>لم تسجّل الدخول.</translation>
     </message>
     <message>
-        <location line="-7301"/>
+        <location line="-7308"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+7096"/>
+        <location line="+7103"/>
         <source>Unknown room: %1</source>
         <translation>غرفة غير معروفة: %1</translation>
     </message>
     <message>
-        <location line="-7303"/>
+        <location line="-7310"/>
         <location line="+59"/>
         <location line="+152"/>
         <source>Cannot send to encrypted rooms yet: Rust SDK encrypted send is not verified.</source>
@@ -31555,13 +31561,13 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+963"/>
-        <location line="+4208"/>
+        <location line="+4215"/>
         <location line="+98"/>
         <source>The sticker could not be sent.</source>
         <translation>لا يمكن إرسال الملصق.</translation>
     </message>
     <message>
-        <location line="-2549"/>
+        <location line="-2556"/>
         <source>Lightning cannot send that yet.</source>
         <translation>لا يستطيع Lightning إرسال ذلك بعد.</translation>
     </message>
@@ -31587,7 +31593,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>أُعيد ضبط جلسة Lightning المحلية. يمكنك تسجيل الدخول مجددًا.</translation>
     </message>
     <message>
-        <location line="+1164"/>
+        <location line="+1171"/>
         <source>%1 is already on this device, so this sign-in was not kept and the saved account was not changed. Switch to it from the account menu, or sign in with the full Matrix ID %1. The server now lists an unused session from this attempt; you can sign it out under Sessions.</source>
         <translation>الحساب %1 موجود بالفعل على هذا الجهاز، لذا لم يُحتفظ بتسجيل الدخول هذا ولم يُغيَّر الحساب المحفوظ. انتقل إليه من قائمة الحسابات، أو سجّل الدخول باستخدام معرّف Matrix الكامل %1. يعرض الخادوم الآن جلسة غير مستخدمة ناتجة عن هذه المحاولة؛ يمكنك تسجيل خروجها من قسم «الجلسات».</translation>
     </message>
@@ -31664,7 +31670,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>تعذّر إكمال إجراء الاستطلاع.</translation>
     </message>
     <message>
-        <location line="-8756"/>
+        <location line="-8773"/>
         <source>This account&apos;s data is still in use by a background session. Wait a moment and try again.</source>
         <translation>بيانات هذا الحساب ما زالت قيد الاستخدام من جلسة في الخلفية. انتظر قليلًا ثم حاول مرة أخرى.</translation>
     </message>
@@ -31704,7 +31710,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>أدخل كلمة المرور.</translation>
     </message>
     <message>
-        <location line="+7537"/>
+        <location line="+7554"/>
         <source>Message could not be sent. You can retry from the message&apos;s Retry action.</source>
         <translation>تعذّر إرسال الرسالة. يمكنك إعادة المحاولة من إجراء «إعادة المحاولة» الخاص بالرسالة.</translation>
     </message>

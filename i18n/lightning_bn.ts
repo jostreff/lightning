@@ -2466,7 +2466,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>এই অ্যাকাউন্টের বার্তা পেতে থাকতে আবার সাইন ইন করুন।</translation>
     </message>
     <message>
-        <location filename="../qml/LoginScreen.qml" line="+441"/>
+        <location filename="../qml/LoginScreen.qml" line="+443"/>
         <location filename="../src/app/AppController.cpp" line="-3204"/>
         <location line="+25"/>
         <location line="+840"/>
@@ -3991,7 +3991,7 @@ EXIF ওরিয়েন্টেশন: %4</translation>
 <context>
     <name>AuthManager</name>
     <message>
-        <location filename="../src/auth/AuthManager.cpp" line="+441"/>
+        <location filename="../src/auth/AuthManager.cpp" line="+457"/>
         <source>This build cannot perform browser sign-in.</source>
         <translation>এই বিল্ড ব্রাউজারে সাইন-ইন করতে পারে না।</translation>
     </message>
@@ -16120,12 +16120,12 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+1212"/>
+        <location line="+1216"/>
         <source>Open %1</source>
         <translation>%1 খুলুন</translation>
     </message>
     <message>
-        <location line="-1097"/>
+        <location line="-1101"/>
         <source>Fix this account</source>
         <translation>এই অ্যাকাউন্ট ঠিক করুন</translation>
     </message>
@@ -16136,12 +16136,12 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+430"/>
+        <location line="+433"/>
         <source>Sign in</source>
         <translation>সাইন ইন</translation>
     </message>
     <message>
-        <location line="-418"/>
+        <location line="-421"/>
         <source>Mock backend — any credentials work</source>
         <translation>মক ব্যাকএন্ড — যেকোনো শংসাপত্র চলবে</translation>
     </message>
@@ -16151,7 +16151,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>আপনার Matrix অ্যাকাউন্ট দিয়ে সাইন ইন করুন</translation>
     </message>
     <message>
-        <location line="+342"/>
+        <location line="+345"/>
         <location line="+9"/>
         <source>Password</source>
         <translation>পাসওয়ার্ড</translation>
@@ -16178,7 +16178,7 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+2"/>
+        <location line="+3"/>
         <location line="+3"/>
         <source>Signing in…</source>
         <translation>সাইন ইন করা হচ্ছে…</translation>
@@ -16235,7 +16235,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>বা</translation>
     </message>
     <message>
-        <location line="-468"/>
+        <location line="-472"/>
         <location line="+25"/>
         <source>Server</source>
         <extracomment>Label above the field for the Matrix server the account is on, e.g. matrix.org.</extracomment>
@@ -16268,12 +16268,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>সার্ভার বদলান</translation>
     </message>
     <message>
-        <location line="+51"/>
+        <location line="+52"/>
         <source>Checking…</source>
         <translation>পরীক্ষা করা হচ্ছে…</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+5"/>
         <source>Found</source>
         <extracomment>The server was found and answered.</extracomment>
         <translation>পাওয়া গেছে</translation>
@@ -16299,21 +16299,21 @@ Signing out and signing in again is the only fix.</source>
         <translation>আপনার অ্যাকাউন্ট যেখানে আছে, যেমন matrix.org</translation>
     </message>
     <message>
-        <location line="-267"/>
-        <location line="+288"/>
-        <location line="+820"/>
+        <location line="-270"/>
+        <location line="+291"/>
+        <location line="+821"/>
         <location line="+9"/>
         <source>Try again</source>
         <translation>আবার চেষ্টা করুন</translation>
     </message>
     <message>
-        <location line="-780"/>
-        <location line="+288"/>
+        <location line="-781"/>
+        <location line="+289"/>
         <source>Opens %1&apos;s sign-in page in your browser.</source>
         <translation>আপনার ব্রাউজারে %1-এর সাইন-ইন পেজ খোলে।</translation>
     </message>
     <message>
-        <location line="-258"/>
+        <location line="-259"/>
         <location line="+15"/>
         <source>Username</source>
         <translation>ব্যবহারকারীর নাম</translation>
@@ -16326,18 +16326,18 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="-55"/>
-        <location line="+259"/>
+        <location line="+260"/>
         <location line="+8"/>
         <source>Continue with %1</source>
         <translation>%1 দিয়ে চালিয়ে যান</translation>
     </message>
     <message>
-        <location line="-266"/>
+        <location line="-267"/>
         <source>Continue</source>
         <translation>চালিয়ে যান</translation>
     </message>
     <message>
-        <location line="+433"/>
+        <location line="+434"/>
         <location line="+2"/>
         <location line="+2"/>
         <source>This local session doesn&apos;t match this account</source>
@@ -16400,7 +16400,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>অ্যাকাউন্ট তৈরি করুন</translation>
     </message>
     <message>
-        <location line="-843"/>
+        <location line="-847"/>
         <source>Open offline archive…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16420,7 +16420,13 @@ Signing out and signing in again is the only fix.</source>
         <translation>Lightning তার সংরক্ষিত সেটিংস পড়তে পারেনি, তাই এই কম্পিউটারের অ্যাকাউন্টগুলো তালিকায় নাও থাকতে পারে। সেগুলোর ডেটা মুছে ফেলা হয়নি।</translation>
     </message>
     <message>
-        <location line="+301"/>
+        <location line="+292"/>
+        <location line="+227"/>
+        <source>Too many attempts. Retrying…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-215"/>
         <source>Can&apos;t reach the proxy. Check that the proxy is running and its address and port are right.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16455,7 +16461,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>পাসওয়ার্ড দিয়ে সাইন ইন করুন</translation>
     </message>
     <message>
-        <location line="+135"/>
+        <location line="+136"/>
         <source>Cancel sign-in</source>
         <translation>সাইন-ইন বাতিল করুন</translation>
     </message>
@@ -30757,7 +30763,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="-247"/>
-        <location line="+1020"/>
+        <location line="+1030"/>
         <source>This account&apos;s local storage name collides with a different account already saved on this device. Remove that account first if you want to sign in with this one.</source>
         <translation>এই অ্যাকাউন্টের স্থানীয় সংরক্ষণ নাম এই ডিভাইসে ইতিমধ্যেই সংরক্ষিত অন্য একটি অ্যাকাউন্টের সঙ্গে সংঘর্ষ করছে। এটি দিয়ে সাইন ইন করতে চাইলে আগে ওই অ্যাকাউন্টটি সরান।</translation>
     </message>
@@ -30767,16 +30773,16 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>এই অ্যাকাউন্টের একটি অব্যবহারযোগ্য স্থানীয় সংরক্ষণ সরিয়ে রাখা যায়নি। ফাইল সিস্টেমের অনুমতি দেখে আবার চেষ্টা করুন।</translation>
     </message>
     <message>
-        <location line="-1115"/>
+        <location line="-1125"/>
         <location line="+149"/>
         <location line="+152"/>
-        <location line="+967"/>
+        <location line="+977"/>
         <location line="+84"/>
         <source>Rust SDK backend could not be initialized.</source>
         <translation>Rust SDK ব্যাকএন্ড চালু করা যায়নি।</translation>
     </message>
     <message>
-        <location line="-1211"/>
+        <location line="-1221"/>
         <location line="+153"/>
         <source>A homeserver is required.</source>
         <translation>একটি হোমসার্ভার আবশ্যক।</translation>
@@ -30790,13 +30796,13 @@ These links remain in room state. Open the successor from the room&apos;s replac
     <message>
         <location line="-135"/>
         <location line="+154"/>
-        <location line="+162"/>
+        <location line="+172"/>
         <location line="+50"/>
         <source>The sign-in could not be completed.</source>
         <translation>সাইন-ইন সম্পূর্ণ করা যায়নি।</translation>
     </message>
     <message>
-        <location line="-353"/>
+        <location line="-363"/>
         <location line="+38"/>
         <location line="+116"/>
         <location line="+41"/>
@@ -30921,7 +30927,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>এটি সার্ভারের ঠিকানা নয়। matrix.org-এর মতো একটি দিন।</translation>
     </message>
     <message>
-        <location line="+1043"/>
+        <location line="+1053"/>
         <source>This sign-in belongs to another copy of Lightning on this computer. Sign in again.</source>
         <translation>এই সাইন-ইন এই কম্পিউটারে Lightning-এর অন্য একটি কপির। আবার সাইন ইন করুন।</translation>
     </message>
@@ -31002,7 +31008,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+199"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+6798"/>
+        <location line="+6805"/>
         <location line="+161"/>
         <location line="+48"/>
         <location line="+27"/>
@@ -31011,15 +31017,15 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>সাইন ইন করা নেই।</translation>
     </message>
     <message>
-        <location line="-7301"/>
+        <location line="-7308"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+7096"/>
+        <location line="+7103"/>
         <source>Unknown room: %1</source>
         <translation>অজানা রুম: %1</translation>
     </message>
     <message>
-        <location line="-7303"/>
+        <location line="-7310"/>
         <location line="+59"/>
         <location line="+152"/>
         <source>Cannot send to encrypted rooms yet: Rust SDK encrypted send is not verified.</source>
@@ -31027,13 +31033,13 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+963"/>
-        <location line="+4208"/>
+        <location line="+4215"/>
         <location line="+98"/>
         <source>The sticker could not be sent.</source>
         <translation>স্টিকার পাঠানো যায়নি।</translation>
     </message>
     <message>
-        <location line="-2549"/>
+        <location line="-2556"/>
         <source>Lightning cannot send that yet.</source>
         <translation>Lightning এখনও তা পাঠাতে পারে না।</translation>
     </message>
@@ -31059,7 +31065,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>স্থানীয় Lightning সেশন রিসেট হয়েছে। আপনি আবার সাইন ইন করতে পারেন।</translation>
     </message>
     <message>
-        <location line="+1164"/>
+        <location line="+1171"/>
         <source>%1 is already on this device, so this sign-in was not kept and the saved account was not changed. Switch to it from the account menu, or sign in with the full Matrix ID %1. The server now lists an unused session from this attempt; you can sign it out under Sessions.</source>
         <translation>%1 ইতিমধ্যেই এই ডিভাইসে আছে, তাই এই সাইন-ইন সংরক্ষণ করা হয়নি এবং সংরক্ষিত অ্যাকাউন্ট পরিবর্তন করা হয়নি। অ্যাকাউন্ট মেনু থেকে সেটিতে যান, অথবা সম্পূর্ণ Matrix ID %1 দিয়ে সাইন ইন করুন। এই চেষ্টার ফলে সার্ভারে এখন একটি অব্যবহৃত সেশন দেখা যাচ্ছে; সেশন বিভাগ থেকে সেটি সাইন আউট করতে পারবেন।</translation>
     </message>
@@ -31136,7 +31142,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>ভোটের কাজ সম্পন্ন করা যায়নি।</translation>
     </message>
     <message>
-        <location line="-8756"/>
+        <location line="-8773"/>
         <source>This account&apos;s data is still in use by a background session. Wait a moment and try again.</source>
         <translation>এই অ্যাকাউন্টের ডেটা এখনও একটি ব্যাকগ্রাউন্ড সেশনে ব্যবহৃত হচ্ছে। একটু অপেক্ষা করে আবার চেষ্টা করুন।</translation>
     </message>
@@ -31176,7 +31182,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>আপনার পাসওয়ার্ড দিন।</translation>
     </message>
     <message>
-        <location line="+7537"/>
+        <location line="+7554"/>
         <source>Message could not be sent. You can retry from the message&apos;s Retry action.</source>
         <translation>বার্তাটি পাঠানো যায়নি। বার্তার “আবার চেষ্টা করুন” ক্রিয়া থেকে আবার চেষ্টা করতে পারেন।</translation>
     </message>

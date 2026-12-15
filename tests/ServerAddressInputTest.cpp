@@ -92,6 +92,14 @@ public:
         ssoInFlight = false;
         Q_EMIT loginFailed(QStringLiteral("Sign-in was cancelled."));
     }
+    void rateLimitLogin()
+    {
+        Q_EMIT loginRateLimited(30000);
+    }
+    void rateLimitDiscovery(const QString &homeserver)
+    {
+        Q_EMIT authDiscoveryRateLimited(homeserver, 30000);
+    }
     void refuseThePage(const QString &url)
     {
         Q_EMIT browserLaunchFailed();
@@ -717,6 +725,49 @@ private slots:
         auth.beginSsoLogin(QStringLiteral("matrix.org"), QString());
         QCOMPARE(client.ssoStarts.size(), 1);
         QVERIFY(auth.browserLoginInProgress());
+    }
+
+    void aRateLimitedSignInShowsTheRetryingStageNotBareSigningIn()
+    {
+        RecordingClient client;
+        AuthManager auth(&client);
+        auth.login(QStringLiteral("matrix.org"), QStringLiteral("bob"), QStringLiteral("pw"));
+        QVERIFY(auth.isLoggingIn());
+        Q_EMIT client.connectionStateChanged(MatrixClient::Connecting);
+        QCOMPARE(auth.loginStage(), QStringLiteral("authenticating"));
+
+        client.rateLimitLogin();
+        QCOMPARE(auth.loginStage(), QStringLiteral("rate_limited"));
+        QVERIFY(auth.isLoggingIn());
+        QVERIFY(auth.lastError().isEmpty());
+
+        Q_EMIT client.loginFailed(
+            QStringLiteral("Too many attempts. Wait a minute and try again."));
+        QCOMPARE(auth.loginStage(), QStringLiteral("idle"));
+        QCOMPARE(auth.lastError(),
+                 QStringLiteral("Too many attempts. Wait a minute and try again."));
+
+        client.rateLimitLogin();
+        QCOMPARE(auth.loginStage(), QStringLiteral("idle"));
+    }
+
+    void aRateLimitedDiscoveryShowsTheRetryingStateNotBareChecking()
+    {
+        RecordingClient client;
+        AuthManager auth(&client);
+        const QString hs = QStringLiteral("https://matrix.org");
+        auth.discoverAuthMethods(QStringLiteral("matrix.org"));
+        QCOMPARE(auth.discoveryState(), QStringLiteral("probing"));
+        QCOMPARE(client.discoveries, QStringList { hs });
+
+        client.rateLimitDiscovery(QStringLiteral("https://other.example"));
+        QCOMPARE(auth.discoveryState(), QStringLiteral("probing"));
+
+        client.rateLimitDiscovery(hs);
+        QCOMPARE(auth.discoveryState(), QStringLiteral("rate_limited"));
+
+        client.announce(hs);
+        QCOMPARE(auth.discoveryState(), QStringLiteral("done"));
     }
 
     void theCancelledSignInWaitLineEndsWithTheWait()

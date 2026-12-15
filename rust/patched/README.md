@@ -14,7 +14,13 @@ dropping its HTTP future and removing it from the store — instead of
 scheduling a dependent redaction, and reports whether it removed a queued
 request or aborted an in-flight one; the sending task emits
 `CancelledLocalEvent` once the dropped future settles, or `SentEvent` if
-the response arrived first.
+the response arrived first. Fourth: `HttpClient` carries an optional
+retry hook (`set_retry_hook`, or `ClientBuilder::http_retry_hook` so it is
+already installed for build-time discovery) that the native retry loop
+calls with a `RetryNotice` (rate-limited?, server retry-after, actual
+delay) before each automatic retry; upstream only logs the retry. The
+host installs it only around sign-in/discovery requests, so a 429 the SDK
+is silently waiting out can be shown to the user.
 
 The 0.18 package also carried upstream commit 83e14bf13 ("The EventCache
 receives RoomUpdates from the sync flow"); 0.19 and later include it, so it is

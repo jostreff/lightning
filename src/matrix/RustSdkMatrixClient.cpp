@@ -2385,6 +2385,16 @@ void RustSdkMatrixClient::drainAuthEvents()
         const QJsonObject event = doc.object();
         const QString type = event.value(QStringLiteral("type")).toString();
 
+        if (type == QLatin1String("auth_discovery_rate_limited")) {
+            qCInfo(lcRust) << "discovery request rate-limited; retrying"
+                           << "retry_after_ms=" << event.value(QStringLiteral("retry_after_ms")).toInteger()
+                           << "delay_ms=" << event.value(QStringLiteral("delay_ms")).toInteger();
+            Q_EMIT authDiscoveryRateLimited(
+                event.value(QStringLiteral("homeserver")).toString(),
+                event.value(QStringLiteral("retry_after_ms")).toInteger());
+            continue;
+        }
+
         if (type == QLatin1String("auth_discovery")) {
             const QString homeserver = event.value(QStringLiteral("homeserver")).toString();
             const QJsonValue error = event.value(QStringLiteral("error"));
@@ -8006,6 +8016,13 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
             setState(Disconnected);
         else if (state == QLatin1String("error"))
             setState(Error);
+        return;
+    }
+    if (type == QLatin1String("login_rate_limited")) {
+        qCInfo(lcRust) << "sign-in request rate-limited; retrying"
+                       << "retry_after_ms=" << event.value(QStringLiteral("retry_after_ms")).toInteger()
+                       << "delay_ms=" << event.value(QStringLiteral("delay_ms")).toInteger();
+        Q_EMIT loginRateLimited(event.value(QStringLiteral("retry_after_ms")).toInteger());
         return;
     }
 

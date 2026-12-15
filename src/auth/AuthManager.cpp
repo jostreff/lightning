@@ -176,6 +176,21 @@ AuthManager::AuthManager(MatrixClient *client, QObject *parent)
         else if (state == MatrixClient::Syncing)
             setLoginStage(QStringLiteral("ready"));
     });
+
+    connect(m_client, &MatrixClient::loginRateLimited, this, [this](qint64) {
+        if (m_loggingIn)
+            setLoginStage(QStringLiteral("rate_limited"));
+    });
+
+    connect(m_client, &MatrixClient::authDiscoveryRateLimited, this,
+            [this](const QString &homeserver, qint64) {
+        if ((m_discoveryState == QLatin1String("probing")
+             || m_discoveryState == QLatin1String("rate_limited"))
+            && homeserver == m_probingHomeserver) {
+            m_discoveryState = QStringLiteral("rate_limited");
+            Q_EMIT discoveryChanged();
+        }
+    });
 }
 
 namespace {
@@ -382,7 +397,8 @@ void AuthManager::discoverAuthMethods(const QString &homeserver, bool force)
         m_forcedDiscoveryFor.clear();
     }
     if (!hs.isEmpty() && hs == m_discoveredHomeserver
-        && m_discoveryState == QLatin1String("probing")) {
+        && (m_discoveryState == QLatin1String("probing")
+            || m_discoveryState == QLatin1String("rate_limited"))) {
         // A forced re-check (the sign-in screen's proxy was just saved)
         // cannot replace the probe in flight; run it when that one answers.
         if (force) {

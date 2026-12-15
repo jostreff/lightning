@@ -162,7 +162,9 @@ Item {
         target: app.auth
         function onDiscoveryChanged() {
             const state = app.auth.discoveryState
-            if (root.lastDiscoveryState === "probing" && state !== "probing")
+            if ((root.lastDiscoveryState === "probing"
+                 || root.lastDiscoveryState === "rate_limited")
+                && state !== "probing" && state !== "rate_limited")
                 root.serverAnsweredSinceEdit = true
             root.lastDiscoveryState = state
             const unavailable = app.auth.browserLoginUnavailable
@@ -663,6 +665,7 @@ Item {
 
                             AppBusyIndicator {
                                 visible: statusLine.discovery === "probing"
+                                         || statusLine.discovery === "rate_limited"
                                 running: visible
                                 size: 14
                                 color: AppTheme.textMuted
@@ -692,6 +695,8 @@ Item {
                                     switch (statusLine.discovery) {
                                     case "probing":
                                         return qsTr("Checking…")
+                                    case "rate_limited":
+                                        return qsTr("Too many attempts. Retrying…")
                                     case "done":
                                         //: The server was found and answered.
                                         return qsTr("Found")
@@ -918,6 +923,7 @@ Item {
                             case "connecting":     return qsTr("Connecting…")
                             case "opening_store":  return qsTr("Opening secure store…")
                             case "authenticating": return qsTr("Signing in…")
+                            case "rate_limited":   return qsTr("Too many attempts. Retrying…")
                             case "starting_sync":  return qsTr("Starting sync…")
                             case "ready":          return qsTr("Signing in…")
                             case "waiting_for_browser":
