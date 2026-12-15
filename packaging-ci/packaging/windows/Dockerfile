@@ -258,7 +258,7 @@ RUN set -eu; \
         libgstplayback.dll libgsttypefindfunctions.dll \
         libgstaudioparsers.dll libgstogg.dll libgstvorbis.dll \
         libgstwavparse.dll libgstwavenc.dll libgstflac.dll \
-        libgstisomp4.dll libgstmpg123.dll libgstfaad.dll \
+        libgstisomp4.dll libgstmpg123.dll libgstlibav.dll \
         libgstaiff.dll libgstid3demux.dll \
         libgstsctp.dll \
         libgstjpeg.dll \
@@ -289,7 +289,7 @@ RUN set -eu; \
     for codec_plugin in libgstplayback.dll libgsttypefindfunctions.dll \
         libgstaudioparsers.dll libgstogg.dll libgstvorbis.dll \
         libgstwavparse.dll libgstwavenc.dll libgstflac.dll \
-        libgstisomp4.dll libgstmpg123.dll libgstfaad.dll \
+        libgstisomp4.dll libgstmpg123.dll libgstlibav.dll \
         libgstaiff.dll libgstid3demux.dll; do \
         for codec_dep in $(x86_64-w64-mingw32-objdump -p \
             "$sysroot/lib/gstreamer-1.0/$codec_plugin" \
@@ -399,7 +399,7 @@ RUN chmod 0755 /usr/local/libexec/lightning-windows/cargo \
          decodebin:libgstplayback wavparse:libgstwavparse \
          wavenc:libgstwavenc mpg123audiodec:libgstmpg123 \
          flacdec:libgstflac oggdemux:libgstogg vorbisdec:libgstvorbis \
-         qtdemux:libgstisomp4 faad:libgstfaad aiffparse:libgstaiff \
+         qtdemux:libgstisomp4 aiffparse:libgstaiff \
          aacparse:libgstaudioparsers id3demux:libgstid3demux \
          glupload:libgstopengl glcolorconvert:libgstopengl \
          glcolorscale:libgstopengl gldownload:libgstopengl; do \

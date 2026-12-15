@@ -326,7 +326,11 @@ QStringList SoundRegistry::decoderElements()
         QStringLiteral("flacdec"),
         QStringLiteral("oggdemux"),       QStringLiteral("vorbisdec"),
         QStringLiteral("opusdec"),        QStringLiteral("qtdemux"),
+#ifdef Q_OS_WIN
+        QStringLiteral("avdec_aac"),      QStringLiteral("aiffparse"),
+#else
         QStringLiteral("faad"),           QStringLiteral("aiffparse"),
+#endif
     };
 }
 
