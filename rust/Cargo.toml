@@ -108,7 +108,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # dependency, never a git or registry fetch of DeepFilterNet itself. Only its
 # streaming tract inference path is enabled; its crates.io dependencies (tract
 # 0.21 and friends) are pinned in Cargo.lock like every other crate, at
-# versions whose rust-version allows the CI toolchain (1.93).
+# versions whose rust-version allows the CI toolchain (1.98.1).
 deep_filter = { path = "../third_party/deepfilternet/libDF", default-features = false, features = ["tract"], optional = true }
 
 [dev-dependencies]
