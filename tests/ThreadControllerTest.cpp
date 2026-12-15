@@ -17,6 +17,7 @@
 
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -188,6 +189,22 @@ public:
             return false;
         *bytes = file.readAll();
         return true;
+    }
+};
+
+/// Counts timeline() fetches so a handler's room scans are structural facts.
+class CountingClient final : public MockMatrixClient
+{
+public:
+    mutable int timelineCalls = 0;
+    mutable int timelineEventsReturned = 0;
+
+    QList<TimelineEvent> timeline(const QString &roomId) const override
+    {
+        ++timelineCalls;
+        QList<TimelineEvent> events = MockMatrixClient::timeline(roomId);
+        timelineEventsReturned += events.size();
+        return events;
     }
 };
 
@@ -3137,6 +3154,159 @@ private Q_SLOTS:
         client.logout();
         pending(true, {exported});
         QCOMPARE(controller.attachments()->rowCount(), 0);
+    }
+
+    // Latency sweep (perf-threads): a large room + thread list must not turn
+    // one list update into a per-thread room scan, and open/switch/close
+    // timings are logged per interaction. PERF: lines carry the numbers.
+    void aLargeThreadListUpdateReadsTheRoomTimelineOnce()
+    {
+        CountingClient client;
+        QVERIFY(login(client));
+        ThreadController controller;
+        controller.setClient(&client);
+
+        const QDateTime base = QDateTime::fromMSecsSinceEpoch(
+            1'700'000'000'000, QTimeZone::UTC);
+        QList<TimelineEvent> events;
+        const auto plain = [&base](const QString &id, int secs) {
+            TimelineEvent e;
+            e.eventId = id;
+            e.itemId = QStringLiteral("uid-%1").arg(id);
+            e.sender = QStringLiteral("@alice:mock.local");
+            e.senderDisplayName = QStringLiteral("Alice");
+            e.body = QStringLiteral("row %1 with some ordinary text").arg(id);
+            e.timestamp = base.addSecs(secs);
+            return e;
+        };
+        // Thread A: root at 100, 300 replies. Thread B: root at 4500, 300 replies.
+        for (int i = 0; i < 6000; ++i) {
+            TimelineEvent e = plain(QStringLiteral("$e%1").arg(i), i);
+            if (i == 100) {
+                e.eventId = QStringLiteral("$bigA");
+                e.isThreadRoot = true;
+                e.threadReplyCount = 300;
+            } else if (i == 4500) {
+                e.eventId = QStringLiteral("$bigB");
+                e.isThreadRoot = true;
+                e.threadReplyCount = 300;
+            } else if (i > 100 && i <= 400) {
+                e.threadRootId = QStringLiteral("$bigA");
+                e.body = QStringLiteral("thread A reply %1").arg(i);
+            } else if (i > 4500 && i <= 4800) {
+                e.threadRootId = QStringLiteral("$bigB");
+                e.body = QStringLiteral("thread B reply %1").arg(i);
+            }
+            events.append(e);
+        }
+        // 600 list roots at the very end, half unread: the worst scan shape.
+        const int kRoots = 600;
+        for (int i = 0; i < kRoots; ++i) {
+            TimelineEvent e = plain(QStringLiteral("$root%1").arg(i), 10000 + i);
+            e.isThreadRoot = true;
+            e.threadReplyCount = 3;
+            e.threadUnread = i % 2 == 0;
+            e.timestamp = base.addSecs(10000 + i);
+            e.threadLatestTimestamp = e.timestamp.addSecs(30);
+            events.append(e);
+        }
+        client.resetTimelineForTest(kGeneral, events, 0);
+
+        const auto measure = [](const char *label, auto &&call) {
+            QElapsedTimer timer;
+            timer.start();
+            call();
+            const qint64 ms = timer.elapsed();
+            qInfo("PERF %s syncMs=%lld", label, static_cast<long long>(ms));
+            return ms;
+        };
+
+        measure("openThread", [&] {
+            controller.openThread(kGeneral, QStringLiteral("$bigA"));
+        });
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(), ThreadController::Ready,
+                                  kSignalTimeoutMs);
+        QVERIFY(controller.model()->rowCount() > 250);
+        measure("switchThread", [&] {
+            controller.openThread(kGeneral, QStringLiteral("$bigB"));
+        });
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(), ThreadController::Ready,
+                                  kSignalTimeoutMs);
+        measure("rootInfo", [&] { (void)controller.rootInfo(); });
+        measure("replyCount", [&] { (void)controller.replyCount(); });
+        controller.setText(QStringLiteral("a draft that close must keep"));
+        measure("close", [&] { controller.close(); });
+        QCOMPARE(controller.state(), ThreadController::Closed);
+
+        controller.openList(kGeneral);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.listLoading(), false,
+                                  kSignalTimeoutMs);
+
+        QVariantList entries;
+        entries.reserve(kRoots);
+        for (int i = 0; i < kRoots; ++i) {
+            QVariantMap entry;
+            entry.insert(QStringLiteral("rootEventId"),
+                         QStringLiteral("$root%1").arg(i));
+            entry.insert(QStringLiteral("rootTimestamp"),
+                         base.addSecs(10000 + i));
+            entry.insert(QStringLiteral("latestTimestamp"),
+                         base.addSecs(10000 + i + 30));
+            entry.insert(QStringLiteral("replyCount"), 3);
+            entry.insert(QStringLiteral("rootSender"),
+                         QStringLiteral("@alice:mock.local"));
+            entry.insert(QStringLiteral("rootSenderName"),
+                         QStringLiteral("Alice"));
+            entry.insert(QStringLiteral("rootPreview"),
+                         QStringLiteral("thread %1 #topic%2\nsecond line of the "
+                                        "root preview with enough words to make "
+                                        "tag scanning do real work here")
+                             .arg(i)
+                             .arg(i % 17));
+            entries.append(entry);
+        }
+        client.timelineCalls = 0;
+        client.timelineEventsReturned = 0;
+        const qint64 listMs = measure("threadListUpdated600", [&] {
+            Q_EMIT client.threadListUpdated(kGeneral, entries, true, false);
+        });
+        QCOMPARE(controller.threadList().size(), kRoots);
+        qInfo("PERF threadListUpdated600 timelineCalls=%d eventsScanned=%d",
+              client.timelineCalls, client.timelineEventsReturned);
+        // One room fetch per update, however many threads it carries. The old
+        // handler fetched and rescanned per thread (2 passes).
+        QVERIFY2(client.timelineCalls <= 2,
+                 qPrintable(QStringLiteral("timelineCalls=%1")
+                                .arg(client.timelineCalls)));
+        QVERIFY(listMs < 2000);
+        // Unread flags survive the batching unchanged.
+        const auto unreadOf = [&controller](const QString &id) {
+            for (const QVariant &entry : controller.threadList()) {
+                const QVariantMap map = entry.toMap();
+                if (map.value(QStringLiteral("rootEventId")).toString() == id)
+                    return map.value(QStringLiteral("unread")).toBool();
+            }
+            return false;
+        };
+        QVERIFY(unreadOf(QStringLiteral("$root0")));
+        QVERIFY(!unreadOf(QStringLiteral("$root1")));
+        QVERIFY(unreadOf(QStringLiteral("$root598")));
+        QVERIFY(!unreadOf(QStringLiteral("$root599")));
+
+        const QVariantList listed = controller.threadList();
+        measure("forumList600", [&] {
+            (void)controller.forumList(listed, QStringLiteral("activity"),
+                                       QStringLiteral("all"), QString{});
+        });
+        measure("forumTags600", [&] {
+            (void)controller.forumTags(listed);
+        });
+        QCOMPARE(controller.forumList(listed, QStringLiteral("activity"),
+                                      QStringLiteral("all"), QString{})
+                     .size(),
+                 kRoots);
+        QVERIFY(controller.forumTags(listed).contains(
+            QStringLiteral("topic3")));
     }
 };
 
