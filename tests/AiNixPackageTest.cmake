@@ -26,6 +26,19 @@ foreach(_needle IN ITEMS
     endif()
 endforeach()
 
+string(FIND "${_package}" "lib.optionals aiLane [" _ai_begin)
+if(_ai_begin EQUAL -1)
+    message(FATAL_ERROR "nix/package.nix has no aiLane buildInputs block")
+endif()
+math(EXPR _ai_begin "${_ai_begin} + 22")
+string(SUBSTRING "${_package}" ${_ai_begin} 512 _ai_block)
+foreach(_needle IN ITEMS "libarchive" "openblas" "curl")
+    string(FIND "${_ai_block}" "${_needle}" _at)
+    if(_at EQUAL -1)
+        message(FATAL_ERROR "nix/package.nix aiLane buildInputs are missing: ${_needle}")
+    endif()
+endforeach()
+
 foreach(_option IN ITEMS
         "LIGHTNING_AI_WHISPER"
         "LIGHTNING_AI_TESSERACT"
