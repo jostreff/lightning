@@ -538,8 +538,12 @@ check(windows.get("artifacts", {}).get("access") == "developer",
 with open(os.path.join(HERE, "..", "infrastructure", "windows-runner",
                        "config.example.toml"), encoding="utf-8") as _f:
     _win_runner_cfg = _f.read()
-check(_win_runner_cfg.count(f'"{WINDOWS_IMAGE}"') >= 2,
-      "the example runner config runs the pinned Windows builder image and allowlists it")
+check(f'image = "{WINDOWS_IMAGE}"' in _win_runner_cfg,
+      "the example runner config runs the pinned Windows builder image")
+_allowed_images = _win_runner_cfg.split("allowed_images", 1)[1] \
+    if "allowed_images" in _win_runner_cfg else ""
+check(f'"{WINDOWS_IMAGE}"' in _allowed_images,
+      "the example runner config allowlists the pinned Windows builder image")
 
 windows_gate = windows["rules"]
 windows_vars = {
