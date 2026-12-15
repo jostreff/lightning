@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
+#include <QSignalSpy>
 #include <QtTest>
 
 #include <algorithm>
@@ -1130,6 +1131,60 @@ private slots:
 
         listRoom(client, 2);
         QTRY_COMPARE_WITH_TIMEOUT(sink.highlightGaps.size(), 2, 5000);
+#endif
+    }
+
+    void roomPollsPokeFiresOnlyForNewEndedOrRedactedPolls()
+    {
+#ifndef ENABLE_RUST_SDK_BACKEND
+        QSKIP("needs the Rust backend");
+#else
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        listRoom(client, 0);
+        const auto poll = [](const QString &itemId, const QString &eventId) {
+            QJsonObject itemJson = item(itemId, eventId,
+                                        QStringLiteral("Favourite colour?"));
+            itemJson.insert(QStringLiteral("msgtype"), QStringLiteral("poll"));
+            itemJson.insert(QStringLiteral("poll_question"),
+                            QStringLiteral("Favourite colour?"));
+            itemJson.insert(QStringLiteral("poll_kind"),
+                            QStringLiteral("disclosed"));
+            itemJson.insert(QStringLiteral("poll_max_selections"), 1);
+            itemJson.insert(QStringLiteral("poll_total_voters"), 3);
+            itemJson.insert(QStringLiteral("poll_ended"), false);
+            QJsonArray answers;
+            QJsonObject a1;
+            a1.insert(QStringLiteral("id"), QStringLiteral("a1"));
+            a1.insert(QStringLiteral("text"), QStringLiteral("Blue"));
+            a1.insert(QStringLiteral("count"), 2);
+            a1.insert(QStringLiteral("by_me"), false);
+            answers.append(a1);
+            itemJson.insert(QStringLiteral("poll_answers"), answers);
+            return itemJson;
+        };
+        openRoom(client, QJsonArray{ poll(QStringLiteral("ip"),
+                                          QStringLiteral("$poll")) });
+
+        QSignalSpy pokes(&client, &MatrixClient::roomPollsChanged);
+
+        QJsonObject tally = poll(QStringLiteral("ip"),
+                                 QStringLiteral("$poll"));
+        tally.insert(QStringLiteral("poll_total_voters"), 4);
+        client.handleRustEventForTest(diff(QStringLiteral("set"), 0, tally));
+        QCOMPARE(pokes.size(), 0);
+
+        client.handleRustEventForTest(diff(
+            QStringLiteral("push_back"), -1,
+            poll(QStringLiteral("ip2"), QStringLiteral("$poll2"))));
+        QCOMPARE(pokes.size(), 1);
+        QCOMPARE(pokes.last().at(0).toString(), kRoom);
+
+        QJsonObject ended = tally;
+        ended.insert(QStringLiteral("poll_ended"), true);
+        client.handleRustEventForTest(diff(QStringLiteral("set"), 0, ended));
+        QCOMPARE(pokes.size(), 2);
+        QCOMPARE(pokes.last().at(0).toString(), kRoom);
 #endif
     }
 };

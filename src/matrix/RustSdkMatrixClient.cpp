@@ -6323,13 +6323,13 @@ void RustSdkMatrixClient::handleThreadDiff(const QJsonObject &event,
 
     using matrix::rust_timeline::DiffOutcome;
     auto &mirror = m_timelines[timelineId];
+    const QHash<QString, matrix::rust_timeline::PollFlags> pollsBefore =
+        matrix::rust_timeline::pollFlagsOf(mirror);
     const DiffOutcome outcome =
         matrix::rust_timeline::applyTimelineDiff(mirror, event, timelineId);
-    for (const TimelineEvent &item : outcome.items)
-        if (item.type == TimelineEvent::Poll) {
-            Q_EMIT roomPollsChanged(roomId);
-            break;
-        }
+    if (matrix::rust_timeline::pollDiffChangesRoomPolls(pollsBefore,
+                                                        outcome.items))
+        Q_EMIT roomPollsChanged(roomId);
     const auto notificationFacts = qScopeGuard(
         [this, roomId, rootId, outcome, accountGeneration] {
             emitDiffNotificationFacts(accountGeneration, roomId, rootId, outcome);
@@ -10501,13 +10501,13 @@ void RustSdkMatrixClient::handleTimelineDiff(const QJsonObject &event,
 
     using matrix::rust_timeline::DiffOutcome;
     auto &mirror = m_timelines[roomId];
+    const QHash<QString, matrix::rust_timeline::PollFlags> pollsBefore =
+        matrix::rust_timeline::pollFlagsOf(mirror);
     const DiffOutcome outcome =
         matrix::rust_timeline::applyTimelineDiff(mirror, event, roomId);
-    for (const TimelineEvent &item : outcome.items)
-        if (item.type == TimelineEvent::Poll) {
-            Q_EMIT roomPollsChanged(roomId);
-            break;
-        }
+    if (matrix::rust_timeline::pollDiffChangesRoomPolls(pollsBefore,
+                                                        outcome.items))
+        Q_EMIT roomPollsChanged(roomId);
     const auto notificationFacts = qScopeGuard(
         [this, roomId, outcome, accountGeneration] {
             emitDiffNotificationFacts(accountGeneration, roomId, QString(), outcome);
