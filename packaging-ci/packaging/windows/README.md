@@ -1,10 +1,10 @@
 # Windows cross-package builder
 
 This directory defines an **unsigned Linux cross-build**, not a native Windows
-build. The content-addressed Fedora 44 image pins MinGW GCC 16.1.1, Qt 6.11.1,
+build. The content-addressed Fedora 44 image pins MinGW GCC 16.1.1, Qt 6.11.2,
 Rust 1.98.1, NSIS 3.11, msitools/wixl 0.106.58, and Wine 11. Fedora's MinGW Qt
 multimedia package omits the `QtMultimedia` QML plugin, so the image builds only
-that missing module from the official Qt 6.11.1 source tarball after verifying
+that missing module from the official Qt 6.11.2 source tarball after verifying
 its SHA-256 checksum. The target remains `x86_64-pc-windows-gnu` throughout.
 
 `installer.nsi` creates a setup executable that installs per-user by default
