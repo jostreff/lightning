@@ -19,6 +19,55 @@ Rectangle {
     readonly property var forumThreads:
         pane.thread.forumList(pane.thread.threadList, forumSort, forumFilter, forumTag)
     readonly property var forumTagList: pane.thread.forumTags(pane.thread.threadList)
+    property var forumDisplayThreads: []
+    property string _forumAnchorRootId: ""
+    property real _forumAnchorOffset: 0
+    property bool _forumRestorePending: false
+    onForumThreadsChanged: {
+        if (!_forumRestorePending) {
+            _forumAnchorRootId = ""
+            _forumAnchorOffset = 0
+            if (pane.thread.listOpen && threadListView.count > 0) {
+                var row = threadListView.indexAt(threadListView.width / 2,
+                                                 threadListView.contentY + 1)
+                if (row >= 0 && row < threadListView.model.length) {
+                    var it = threadListView.itemAtIndex(row)
+                    if (it) {
+                        _forumAnchorRootId = threadListView.model[row].rootEventId || ""
+                        _forumAnchorOffset = Math.max(0, threadListView.contentY - it.y)
+                    }
+                }
+            }
+        }
+        forumDisplayThreads = forumThreads
+        if (_forumAnchorRootId !== "") {
+            _forumRestorePending = true
+            Qt.callLater(panel.restoreForumAnchor)
+        }
+    }
+    function restoreForumAnchor() {
+        var rootId = _forumAnchorRootId
+        var offset = _forumAnchorOffset
+        _forumAnchorRootId = ""
+        var idx = -1
+        for (var i = 0; i < forumDisplayThreads.length; ++i) {
+            if ((forumDisplayThreads[i].rootEventId || "") === rootId) {
+                idx = i
+                break
+            }
+        }
+        if (idx < 0) {
+            _forumRestorePending = false
+            return
+        }
+        threadListView.positionViewAtIndex(idx, ListView.Beginning)
+        Qt.callLater(function() {
+            panel._forumRestorePending = false
+            var it = threadListView.itemAtIndex(idx)
+            if (it)
+                threadListView.contentY = it.y + offset
+        })
+    }
     readonly property bool forumNarrowed: forumFilter !== "all" || forumTag !== ""
     property string threadSearchQuery: ""
     readonly property bool openPostFactsAreOurs:
@@ -523,6 +572,7 @@ Rectangle {
         }
     }
     Component.onCompleted: {
+        forumDisplayThreads = forumThreads
         refreshRoot()
         refreshPanelRoom()
         traceLayout()
@@ -811,7 +861,7 @@ Rectangle {
                 objectName: "threadListView"
                 anchors.fill: parent
                 clip: true
-                model: panel.forumThreads
+                model: panel.forumDisplayThreads
                 spacing: 1
                 onCountChanged: if (count > 0 && panel._focusListPending)
                     Qt.callLater(panel.focusFirstThreadRow)
