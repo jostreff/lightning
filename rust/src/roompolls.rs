@@ -730,7 +730,7 @@ mod tests {
 
     #[test]
     fn relations_failure_is_an_error_snapshot_not_a_zero_tally() {
-        use matrix_sdk::ruma::AnyTimelineEvent;
+        use matrix_sdk::ruma::events::AnyTimelineEvent;
         use matrix_sdk::test_utils::mocks::RoomMessagesResponseTemplate;
 
         let bridge = test_bridge();
