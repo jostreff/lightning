@@ -323,7 +323,7 @@ modules:
         | sha256sum -c -
       - chmod +x rustup-init
       - ./rustup-init -y --profile minimal --no-modify-path
-        --default-toolchain 1.93.0
+        --default-toolchain 1.98.1
       - cargo fetch --locked --manifest-path rust/Cargo.toml
       - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
         -DCMAKE_INSTALL_PREFIX=/app -DBUILD_TESTING=OFF

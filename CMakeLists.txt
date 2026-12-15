@@ -2292,7 +2292,8 @@ if(BUILD_TESTING)
                 combined-workload-sampler
                 followup-app-sources
                 followup-qml-contracts
-                gui5c-regressions)
+                gui5c-regressions
+                rust-toolchain-pins)
             string(REPLACE "-" "_" _py_contract_file "${_py_contract}")
             add_test(NAME py-${_py_contract}
                 COMMAND "${Python3_EXECUTABLE}" -B

@@ -1,6 +1,6 @@
 FROM fedora@sha256:6c75d5bf57cb0fa5aa4b92c6a83c86c791644496d9ac230de7711f5b8ec3b898
 
-ARG RUST_TOOLCHAIN=1.95.0
+ARG RUST_TOOLCHAIN=1.98.1
 ARG QT_MULTIMEDIA_VERSION=6.11.2
 # ENV, not ARG: a --build-arg must not be able to replace the digest of a
 # download that is executed.

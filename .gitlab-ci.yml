@@ -284,7 +284,7 @@ build-deb:
     FORMAT: "deb"
     BASE_IMAGE: "debian@sha256:d7e12182ce18b85b93007c1dedf31f2d29e01ccf3182cc4017c709b6259bc132"
     DEBIAN_FRONTEND: "noninteractive"
-    RUST_TOOLCHAIN: "1.93.0"
+    RUST_TOOLCHAIN: "1.98.1"
     RUSTUP_VERSION: "1.29.1"
     # sha256 of static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init
     RUSTUP_INIT_SHA256: "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71"
@@ -345,7 +345,7 @@ build-deb-ubuntu:
     # The Debian lane leaves this empty so its filename never moves.
     DEB_SUFFIX: "ubuntu2604"
     DEBIAN_FRONTEND: "noninteractive"
-    RUST_TOOLCHAIN: "1.93.0"
+    RUST_TOOLCHAIN: "1.98.1"
     RUSTUP_VERSION: "1.29.1"
     # sha256 of static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init
     RUSTUP_INIT_SHA256: "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71"
@@ -401,7 +401,7 @@ build-rpm:
   variables:
     FORMAT: "rpm"
     BASE_IMAGE: "fedora@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80"
-    RUST_TOOLCHAIN: "1.93.0"
+    RUST_TOOLCHAIN: "1.98.1"
     RUSTUP_VERSION: "1.29.1"
     # sha256 of static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init
     RUSTUP_INIT_SHA256: "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71"
@@ -581,7 +581,7 @@ build-appimage:
     FORMAT: "appimage"
     BASE_IMAGE: "debian@sha256:d7e12182ce18b85b93007c1dedf31f2d29e01ccf3182cc4017c709b6259bc132"
     DEBIAN_FRONTEND: "noninteractive"
-    RUST_TOOLCHAIN: "1.93.0"
+    RUST_TOOLCHAIN: "1.98.1"
     RUSTUP_VERSION: "1.29.1"
     # sha256 of static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init
     RUSTUP_INIT_SHA256: "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71"
@@ -744,7 +744,7 @@ windows-package-test:
   extends: .windows-test-rules
   stage: build
   image:
-    name: lightning-windows-builder:fedora44-qt6.11.2-ffmpeg7.1.1-gst1.28.5-rust1.95.0-v8
+    name: lightning-windows-builder:fedora44-qt6.11.2-ffmpeg7.1.1-gst1.28.5-rust1.98.1-v9
     pull_policy: if-not-present
   tags: [windows-cross, windows-package]
   resource_group: lightning-windows-cross-package
@@ -797,7 +797,7 @@ build-windows:
     - when: never
   stage: build
   image:
-    name: lightning-windows-builder:fedora44-qt6.11.2-ffmpeg7.1.1-gst1.28.5-rust1.95.0-v8
+    name: lightning-windows-builder:fedora44-qt6.11.2-ffmpeg7.1.1-gst1.28.5-rust1.98.1-v9
     pull_policy: if-not-present
   tags: [windows-cross, windows-package]
   resource_group: lightning-windows-cross-package

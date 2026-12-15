@@ -179,7 +179,7 @@ main GitLab VM and never uses these Linux package pools.
 native Windows job. Its dedicated runner has only the tags `windows-cross` and
 `windows-package`, resides on `10.195.35.2`, and accepts no untagged or
 unprotected work. Build tools remain inside the pinned
-`lightning-windows-builder:fedora44-qt6.11.2-ffmpeg7.1.1-gst1.28.5-rust1.95.0-v8`
+`lightning-windows-builder:fedora44-qt6.11.2-ffmpeg7.1.1-gst1.28.5-rust1.98.1-v9`
 image; the job does not receive the host Docker socket.
 
 The runner manager uses GitLab's host-internal coordinator endpoint for polling
@@ -256,7 +256,7 @@ Linux container. It is therefore the only job in this project that uses a
 **shell executor on bare metal** rather than a pinned image.
 
 That has consequences the pipeline is explicit about. The toolchain is installed
-on the host (Homebrew Qt 6.11.1, CMake, Ninja; rustup 1.93.0 in the `runner`
+on the host (Homebrew Qt 6.11.1, CMake, Ninja; rustup 1.98.1 in the `runner`
 account; clang and the macOS SDK from Xcode/CLT), so it is not pinned by an
 image digest — `build-macos.sh` therefore *records* the versions it actually
 used into `build-info.json`. The working directory persists between jobs, so
