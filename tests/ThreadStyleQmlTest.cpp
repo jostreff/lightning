@@ -1023,15 +1023,25 @@ ApplicationWindow {
         const QString anchor = m_controller->thread()->threadList().at(15)
                                    .toMap().value(QStringLiteral("rootEventId")).toString();
         QVERIFY(!anchor.isEmpty());
-        QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtIndex",
-                                          Q_ARG(int, 15), Q_ARG(int, 0)));
-        QTest::qWait(100);
-        QQuickItem *anchorItem = nullptr;
-        QVERIFY(QMetaObject::invokeMethod(list, "itemAtIndex",
-                                          Q_RETURN_ARG(QQuickItem *, anchorItem),
-                                          Q_ARG(int, 15)));
-        QVERIFY(anchorItem);
         const qreal offset = 7;
+        QQuickItem *firstItem = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            QMetaObject::invokeMethod(list, "itemAtIndex",
+                                      Q_RETURN_ARG(QQuickItem *, firstItem),
+                                      Q_ARG(int, 0));
+            return firstItem != nullptr;
+        })(), 4000);
+        QVERIFY(firstItem->height() > 0);
+        QVERIFY(list->setProperty(
+            "contentY", list->property("originY").toReal()
+                            + 15 * (firstItem->height() + 1) + offset));
+        QQuickItem *anchorItem = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            QMetaObject::invokeMethod(list, "itemAtIndex",
+                                      Q_RETURN_ARG(QQuickItem *, anchorItem),
+                                      Q_ARG(int, 15));
+            return anchorItem != nullptr;
+        })(), 4000);
         QVERIFY(list->setProperty("contentY", anchorItem->y() + offset));
         QTest::qWait(50);
 
@@ -1069,10 +1079,12 @@ ApplicationWindow {
                 anchorRow = i;
         QVERIFY(anchorRow > 15);
         QQuickItem *keptItem = nullptr;
-        QVERIFY(QMetaObject::invokeMethod(list, "itemAtIndex",
-                                          Q_RETURN_ARG(QQuickItem *, keptItem),
-                                          Q_ARG(int, anchorRow)));
-        QVERIFY(keptItem);
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            QMetaObject::invokeMethod(list, "itemAtIndex",
+                                      Q_RETURN_ARG(QQuickItem *, keptItem),
+                                      Q_ARG(int, anchorRow));
+            return keptItem != nullptr;
+        })(), 4000);
         const qreal keptOffset = list->property("contentY").toReal() - keptItem->y();
         QVERIFY2(qAbs(keptOffset - offset) <= 2.0,
                  qPrintable(QStringLiteral("kept offset %1, expected %2")

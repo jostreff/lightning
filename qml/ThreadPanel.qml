@@ -61,12 +61,19 @@ Rectangle {
             return
         }
         threadListView.positionViewAtIndex(idx, ListView.Beginning)
-        Qt.callLater(function() {
-            panel._forumRestorePending = false
+        var tries = 0
+        var adjust = function() {
             var it = threadListView.itemAtIndex(idx)
-            if (it)
+            if (it) {
+                panel._forumRestorePending = false
                 threadListView.contentY = it.y + offset
-        })
+            } else if (++tries < 20) {
+                Qt.callLater(adjust)
+            } else {
+                panel._forumRestorePending = false
+            }
+        }
+        Qt.callLater(adjust)
     }
     readonly property bool forumNarrowed: forumFilter !== "all" || forumTag !== ""
     property string threadSearchQuery: ""
