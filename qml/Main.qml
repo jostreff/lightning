@@ -497,6 +497,7 @@ ApplicationWindow {
     Loader {
         id: pageLoader
         objectName: "pageLoader"
+        asynchronous: true
         anchors.fill: parent
         anchors.bottomMargin:
             (voiceDockFallback.visible ? voiceDockFallback.height : 0)

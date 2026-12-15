@@ -2475,16 +2475,6 @@ int main(int argc, char *argv[])
         qputenv("QT_DISABLE_SHADER_DISK_CACHE", "1");
     }
 
-    {
-        const int swept = lightning::portable::cleanStaleTempDirs();
-        if (swept > 0) {
-            QTextStream(stderr)
-                << "removed " << swept
-                << " stale media scratch director"
-                << (swept == 1 ? "y" : "ies") << "\n";
-        }
-    }
-
     bool zoomEnvSetHere = false;
     if (!qEnvironmentVariableIsSet("QT_SCALE_FACTOR")) {
         const int zoom =
@@ -2609,15 +2599,6 @@ int main(int argc, char *argv[])
     if (zoomEnvSetHere)
         qunsetenv("QT_SCALE_FACTOR");
     QGuiApplication::setDesktopFileName(resolvedAppId());
-    {
-        const LauncherEntryReport entry = publishAppImageLauncherEntry();
-        if (entry.appImageRun)
-            qInfo("lightning: AppImage launcher entry: %s (%d icon file(s) "
-                  "copied, %d kept (edited by the user)); matrix: link "
-                  "handler: %s",
-                  qUtf8Printable(entry.outcome), entry.iconsCopied,
-                  entry.iconsKept, qUtf8Printable(entry.schemeDefault));
-    }
 
     {
         const QStringList missing = lightning::imagefmt::undecodable(true);
@@ -3005,6 +2986,24 @@ int main(int argc, char *argv[])
         scrollMemoryTimer.setInterval(5000);
         scrollMemoryTimer.start();
     }
+
+    // Deferred past window creation so a process spawn / recursive delete cannot delay the first frame.
+    QTimer::singleShot(0, &app, [] {
+        const int swept = lightning::portable::cleanStaleTempDirs();
+        if (swept > 0) {
+            QTextStream(stderr)
+                << "removed " << swept
+                << " stale media scratch director"
+                << (swept == 1 ? "y" : "ies") << "\n";
+        }
+        const LauncherEntryReport entry = publishAppImageLauncherEntry();
+        if (entry.appImageRun)
+            qInfo("lightning: AppImage launcher entry: %s (%d icon file(s) "
+                  "copied, %d kept (edited by the user)); matrix: link "
+                  "handler: %s",
+                  qUtf8Printable(entry.outcome), entry.iconsCopied,
+                  entry.iconsKept, qUtf8Printable(entry.schemeDefault));
+    });
 
     const int status = app.exec();
     CallSoundPlayer::setExitStatus(status);
