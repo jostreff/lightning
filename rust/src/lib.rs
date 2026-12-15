@@ -11522,8 +11522,6 @@ fn unread_tail(
     out
 }
 
-const UNREAD_FETCH_PAGES: [u32; 3] = [30, 85, 85];
-
 /// A pending UTD pushed past the cap is terminal for its producer; say so.
 fn enqueue_evicted_utd(
     events: &Arc<Mutex<VecDeque<String>>>,
@@ -11619,15 +11617,25 @@ async fn unread_gap_events(
     current: &(dyn Fn() -> bool + Send + Sync),
 ) -> Vec<matrix_sdk::deserialized_responses::TimelineEvent> {
     use matrix_sdk::room::MessagesOptions;
-    let receipt = room.read_receipts().latest_active.map(|r| r.event_id);
+    let counts = room.read_receipts();
+    // 0 means the count is unknown (a limited sync can hide it), so only the stop, history end and deadline bound the fetch.
+    let server_counts = room.unread_notification_counts();
+    let unread_bound = server_counts
+        .notification_count
+        .max(server_counts.highlight_count)
+        .max(counts.num_unread as u64)
+        .max(counts.num_notifications as u64);
+    let receipt = counts.latest_active.map(|r| r.event_id);
     let now_ms = push_verdict::now_ms();
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
     let mut newest_first = Vec::new();
     let mut from = None;
-    for limit in UNREAD_FETCH_PAGES {
+    let mut limit = 30u32;
+    loop {
         let mut options = MessagesOptions::backward();
         options.from = from.take();
         options.limit = limit.into();
+        limit = 85;
         options.filter = previewbackfill::conversation_filter();
         let Ok(Ok(messages)) = tokio::time::timeout_at(deadline, room.messages(options)).await
         else {
@@ -11641,7 +11649,10 @@ async fn unread_gap_events(
             || messages.chunk.iter().any(|event| is_unread_stop(event, receipt.as_deref(), room.own_user_id()));
         newest_first.extend(messages.chunk);
         from = messages.end;
-        if reached || from.is_none() {
+        if reached
+            || from.is_none()
+            || (unread_bound > 0 && newest_first.len() as u64 >= unread_bound)
+        {
             break;
         }
     }
@@ -11874,8 +11885,7 @@ struct UpdateMarks {
 
 impl UpdateMarks {
     fn starting(persisted: Option<u64>, now_ms: u64) -> Self {
-        let mark = persisted.unwrap_or(now_ms);
-        Self { since: mark, newest: mark }
+        Self { since: persisted.unwrap_or(0), newest: persisted.unwrap_or(now_ms) }
     }
 
     /// True when the newest mark moved and wants persisting.
@@ -11886,6 +11896,32 @@ impl UpdateMarks {
         self.since = self.newest;
         self.newest = now_ms;
         true
+    }
+}
+
+/// An aborted watch never reaches its final write, so the drop writes it instead.
+struct MarkPersistOnDrop {
+    client: Client,
+    handle: tokio::runtime::Handle,
+    newest: Arc<AtomicU64>,
+    armed: Arc<AtomicBool>,
+}
+
+impl Drop for MarkPersistOnDrop {
+    fn drop(&mut self) {
+        if self.armed.swap(false, Ordering::SeqCst) {
+            let client = self.client.clone();
+            let newest = self.newest.load(Ordering::SeqCst);
+            self.handle.spawn(async move {
+                let _ = client
+                    .state_store()
+                    .set_custom_value_no_read(
+                        LAST_ROOM_UPDATE_KEY,
+                        newest.to_string().into_bytes(),
+                    )
+                    .await;
+            });
+        }
     }
 }
 
@@ -11976,10 +12012,18 @@ fn spawn_unread_gap_watch_on(
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .and_then(|text| text.parse().ok());
         let mut marks = UpdateMarks::starting(persisted, push_verdict::now_ms());
+        let newest_seen = Arc::new(AtomicU64::new(marks.newest));
+        let persist_armed = Arc::new(AtomicBool::new(true));
+        let _persist_on_drop = MarkPersistOnDrop {
+            client: client.clone(),
+            handle: tokio::runtime::Handle::current(),
+            newest: Arc::clone(&newest_seen),
+            armed: Arc::clone(&persist_armed),
+        };
         let mut pending: HashMap<OwnedRoomId, PendingGap> = HashMap::new();
-        loop {
+        'watch: loop {
             if !current() {
-                return;
+                break 'watch;
             }
             let next = pending.values().map(|gap| gap.due).min();
             let rooms: Vec<Room> = tokio::select! {
@@ -12000,7 +12044,7 @@ fn spawn_unread_gap_watch_on(
                         }));
                         rooms_to_sweep(&client).await
                     }
-                    Err(RecvError::Closed) => return,
+                    Err(RecvError::Closed) => break 'watch,
                 },
                 _ = tokio::time::sleep_until(next.unwrap_or_else(Instant::now)), if next.is_some() => {
                     let now = Instant::now();
@@ -12011,7 +12055,7 @@ fn spawn_unread_gap_watch_on(
                         .collect();
                     for gap in due.iter().filter_map(|room_id| pending.remove(room_id)) {
                         if !current() {
-                            return;
+                            break 'watch;
                         }
                         let _ = settled.try_send(gap);
                     }
@@ -12019,9 +12063,11 @@ fn spawn_unread_gap_watch_on(
                 }
             };
             if !current() {
-                return;
+                break 'watch;
             }
-            if marks.note(push_verdict::now_ms()) {
+            let batch_ms = push_verdict::now_ms();
+            newest_seen.fetch_max(batch_ms, Ordering::SeqCst);
+            if marks.note(batch_ms) {
                 let _ = client
                     .state_store()
                     .set_custom_value_no_read(LAST_ROOM_UPDATE_KEY, marks.newest.to_string().into_bytes())
@@ -12030,7 +12076,7 @@ fn spawn_unread_gap_watch_on(
             let now = Instant::now();
             for room in rooms {
                 if !current() {
-                    return;
+                    break 'watch;
                 }
                 let room_id = room.room_id().to_owned();
                 if pending.len() >= GAP_FETCH_PENDING_MAX && !pending.contains_key(&room_id) {
@@ -12046,6 +12092,12 @@ fn spawn_unread_gap_watch_on(
                 gap.due = (now + localsearch::gap_settle()).min(gap.first + GAP_FETCH_MAX_WAIT);
             }
         }
+        let newest = newest_seen.load(Ordering::SeqCst).max(marks.newest);
+        let _ = client
+            .state_store()
+            .set_custom_value_no_read(LAST_ROOM_UPDATE_KEY, newest.to_string().into_bytes())
+            .await;
+        persist_armed.store(false, Ordering::SeqCst);
     })
 }
 
@@ -23706,7 +23758,8 @@ mod tests {
         assert_eq!(marks.since, 1_000);
         assert!(marks.note(560_000));
         assert_eq!((marks.since, marks.newest), (500_000, 560_000));
-        assert_eq!(super::UpdateMarks::starting(None, 9_000).since, 9_000);
+        assert_eq!(super::UpdateMarks::starting(None, 9_000).since, 0);
+        assert_eq!(super::UpdateMarks::starting(None, 9_000).newest, 9_000);
     }
 
     #[test]

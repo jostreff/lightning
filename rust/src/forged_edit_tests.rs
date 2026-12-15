@@ -319,6 +319,53 @@ async fn the_unread_fetch_pages_past_thirty_events_to_a_mention() {
     assert_eq!(recent[0].event_id().unwrap().as_str(), "$g20");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_gap_past_two_hundred_events_is_fetched() {
+    let server = MatrixMockServer::new().await;
+    let client = plain_room(&server).await;
+    let mut response = v5::Response::new("1".to_owned());
+    let mut entry = v5::response::Room::default();
+    entry.timeline = vec![Raw::from_json_string(
+        message(ALICE, "$live", "newest", 9000).to_string(),
+    ).unwrap()];
+    entry.unread_notifications.notification_count = Some(240u32.into());
+    response.rooms.insert(room().to_owned(), entry);
+    client
+        .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+        .await
+        .unwrap();
+
+    let mut newest_first = Vec::new();
+    for i in (0..240u64).rev() {
+        let mut event = message(ALICE, &format!("$g{i}"), "gap line", 2000 + i);
+        if i == 10 {
+            event["content"]["m.mentions"] = json!({"user_ids": [ME]});
+        }
+        newest_first.push(event);
+    }
+    newest_first.push(message(ME, "$mine", "my last words", 1000));
+    server.mock_room_messages().match_limit(30)
+        .ok(messages_page(&newest_first[..30]).end_token("p1")).mount().await;
+    server.mock_room_messages().match_from("p1")
+        .ok(messages_page(&newest_first[30..115]).end_token("p2")).mount().await;
+    server.mock_room_messages().match_from("p2")
+        .ok(messages_page(&newest_first[115..200]).end_token("p3")).mount().await;
+    server.mock_room_messages().match_from("p3")
+        .ok(messages_page(&newest_first[200..])).mount().await;
+
+    let room = client.get_room(room()).unwrap();
+    let tail = unread_gap_events(&room, 0, &|| true).await;
+    let ids: Vec<String> = tail.iter().map(|e| e.event_id().unwrap().to_string()).collect();
+    assert_eq!(ids.len(), 240);
+    assert_eq!(
+        (ids[0].as_str(), ids[10].as_str(), ids[239].as_str()),
+        ("$g0", "$g10", "$g239")
+    );
+    let verdicts = push_verdict::SyncVerdicts::default();
+    let mention = held_event_json(&room, &tail[10], true, &verdicts).await.expect("the deep mention");
+    assert_eq!((mention["event_id"].as_str(), mention["mentions_me"].as_bool()), (Some("$g10"), Some(true)));
+}
+
 async fn sync_limited(client: &Client, room: &RoomId, event: serde_json::Value, pos: &str, limited: bool) {
     let mut response = v5::Response::new(pos.to_owned());
     let mut entry = v5::response::Room::default();
@@ -456,5 +503,47 @@ async fn dropped_room_updates_sweep_the_rooms_that_hold_unread_events() {
         .map(|row| row["line"].as_str().unwrap()).collect();
     assert_eq!(traces, ["room updates lagged, dropped 2: sweeping unread rooms"]);
     watch.abort();
+    drop(updates);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopping_the_watch_persists_the_newest_mark() {
+    let server = MatrixMockServer::new().await;
+    let client = plain_room(&server).await;
+    let seeded = push_verdict::now_ms();
+    let _ = client
+        .state_store()
+        .set_custom_value_no_read(LAST_ROOM_UPDATE_KEY, seeded.to_string().into_bytes())
+        .await;
+    let (updates, receiver) = tokio::sync::broadcast::channel(4);
+    let events: Queue = Arc::new(Mutex::new(VecDeque::new()));
+    let notify = Arc::new(syncnotify::SyncNotify::default());
+    let watch = spawn_unread_gap_watch_on(&client, &events, receiver, notify, 0, || true);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    updates.send(matrix_sdk::sync::RoomUpdates::default()).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    watch.abort();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let value = client
+            .state_store()
+            .get_custom_value(LAST_ROOM_UPDATE_KEY)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .and_then(|text| text.parse::<u64>().ok());
+        if let Some(value) = value {
+            if value > seeded {
+                assert!(value <= push_verdict::now_ms() + 1_000);
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "stopping the watch did not persist a newer mark (seeded {seeded}, got {value:?})"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     drop(updates);
 }
