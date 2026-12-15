@@ -473,9 +473,9 @@ void PaneManager::rebuildVisibility()
             entry.pane->timeline()->setRoomId(QString());
         }
         if (entry.visible && entry.pane) {
-            if (m_settingsCovered && entry.pane->visible())
+            if (m_settingsCovered && entry.pane->isVisible())
                 coverEntry(entry);
-            else if (!m_settingsCovered && !entry.pane->visible())
+            else if (!m_settingsCovered && !entry.pane->isVisible())
                 uncoverEntry(entry);
         }
     }
