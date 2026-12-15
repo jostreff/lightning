@@ -764,6 +764,9 @@ public:
                                   bool allowRemote) override;
     quint64 setEventPinned(const QString &roomId, const QString &eventId,
                            bool pin) override;
+    bool supportsRoomPolls() const override { return true; }
+    quint64 requestRoomPolls(const QString &roomId,
+                             int windowDays) override;
     bool supportsRoomDiscovery() const override { return true; }
     quint64 resolveRoomTarget(const QString &input) override;
     quint64 searchPublicRooms(const QString &query, const QString &server,

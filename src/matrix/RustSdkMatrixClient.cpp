@@ -6275,6 +6275,11 @@ void RustSdkMatrixClient::handleThreadDiff(const QJsonObject &event,
     auto &mirror = m_timelines[timelineId];
     const DiffOutcome outcome =
         matrix::rust_timeline::applyTimelineDiff(mirror, event, timelineId);
+    for (const TimelineEvent &item : outcome.items)
+        if (item.type == TimelineEvent::Poll) {
+            Q_EMIT roomPollsChanged(roomId);
+            break;
+        }
     const auto notificationFacts = qScopeGuard(
         [this, roomId, rootId, outcome, accountGeneration] {
             emitDiffNotificationFacts(accountGeneration, roomId, rootId, outcome);
@@ -10435,6 +10440,11 @@ void RustSdkMatrixClient::handleTimelineDiff(const QJsonObject &event,
     auto &mirror = m_timelines[roomId];
     const DiffOutcome outcome =
         matrix::rust_timeline::applyTimelineDiff(mirror, event, roomId);
+    for (const TimelineEvent &item : outcome.items)
+        if (item.type == TimelineEvent::Poll) {
+            Q_EMIT roomPollsChanged(roomId);
+            break;
+        }
     const auto notificationFacts = qScopeGuard(
         [this, roomId, outcome, accountGeneration] {
             emitDiffNotificationFacts(accountGeneration, roomId, QString(), outcome);
@@ -13141,6 +13151,19 @@ quint64 RustSdkMatrixClient::setEventPinned(const QString &roomId,
         m_rustHandle, room.constData(), event.constData(),
         pin ? static_cast<unsigned char>(1) : static_cast<unsigned char>(0),
         opId));
+    return result.isEmpty() ? opId : 0;
+}
+
+quint64 RustSdkMatrixClient::requestRoomPolls(const QString &roomId,
+                                              int windowDays)
+{
+    if (!m_rustHandle || roomId.isEmpty())
+        return 0;
+    const quint64 opId = nextOpId();
+    const QByteArray room = roomId.toUtf8();
+    const QString result = takeRustString(mx_rust_room_polls(
+        m_rustHandle, room.constData(),
+        static_cast<unsigned int>(qMax(1, windowDays)), opId));
     return result.isEmpty() ? opId : 0;
 }
 
@@ -18332,6 +18355,58 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
         Q_EMIT pinnedReceived(opId(),
                               event.value(QStringLiteral("room_id")).toString(),
                               snapshot);
+        return true;
+    }
+
+    if (type == QLatin1String("room_polls")) {
+        QVariantList entries;
+        const QJsonArray raw =
+            event.value(QStringLiteral("entries")).toArray();
+        entries.reserve(raw.size());
+        for (const QJsonValue &value : raw) {
+            const QJsonObject row = value.toObject();
+            QVariantMap entry;
+            entry.insert(QStringLiteral("eventId"),
+                         row.value(QStringLiteral("event_id")).toString());
+            entry.insert(QStringLiteral("question"),
+                         row.value(QStringLiteral("question")).toString());
+            entry.insert(QStringLiteral("sender"),
+                         row.value(QStringLiteral("sender")).toString());
+            entry.insert(
+                QStringLiteral("senderDisplayName"),
+                row.value(QStringLiteral("sender_display_name")).toString().trimmed());
+            entry.insert(QStringLiteral("senderAvatarUrl"),
+                         row.value(QStringLiteral("sender_avatar_url")).toString());
+            entry.insert(QStringLiteral("timestampMs"),
+                         static_cast<qlonglong>(
+                             row.value(QStringLiteral("timestamp_ms")).toDouble()));
+            entry.insert(QStringLiteral("ended"),
+                         row.value(QStringLiteral("ended")).toBool());
+            entry.insert(QStringLiteral("totalVoters"),
+                         row.value(QStringLiteral("total_voters")).toInt());
+            entry.insert(QStringLiteral("youVoted"),
+                         row.value(QStringLiteral("you_voted")).toBool());
+            entry.insert(QStringLiteral("canEndPoll"),
+                         row.value(QStringLiteral("can_end_poll")).toBool());
+            entry.insert(QStringLiteral("inThread"),
+                         row.value(QStringLiteral("in_thread")).toBool());
+            entry.insert(QStringLiteral("threadRootId"),
+                         row.value(QStringLiteral("thread_root_id")).toString());
+            entries.append(entry);
+        }
+        QVariantMap snapshot;
+        snapshot.insert(QStringLiteral("ok"),
+                        event.value(QStringLiteral("ok")).toBool());
+        snapshot.insert(QStringLiteral("windowDays"),
+                        event.value(QStringLiteral("window_days")).toInt());
+        snapshot.insert(QStringLiteral("hasMore"),
+                        event.value(QStringLiteral("has_more")).toBool());
+        snapshot.insert(QStringLiteral("category"),
+                        event.value(QStringLiteral("category")).toString());
+        snapshot.insert(QStringLiteral("entries"), entries);
+        Q_EMIT roomPollsReceived(opId(),
+                                 event.value(QStringLiteral("room_id")).toString(),
+                                 snapshot);
         return true;
     }
 

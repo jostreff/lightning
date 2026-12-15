@@ -693,6 +693,81 @@ quint64 MockMatrixClient::setEventPinned(const QString &roomId,
     return op;
 }
 
+quint64 MockMatrixClient::requestRoomPolls(const QString &roomId,
+                                           int windowDays)
+{
+    bool known = false;
+    for (const auto &room : m_rooms)
+        if (room.id == roomId) {
+            known = true;
+            break;
+        }
+    if (!known)
+        return 0;
+    recordClientRequest("requestRoomPolls");
+    const quint64 op = ++m_opCounter;
+    const qint64 cutoff =
+        QDateTime::currentDateTimeUtc().addDays(-qMax(1, windowDays))
+            .toMSecsSinceEpoch();
+    QList<TimelineEvent> polls;
+    QSet<QString> seen;
+    const auto take = [&](const QList<TimelineEvent> &events) {
+        for (const TimelineEvent &e : events) {
+            if (e.type != TimelineEvent::Poll || e.eventId.isEmpty()
+                || seen.contains(e.eventId))
+                continue;
+            if (e.timestamp.toMSecsSinceEpoch() < cutoff)
+                continue;
+            seen.insert(e.eventId);
+            polls.append(e);
+        }
+    };
+    take(m_timelines.value(roomId));
+    for (auto it = m_timelines.cbegin(); it != m_timelines.cend(); ++it)
+        if (threadTimelineRoomId(it.key()) == roomId)
+            take(it.value());
+    take(m_roomPollsForTest.value(roomId));
+    std::sort(polls.begin(), polls.end(),
+              [](const TimelineEvent &a, const TimelineEvent &b) {
+                  return a.timestamp > b.timestamp;
+              });
+    QVariantList entries;
+    for (const TimelineEvent &e : polls) {
+        bool youVoted = false;
+        for (const PollAnswer &a : e.pollAnswers)
+            youVoted = youVoted || a.byMe;
+        QVariantMap entry;
+        entry.insert(QStringLiteral("eventId"), e.eventId);
+        entry.insert(QStringLiteral("question"), e.pollQuestion);
+        entry.insert(QStringLiteral("sender"), e.sender);
+        entry.insert(QStringLiteral("senderDisplayName"),
+                     e.senderDisplayName);
+        entry.insert(QStringLiteral("senderAvatarUrl"), QString());
+        entry.insert(QStringLiteral("timestampMs"),
+                     qlonglong(e.timestamp.toMSecsSinceEpoch()));
+        entry.insert(QStringLiteral("ended"), e.pollEnded);
+        entry.insert(QStringLiteral("totalVoters"), e.pollTotalVoters);
+        entry.insert(QStringLiteral("youVoted"), youVoted);
+        entry.insert(QStringLiteral("canEndPoll"),
+                     !e.pollEnded && !currentUserId().isEmpty()
+                         && e.sender == currentUserId());
+        entry.insert(QStringLiteral("inThread"),
+                     !e.threadRootId.isEmpty());
+        entry.insert(QStringLiteral("threadRootId"), e.threadRootId);
+        entries.append(entry);
+    }
+    QVariantMap snapshot;
+    snapshot.insert(QStringLiteral("ok"), true);
+    snapshot.insert(QStringLiteral("windowDays"), qMax(1, windowDays));
+    snapshot.insert(QStringLiteral("hasMore"), false);
+    snapshot.insert(QStringLiteral("category"), QString());
+    snapshot.insert(QStringLiteral("entries"), entries);
+    QTimer::singleShot(0, this, [this, op, roomId, snapshot] {
+        Q_EMIT roomPollsReceived(op, roomId, snapshot);
+    });
+    return op;
+}
+
 void MockMatrixClient::setRoomSuccessorForTest(const QString &roomId,
                                                const QString &successorRoomId)
 {
@@ -1888,6 +1963,54 @@ void MockMatrixClient::seedMockData()
                                 evThreadRoot, evThreadReply1, evThreadReply2,
                                 evShortBeforeLong, evLongWrapped, evVeryTall,
                                 evMultilineLinks, evShortAfterLong, ev9 };
+
+    {
+        auto makePoll = [this, &now](const QString &sender,
+                                     const QString &name,
+                                     const QString &question,
+                                     int secondsAgo) {
+            TimelineEvent e;
+            e.eventId = nextEventId();
+            e.roomId = general.id;
+            e.sender = sender;
+            e.senderDisplayName = name;
+            e.timestamp = now.addSecs(-secondsAgo);
+            e.type = TimelineEvent::Poll;
+            e.status = TimelineEvent::Sent;
+            e.pollQuestion = question;
+            e.pollKind = QStringLiteral("disclosed");
+            e.pollMaxSelections = 1;
+            return e;
+        };
+        TimelineEvent ownPoll = makePoll(
+            QStringLiteral("@alice:mock.local"), QStringLiteral("Alice"),
+            QStringLiteral("Deploy tomorrow morning?"), 300);
+        ownPoll.pollTotalVoters = 3;
+        ownPoll.pollAnswers = {
+            { QStringLiteral("a1"), QStringLiteral("Morning"), 2, true },
+            { QStringLiteral("a2"), QStringLiteral("Afternoon"), 1, false },
+        };
+        TimelineEvent endedPoll = makePoll(
+            QStringLiteral("@bob:mock.local"), QStringLiteral("Bob"),
+            QStringLiteral("Favourite theme?"), 86400);
+        endedPoll.pollEnded = true;
+        endedPoll.pollTotalVoters = 5;
+        endedPoll.pollAnswers = {
+            { QStringLiteral("b1"), QStringLiteral("Dark"), 4, false },
+            { QStringLiteral("b2"), QStringLiteral("Light"), 1, false },
+        };
+        TimelineEvent threadPoll = makePoll(
+            QStringLiteral("@carol:mock.local"), QStringLiteral("Carol"),
+            QStringLiteral("Lunch in the thread?"), 120);
+        threadPoll.threadRootId = evThreadRoot.eventId;
+        threadPoll.pollTotalVoters = 1;
+        threadPoll.pollAnswers = {
+            { QStringLiteral("c1"), QStringLiteral("Yes"), 1, false },
+            { QStringLiteral("c2"), QStringLiteral("No"), 0, false },
+        };
+        m_roomPollsForTest.insert(general.id,
+                                  { ownPoll, endedPoll, threadPoll });
+    }
 
     auto stateEvent = [this, &now](const QString &roomId, const QString &stateKind,
                                     const QString &body, int secondsAgo) {
@@ -3219,15 +3342,31 @@ void MockMatrixClient::endPoll(const QString &roomId,
 {
     Q_UNUSED(threadRootId);
     ++m_pollEnds;
-    auto it = m_timelines.find(roomId);
-    if (it == m_timelines.end())
-        return;
-    for (TimelineEvent &event : *it) {
-        if (event.eventId == pollStartEventId && event.type == TimelineEvent::Poll) {
-            event.pollEnded = true;
-            break;
+    const auto endIn = [&pollStartEventId](QList<TimelineEvent> &events) {
+        for (TimelineEvent &event : events) {
+            if (event.eventId == pollStartEventId
+                && event.type == TimelineEvent::Poll) {
+                event.pollEnded = true;
+                return true;
+            }
         }
+        return false;
+    };
+    bool ended = false;
+    auto it = m_timelines.find(roomId);
+    if (it != m_timelines.end())
+        ended = endIn(*it);
+    if (!ended)
+        for (auto timelineIt = m_timelines.begin();
+             timelineIt != m_timelines.end() && !ended; ++timelineIt)
+            if (threadTimelineRoomId(timelineIt.key()) == roomId)
+                ended = endIn(*timelineIt);
+    if (!ended) {
+        auto store = m_roomPollsForTest.find(roomId);
+        if (store != m_roomPollsForTest.end())
+            endIn(*store);
     }
+    Q_EMIT roomPollsChanged(roomId);
 }
 
 quint64 MockMatrixClient::endPollInBackground(const QString &roomId,
