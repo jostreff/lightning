@@ -398,12 +398,12 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
 <context>
     <name>AccountActivityBadge</name>
     <message>
-        <location filename="../qml/AccountActivityBadge.qml" line="+36"/>
+        <location filename="../qml/AccountActivityBadge.qml" line="+42"/>
         <source>%1+</source>
         <translation>%1+</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>Active</source>
         <translation>Activa</translation>
     </message>
@@ -471,6 +471,14 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         <translation>
             <numerusform>%n mención</numerusform>
             <numerusform>%n menciones</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n unread room(s)</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
         </translation>
     </message>
     <message>
@@ -601,7 +609,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         <translation>Cuentas</translation>
     </message>
     <message>
-        <location line="+171"/>
+        <location line="+173"/>
         <source>Encryption ready. Open Security and Recovery.</source>
         <translation>Cifrado listo. Abre Seguridad y recuperación.</translation>
     </message>
@@ -627,12 +635,12 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         <translation>Editar estado…</translation>
     </message>
     <message>
-        <location line="-359"/>
+        <location line="-361"/>
         <source>Choose an account to open this link.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+155"/>
+        <location line="+157"/>
         <source>Encrypted</source>
         <translation>Cifrado</translation>
     </message>
@@ -14115,7 +14123,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
 <context>
     <name>IdentityCard</name>
     <message>
-        <location filename="../qml/IdentityCard.qml" line="+57"/>
+        <location filename="../qml/IdentityCard.qml" line="+59"/>
         <source>Active account, %1, %2</source>
         <translation>Cuenta activa, %1, %2</translation>
     </message>
@@ -14140,7 +14148,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>El cifrado necesita atención</translation>
     </message>
     <message>
-        <location line="+221"/>
+        <location line="+223"/>
         <source>Remove account %1</source>
         <translation>Eliminar la cuenta %1</translation>
     </message>
@@ -24886,7 +24894,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         </translation>
     </message>
     <message>
-        <location line="+271"/>
+        <location line="+273"/>
         <source>navigate</source>
         <translation>navegar</translation>
     </message>

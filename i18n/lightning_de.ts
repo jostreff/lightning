@@ -398,12 +398,12 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
 <context>
     <name>AccountActivityBadge</name>
     <message>
-        <location filename="../qml/AccountActivityBadge.qml" line="+36"/>
+        <location filename="../qml/AccountActivityBadge.qml" line="+42"/>
         <source>%1+</source>
         <translation>%1+</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>Active</source>
         <translation>Aktiv</translation>
     </message>
@@ -471,6 +471,14 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
         <translation>
             <numerusform>%n Erwähnung</numerusform>
             <numerusform>%n Erwähnungen</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n unread room(s)</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
         </translation>
     </message>
     <message>
@@ -606,7 +614,7 @@ Deine Verschlüsselungsschlüssel, deine Anmeldung und alle Nachrichten auf dem 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+155"/>
+        <location line="+157"/>
         <source>Encrypted</source>
         <translation>Verschlüsselt</translation>
     </message>
@@ -14115,7 +14123,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
 <context>
     <name>IdentityCard</name>
     <message>
-        <location filename="../qml/IdentityCard.qml" line="+57"/>
+        <location filename="../qml/IdentityCard.qml" line="+59"/>
         <source>Active account, %1, %2</source>
         <translation>Aktives Konto, %1, %2</translation>
     </message>
@@ -14140,7 +14148,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Verschlüsselung braucht Aufmerksamkeit</translation>
     </message>
     <message>
-        <location line="+221"/>
+        <location line="+223"/>
         <source>Remove account %1</source>
         <translation>Konto %1 entfernen</translation>
     </message>
@@ -24886,7 +24894,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         </translation>
     </message>
     <message>
-        <location line="+271"/>
+        <location line="+273"/>
         <source>navigate</source>
         <translation>navigieren</translation>
     </message>

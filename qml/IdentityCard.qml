@@ -14,9 +14,11 @@ Item {
     property string userId: ""
     property string avatarMxc: ""
     property int unreadCount: 0
+    property int unreadRooms: 0
     property int mentionCount: 0
     property bool activityDot: false
     property bool mentionsLowerBound: false
+    property int retainedUnreadRooms: 0
     property int retainedMentionCount: 0
     property bool retainedHasUnread: false
     property bool retainedMentionsLowerBound: false
@@ -212,8 +214,10 @@ Item {
             activeAccount: root.active
             liveState: root.liveState
             mentionCount: root.mentionCount
+            unreadRooms: root.unreadRooms
             mentionsLowerBound: root.mentionsLowerBound
             hasUnread: root.activityDot
+            retainedUnreadRooms: root.retainedUnreadRooms
             retainedMentionCount: root.retainedMentionCount
             retainedHasUnread: root.retainedHasUnread
             retainedMentionsLowerBound: root.retainedMentionsLowerBound

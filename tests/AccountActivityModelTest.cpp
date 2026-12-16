@@ -81,7 +81,8 @@ private Q_SLOTS:
         QCOMPARE(a.keys(), (QStringList{ "hasUnread", "invites", "liveState", "mentionCount",
                                           "mentionsLowerBound", "retainedHasUnread",
                                           "retainedMentionCount",
-                                          "retainedMentionsLowerBound" }));
+                                          "retainedMentionsLowerBound",
+                                          "retainedUnreadRooms", "unreadRooms" }));
         QCOMPARE(a.value("liveState").toInt(), int(AccountActivityModel::NotLive));
         QCOMPARE(a.value("mentionCount").toInt(), 0);
         QCOMPARE(a.value("hasUnread").toBool(), false);
@@ -335,6 +336,8 @@ private Q_SLOTS:
         const QVariantMap b = m_model->activityFor(kB);
         QCOMPARE(b.value("liveState").toInt(), int(AccountActivityModel::NotLive));
         QCOMPARE(b.value("mentionCount").toInt(), 0);
+        QCOMPARE(b.value("unreadRooms").toInt(), 0);
+        QCOMPARE(b.value("retainedUnreadRooms").toInt(), 2);
         QCOMPARE(b.value("retainedMentionCount").toInt(), 3);
         QCOMPARE(b.value("retainedHasUnread").toBool(), true);
         QCOMPARE(b.value("retainedMentionsLowerBound").toBool(), true);
