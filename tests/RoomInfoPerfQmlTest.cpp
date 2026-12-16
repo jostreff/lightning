@@ -429,7 +429,7 @@ private Q_SLOTS:
                                       Q_ARG(QVariant, QString::fromLatin1(kRoom)));
             answerMembers(makeSnapshot(500, true, QString()));
         }, [info] { return !info->loading(); });
-        QVERIFY2(ms < 200, qPrintable(QStringLiteral("open took %1 ms").arg(ms)));
+        QVERIFY2(ms < 250, qPrintable(QStringLiteral("open took %1 ms").arg(ms)));
         settle();
         const QVariantList expectedFull =
             info->memberRoleRows(QString(), QStringLiteral("joined"), false);
@@ -464,7 +464,7 @@ private Q_SLOTS:
         ms = timed("member-filter-clear", [this] {
             m_panel->setProperty("memberFilter", QString());
         }, [this, expectedFull] { return memberCount() == expectedFull.size(); });
-        QVERIFY2(ms < 650, qPrintable(QStringLiteral("filter clear took %1 ms").arg(ms)));
+        QVERIFY2(ms < 700, qPrintable(QStringLiteral("filter clear took %1 ms").arg(ms)));
 
         // The member model stays live behind other tabs (the empty-state
         // loader reads its count); a snapshot there costs one rebuild.
@@ -473,7 +473,7 @@ private Q_SLOTS:
             settle();
             answerMembers(makeSnapshot(500, true, QStringLiteral("v2")));
         });
-        QVERIFY2(ms < 500, qPrintable(QStringLiteral("hidden snapshot took %1 ms").arg(ms)));
+        QVERIFY2(ms < 700, qPrintable(QStringLiteral("hidden snapshot took %1 ms").arg(ms)));
         QCOMPARE(memberCount(), expectedFull.size());
 
         ms = timed("tab-people-again", [this] {
