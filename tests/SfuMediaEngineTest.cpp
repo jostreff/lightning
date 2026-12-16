@@ -9876,7 +9876,12 @@ true);
         QSignalSpy failed(&engine, &SfuMediaEngine::failed);
         const QString third = answerTo(
             engine, subscriberOffer({all, all, QList<int>{99}}, 3));
-        QVERIFY2(!third.isEmpty(), "the NOSUCH section killed the answer");
+        QVERIFY2(!third.isEmpty(),
+                 qPrintable(QStringLiteral(
+                                "the NOSUCH section killed the answer, failed=%1")
+                                .arg(failed.isEmpty()
+                                         ? QStringLiteral("<none>")
+                                         : failed.at(0).at(0).toString())));
         QCOMPARE(admitted(third, 2), wanted);
         QCOMPARE(admitted(third, 3), wanted);
         const QStringList unknown = sdpSection(third, 4);

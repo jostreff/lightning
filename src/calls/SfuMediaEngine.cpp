@@ -7529,6 +7529,7 @@ void SfuMediaEngine::applyRemoteDescription(Target target, const QString &kind,
             receivable << codec.encoding;
         }
         peer.declinedVideoSections.clear();
+        QStringList rejectedMids;
         for (const OfferedVideoSection &section :
              offeredVideoSections(message)) {
             bool anyReceivable = false;
@@ -7552,6 +7553,7 @@ void SfuMediaEngine::applyRemoteDescription(Target target, const QString &kind,
                 if (media)
                     gst_sdp_media_set_port_info(
                         media, 0, gst_sdp_media_get_num_ports(media));
+                rejectedMids << section.mid;
             }
             if (anyKnown) {
                 if (!qEnvironmentVariableIsEmpty("LIGHTNING_CALL_TRACE")) {
@@ -7569,6 +7571,32 @@ void SfuMediaEngine::applyRemoteDescription(Target target, const QString &kind,
                     << "— rejecting that section so the rest of the call "
                        "survives."
                     << "encrypted=" << m_encryptionRequired.load();
+            }
+        }
+        // A rejected mid leaves the bundle group too, or webrtcbin still
+        // treats the port-0 section as bundled and negotiates its codec.
+        if (!rejectedMids.isEmpty()) {
+            const guint attrs = gst_sdp_message_attributes_len(message);
+            for (guint i = 0; i < attrs; ++i) {
+                const GstSDPAttribute *attr =
+                    gst_sdp_message_get_attribute(message, i);
+                if (!attr || qstrcmp(attr->key, "group") != 0 || !attr->value)
+                    continue;
+                QStringList parts =
+                    QString::fromUtf8(attr->value)
+                        .split(QLatin1Char(' '), Qt::SkipEmptyParts);
+                if (parts.isEmpty()
+                    || parts.first() != QLatin1String("BUNDLE"))
+                    continue;
+                parts.removeIf([&rejectedMids](const QString &mid) {
+                    return rejectedMids.contains(mid);
+                });
+                gst_sdp_message_remove_attribute(message, i);
+                if (parts.size() > 1)
+                    gst_sdp_message_add_attribute(
+                        message, "group",
+                        parts.join(QLatin1Char(' ')).toUtf8().constData());
+                break;
             }
         }
     } else if (target == Target::Subscriber) {
@@ -7709,6 +7737,13 @@ void SfuMediaEngine::declineUndecodableVideoSections(Peer &peer)
         g_free(mid);
         const auto declined = peer.declinedVideoSections.constFind(id);
         if (declined == peer.declinedVideoSections.cend())
+            continue;
+        const bool anyKnown = std::any_of(
+            declined.value().cbegin(), declined.value().cend(),
+            [](const QString &encoding) {
+                return knownVideoEncoding(encoding);
+            });
+        if (!anyKnown)
             continue;
         QStringList capsList;
         for (const QString &encoding : declined.value()) {
