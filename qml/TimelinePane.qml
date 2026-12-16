@@ -4916,8 +4916,6 @@ Rectangle {
                         return
                     if (viewportMotionActive || !presentationReady)
                         return
-                    if (pane.pagination && pane.pagination.busy)
-                        return
                     const total = pane.timeline ? pane.timeline.count : 0
                     if (total <= windowMinRows) {
                         if (rowWindowSkip > 0)
@@ -4961,12 +4959,26 @@ Rectangle {
                 }
                 function stepRowWindowTrim() {
                     if (pendingWindowSkip < 0 || !pane.timelineView
-                        || viewportMotionActive
-                        || !presentationReady || !pane.timeline
-                        || pane.timeline.count !== pendingWindowTotal) {
+                        || !presentationReady || !pane.timeline) {
                         pendingWindowSkip = -1
                         rowWindowTrimTimer.stop()
                         return
+                    }
+                    if (viewportMotionActive) {
+                        rowWindowTrimTimer.start()
+                        return
+                    }
+                    const totalNow = pane.timeline.count
+                    if (totalNow < pendingWindowTotal) {
+                        pendingWindowSkip = -1
+                        rowWindowTrimTimer.stop()
+                        return
+                    }
+                    if (totalNow > pendingWindowTotal) {
+                        // Older prepends shift every source index; skip counts from the live end.
+                        pendingWindowOldest = Math.min(totalNow,
+                            pendingWindowOldest + (totalNow - pendingWindowTotal))
+                        pendingWindowTotal = totalNow
                     }
                     const skip = rowWindowSkip
                     const oldest = skip + count
@@ -5492,8 +5504,6 @@ Rectangle {
                     target: null
                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                     onWheel: (event) => {
-                        timeline.pendingWindowSkip = -1
-                        rowWindowTrimTimer.stop()
                         var notchStartMs = timeline.scrollTrace ? Date.now() : 0
                         root.stopAutoscroll()
                         timeline.noteReaderTookControl()

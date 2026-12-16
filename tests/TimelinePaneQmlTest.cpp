@@ -2613,7 +2613,103 @@ private Q_SLOTS:
         QVERIFY2(timeline->property("count").toInt() < rowsBefore,
                  qPrintable(QStringLiteral(
                      "a window was established but bounded nothing: %1 rows")
-                                .arg(timeline->property("count").toInt())));
+                                 .arg(timeline->property("count").toInt())));
+    }
+
+    void rowWindowTrimSurvivesAnOlderPageAndReleasesTheRoomOnSwitch()
+    {
+        AppController controller(AppController::MockBackend);
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline =
+            deepHistoryPane(controller, engine, window, 2000, 0.5);
+        QVERIFY(timeline != nullptr);
+        const QString roomId = controller.currentRoomId();
+        QVERIFY(!roomId.isEmpty());
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        auto *rooms = controller.roomList();
+        QVERIFY(rooms->rowCount() > 1);
+        const QString otherRoom = rooms
+            ->data(rooms->index(1, 0), RoomListModel::RoomIdRole)
+            .toString();
+        QVERIFY(!otherRoom.isEmpty());
+        QVERIFY(otherRoom != roomId);
+
+        QList<TimelineEvent> chunk;
+        const QDateTime chunkBase =
+            QDateTime::currentDateTimeUtc().addSecs(-50000);
+        for (int i = 0; i < 20; ++i) {
+            TimelineEvent e;
+            e.eventId = QStringLiteral("$older%1").arg(i);
+            e.itemId = QStringLiteral("uid-older%1").arg(i);
+            e.roomId = roomId;
+            e.sender = QStringLiteral("@alice:mock.local");
+            e.senderDisplayName = QStringLiteral("Alice");
+            e.body = QStringLiteral("older page probe %1").arg(i);
+            e.timestamp = chunkBase.addSecs(i * 60);
+            e.type = TimelineEvent::TextMessage;
+            e.status = TimelineEvent::Sent;
+            chunk.append(e);
+        }
+        mock->setPaginationPagesForTest(roomId, 5);
+        mock->setPaginationDelayForTest(30);
+        mock->setPaginationChunkForTest(chunk);
+
+        const int rowsBefore = timeline->property("count").toInt();
+        QVERIFY(rowsBefore > 1700);
+        QVERIFY(timeline->setProperty("stickToBottom", false));
+        QQmlExpression probe(
+            qmlContext(timeline), timeline,
+            QStringLiteral("(function(){ updateVisibleRowRange();"
+                           " var r = viewRowAtContentY(contentY);"
+                           " var it = itemAtViewRow(r);"
+                           " return [eventIdAtViewRow(r),"
+                           "         it ? it.y - contentY : 0]; })()"));
+        const QVariantList before = probe.evaluate().toList();
+        QVERIFY2(!probe.hasError(),
+                 probe.error().toString().toUtf8().constData());
+        const QString anchorId = before.value(0).toString();
+        const qreal anchorOffset = before.value(1).toReal();
+        QVERIFY2(!anchorId.isEmpty(), "no anchor event under the viewport");
+
+        QQmlExpression apply(qmlContext(timeline), timeline,
+                             QStringLiteral("applyRowWindow()"));
+        apply.evaluate();
+        QVERIFY2(!apply.hasError(),
+                 apply.error().toString().toUtf8().constData());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("pendingWindowSkip").toInt() >= 0
+                && timeline->property("count").toInt() <= rowsBefore - 100,
+            10000);
+
+        const int sourceBefore = controller.timeline()->rowCount();
+        controller.timeline()->requestOlder();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            controller.timeline()->rowCount() == sourceBefore + 20, 5000);
+
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("pendingWindowSkip").toInt() < 0
+                && timeline->property("count").toInt() <= 800,
+            30000);
+        QQmlExpression after(
+            qmlContext(timeline), timeline,
+            QStringLiteral("(function(id){ var r = viewRowForStableId(id);"
+                           " var it = itemAtViewRow(r);"
+                           " return it ? it.y - contentY : 1e9; })('")
+                + anchorId + QStringLiteral("')"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            qAbs(after.evaluate().toReal() - anchorOffset) <= 2.0, 5000);
+
+        controller.setCurrentRoomId(otherRoom);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("presentationReady").toBool()
+                && timeline->property("count").toInt() < 100
+                && controller.timeline()->rowCount() < 100,
+            5000);
+        QVERIFY2(controller.timeline()->rowForEventId(
+                     QStringLiteral("$win100")) < 0,
+                 "the previous room's rows survived the switch");
     }
 
     void speculativeMediaIsBlockedDuringAGestureAndResumesOnSettle()
