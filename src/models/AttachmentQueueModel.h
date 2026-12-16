@@ -230,6 +230,11 @@ public:
         qreal right, qreal bottom, int quarterTurns, bool mirror,
         const QVariantList &strokes);
     static constexpr qint64 kBackgroundEditPixels = 1024 * 1024;
+    // Clipboard images larger than this are scaled down before encoding, so a
+    // paste cannot cause an unbounded allocation or upload.
+    static constexpr int kPasteMaxEdge = 4096;
+    // Above this many pixels a paste is scaled and PNG-encoded on a worker.
+    static constexpr qint64 kAsyncPastePixels = 2000000;
     Q_INVOKABLE bool commitImageEdit(int row);
     Q_INVOKABLE void cancelImageEdit(int row);
 
@@ -384,12 +389,6 @@ private:
     lightning::WorkPermits::QueuedRequest m_archivePermitRequest;
     QHash<QString, lightning::WorkPermits::QueuedRequest> m_stripPermitRequests;
     int m_nextEditRequest = 1;
-
-    // Clipboard images larger than this are scaled down before encoding, so a
-    // paste cannot cause an unbounded allocation or upload.
-    static constexpr int kPasteMaxEdge = 4096;
-    // Above this many pixels a paste is scaled and PNG-encoded on a worker.
-    static constexpr qint64 kAsyncPastePixels = 2000000;
 };
 
 // Scales (to AttachmentQueueModel::kPasteMaxEdge) and PNG-encodes a pasted
