@@ -1375,6 +1375,7 @@ void CallController::onLoggedOut()
     m_pendingOps.clear();
     m_pendingOpOrder.clear();
     m_busyRejectsThisSession = 0;
+    m_autoRejectedCalls.clear();
     m_lifetimeTimer.stop();
     m_candidateFlushTimer.stop();
     m_pendingLocalCandidates.clear();
@@ -1401,6 +1402,23 @@ void CallController::onLoggedOut()
     ++m_accountGeneration;
     m_recentEnded.clear();
     m_recentNotices.clear();
+}
+
+void CallController::sendAutoReject(const QString &roomId, const QString &callId,
+                                    bool countTowardBusyCap)
+{
+    if (!m_client)
+        return;
+    if (countTowardBusyCap
+        && m_busyRejectsThisSession >= kMaxBusyRejectsPerSession)
+        return;
+    const QString key = roomId + u'\x1f' + callId;
+    if (m_autoRejectedCalls.contains(key))
+        return;
+    m_autoRejectedCalls.insert(key);
+    if (countTowardBusyCap)
+        ++m_busyRejectsThisSession;
+    trackOp(m_client->callReject(roomId, callId, freshPartyId()), callId);
 }
 
 void CallController::handleInvite(const CallSignal &signal)
@@ -1438,13 +1456,7 @@ void CallController::handleInvite(const CallSignal &signal)
             && (m_session.invitee.isEmpty()
                 || signal.sender == m_session.invitee);
         if (!glareCandidate) {
-            if (m_client
-                && m_busyRejectsThisSession < kMaxBusyRejectsPerSession) {
-                ++m_busyRejectsThisSession;
-                trackOp(m_client->callReject(signal.roomId, signal.callId,
-                                             freshPartyId()),
-                        signal.callId);
-            }
+            sendAutoReject(signal.roomId, signal.callId, true);
             return;
         }
     }
@@ -1790,21 +1802,11 @@ void CallController::acceptIncomingInvite(const CallSignal &signal,
                 if (m_accountGeneration != accountGeneration)
                     return;
             } else {
-                if (m_client) {
-                    trackOp(m_client->callReject(signal.roomId, signal.callId,
-                                                 freshPartyId()),
-                            signal.callId);
-                }
+                sendAutoReject(signal.roomId, signal.callId, false);
                 return;
             }
         } else {
-            if (m_client
-                && m_busyRejectsThisSession < kMaxBusyRejectsPerSession) {
-                ++m_busyRejectsThisSession;
-                trackOp(m_client->callReject(signal.roomId, signal.callId,
-                                             freshPartyId()),
-                        signal.callId);
-            }
+            sendAutoReject(signal.roomId, signal.callId, true);
             return;
         }
     }
@@ -2317,6 +2319,7 @@ bool CallController::installSession(Session &session, State state)
     session.callGeneration = ++m_callGeneration;
     m_session = session;
     m_busyRejectsThisSession = 0;
+    m_autoRejectedCalls.clear();
     const bool reasonChanged = m_endReason != EndReason::None;
     m_endReason = EndReason::None;
     setState(state);
