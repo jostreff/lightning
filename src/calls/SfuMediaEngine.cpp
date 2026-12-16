@@ -5710,22 +5710,23 @@ QString SfuMediaEngine::videoPipelineDescription(const QString &source,
 {
     // A compositor paints each input at native size on its output canvas, so
     // the size ceiling must cap its sink pad, not only its output.
-    QString stageAndLimits = rateStage;
+    // %2 stays in the template: arg() fills placeholders in numeric order,
+    // so a missing %2 would shift every later argument into the wrong place.
+    QString beforeRate = rateStage;
     if (rateStage.contains(QStringLiteral("compositor"))) {
         const QString sizeCaps = shareSizeCaps(limits);
         if (!sizeCaps.isEmpty())
-            stageAndLimits = QStringLiteral(
-                                 "capsfilter name=sharesize caps=\"%1\" ! %2")
-                                 .arg(sizeCaps, rateStage);
+            beforeRate = QStringLiteral(
+                             "capsfilter name=sharesize caps=\"%1\" ! %2")
+                             .arg(sizeCaps, rateStage);
     }
-    stageAndLimits += QStringLiteral(" ! capsfilter name=publimits "
-                                     "caps=\"%1\"")
-                          .arg(limits);
+    const QString limitsStage =
+        QStringLiteral("capsfilter name=publimits caps=\"%1\"").arg(limits);
     return QStringLiteral(
                "%1 name=capsrc "
                "! %9 "
                "! queue max-size-buffers=4 leaky=downstream "
-               "! %8 ! %7 "
+               "! %8 ! %7 ! %2 "
                "! tee name=t %4"
                "t. ! queue max-size-buffers=0 max-size-bytes=0 "
                "max-size-time=100000000 leaky=downstream "
@@ -5736,11 +5737,11 @@ QString SfuMediaEngine::videoPipelineDescription(const QString &source,
                "! capsfilter caps=\"application/x-rtp,media=video,"
                "%13payload=%14,clock-rate=(int)90000,"
                "ssrc=(uint)%5\"")
-        .arg(source, limits, encoder, selfView, QString::number(ssrc),
+        .arg(source, limitsStage, encoder, selfView, QString::number(ssrc),
              codec.payloader.isEmpty()
                  ? QString::fromLatin1(lightning::rtp::vp8PayloaderName())
                  : codec.payloader,
-             stageAndLimits, scaleStage, entryFilter)
+             beforeRate, scaleStage, entryFilter)
         .arg(lightning::rtp::kRtpPayloadMtu)
         .arg(codec.beforeEncoder, codec.afterEncoder,
              codec.rtpCaps.isEmpty() ? QStringLiteral("encoding-name=VP8,")
