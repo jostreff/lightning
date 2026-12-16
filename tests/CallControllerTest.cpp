@@ -8714,6 +8714,189 @@ false);
         QCOMPARE(again, 1);
     }
 
+    void aJoinerWhoseMembershipLandsAfterTheSfuIsNotDiagnosed()
+    {
+        struct Capture {
+            static QStringList *&sink()
+            {
+                static QStringList *s = nullptr;
+                return s;
+            }
+            explicit Capture(QStringList *lines)
+            {
+                sink() = lines;
+                m_previous = qInstallMessageHandler(
+                    [](QtMsgType, const QMessageLogContext &,
+                       const QString &m) {
+                        if (QStringList *s = sink())
+                            s->append(m);
+                    });
+            }
+            ~Capture()
+            {
+                qInstallMessageHandler(m_previous);
+                sink() = nullptr;
+            }
+            QtMessageHandler m_previous = nullptr;
+        };
+
+        QStringList lines;
+        RecordingCallClient client;
+        RtcController rtc;
+        rtc.setClient(&client);
+        rtc.setPokeCoalesceMsForTest(0);
+        rtc.setUnresolvedIdentityGraceMsForTest(0);
+        const QString room = QStringLiteral("!room:example.org");
+        const QString identity = QStringLiteral("PA_joiner");
+
+        const auto member = [](const QString &userId,
+                               const QString &deviceId,
+                               const QString &hashed) {
+            RtcParticipant participant;
+            participant.userId = userId;
+            participant.deviceId = deviceId;
+            participant.rtcIdentity = userId + QLatin1Char(':') + deviceId;
+            participant.hashedRtcIdentity = hashed;
+            participant.wireFormat = QStringLiteral("session");
+            return participant;
+        };
+        const RtcParticipant bea = member(QStringLiteral("@bea:example.org"),
+                                          QStringLiteral("BDEV"), identity);
+        const RtcParticipant other =
+            member(QStringLiteral("@other:example.org"),
+                   QStringLiteral("ODEV"), QStringLiteral("otherhash"));
+        const auto sessionWith = [&room](const QVector<RtcParticipant> &rows,
+                                         const QString &source) {
+            RtcSessionData session;
+            session.roomId = room;
+            session.source = source;
+            session.participants = rows;
+            return session;
+        };
+        const auto deliver = [&rtc, &client, &room](const RtcSessionData &s) {
+            rtc.refresh(room);
+            client.answerSession(client.lastSessionOp, s);
+        };
+        const auto said = [&lines, &identity] {
+            int n = 0;
+            for (const QString &line : lines) {
+                if (line.contains(QLatin1String("could NOT be resolved"))
+                    && line.contains(identity)) {
+                    ++n;
+                }
+            }
+            return n;
+        };
+
+        deliver(sessionWith({other}, QStringLiteral("store")));
+        {
+            Capture capture(&lines);
+            QVERIFY(rtc.participantForIdentity(room, identity).isEmpty());
+            QVERIFY(rtc.participantForIdentity(room, identity).isEmpty());
+        }
+        QCOMPARE(said(), 0);
+
+        deliver(sessionWith({other, bea}, QStringLiteral("server")));
+        {
+            Capture capture(&lines);
+            QVERIFY(!rtc.participantForIdentity(room, identity).isEmpty());
+        }
+
+        deliver(sessionWith({other}, QStringLiteral("server")));
+        {
+            Capture capture(&lines);
+            QVERIFY(rtc.participantForIdentity(room, identity).isEmpty());
+            QVERIFY(rtc.participantForIdentity(room, identity).isEmpty());
+        }
+        QCOMPARE(said(), 0);
+    }
+
+    void aParticipantWhoNeverResolvesIsDiagnosedOnceAfterAServerSnapshot()
+    {
+        struct Capture {
+            static QStringList *&sink()
+            {
+                static QStringList *s = nullptr;
+                return s;
+            }
+            explicit Capture(QStringList *lines)
+            {
+                sink() = lines;
+                m_previous = qInstallMessageHandler(
+                    [](QtMsgType, const QMessageLogContext &,
+                       const QString &m) {
+                        if (QStringList *s = sink())
+                            s->append(m);
+                    });
+            }
+            ~Capture()
+            {
+                qInstallMessageHandler(m_previous);
+                sink() = nullptr;
+            }
+            QtMessageHandler m_previous = nullptr;
+        };
+
+        QStringList lines;
+        RecordingCallClient client;
+        RtcController rtc;
+        rtc.setClient(&client);
+        rtc.setPokeCoalesceMsForTest(0);
+        rtc.setUnresolvedIdentityGraceMsForTest(0);
+        const QString room = QStringLiteral("!room:example.org");
+        const QString identity = QStringLiteral("PA_nobody");
+
+        RtcParticipant other;
+        other.userId = QStringLiteral("@other:example.org");
+        other.deviceId = QStringLiteral("ODEV");
+        other.rtcIdentity = QStringLiteral("@other:example.org:ODEV");
+        other.hashedRtcIdentity = QStringLiteral("otherhash");
+        other.wireFormat = QStringLiteral("session");
+        const auto sessionWith = [&room, &other](const QString &source) {
+            RtcSessionData session;
+            session.roomId = room;
+            session.source = source;
+            session.participants = {other};
+            return session;
+        };
+        const auto deliver = [&rtc, &client, &room](const RtcSessionData &s) {
+            rtc.refresh(room);
+            client.answerSession(client.lastSessionOp, s);
+        };
+        const auto said = [&lines, &identity] {
+            int n = 0;
+            for (const QString &line : lines) {
+                if (line.contains(QLatin1String("could NOT be resolved"))
+                    && line.contains(identity)) {
+                    ++n;
+                }
+            }
+            return n;
+        };
+
+        deliver(sessionWith(QStringLiteral("store")));
+        {
+            Capture capture(&lines);
+            QVERIFY(rtc.participantForIdentity(room, identity).isEmpty());
+            QVERIFY(rtc.participantForIdentity(room, identity).isEmpty());
+        }
+        QCOMPARE(said(), 0);
+
+        deliver(sessionWith(QStringLiteral("server")));
+        {
+            Capture capture(&lines);
+            QVERIFY(rtc.participantForIdentity(room, identity).isEmpty());
+            QVERIFY(rtc.participantForIdentity(room, identity).isEmpty());
+        }
+        QCOMPARE(said(), 1);
+
+        {
+            Capture capture(&lines);
+            QVERIFY(rtc.participantForIdentity(room, identity).isEmpty());
+        }
+        QCOMPARE(said(), 1);
+    }
+
     void theRefreshTickReconcilesTheKeyLaneNotJustTheMembership()
     {
         const QString room = QStringLiteral("!room:example.org");

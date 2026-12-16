@@ -22,13 +22,15 @@ private:
     static QJsonObject syncedMessage(const QString &msgtype,
                                      const QString &body,
                                      const QString &mediaFilename,
-                                     const QString &eventId)
+                                     const QString &eventId,
+                                     bool mediaSpoiler = false)
     {
         QJsonObject event;
         event.insert(QStringLiteral("event_id"), eventId);
         event.insert(QStringLiteral("sender"), QStringLiteral("@a:example.org"));
         event.insert(QStringLiteral("body"), body);
         event.insert(QStringLiteral("media_filename"), mediaFilename);
+        event.insert(QStringLiteral("media_spoiler"), mediaSpoiler);
         event.insert(QStringLiteral("msgtype"), msgtype);
         event.insert(QStringLiteral("timestamp_ms"), 1700000000000.0);
         event.insert(QStringLiteral("is_encrypted"), false);
@@ -63,11 +65,12 @@ private:
                                 const QString &msgtype,
                                 const QString &body,
                                 const QString &mediaFilename,
-                                const QString &eventId)
+                                const QString &eventId,
+                                bool mediaSpoiler = false)
     {
         sink.rows.clear();
         client.handleRustEventForTest(
-            syncedMessage(msgtype, body, mediaFilename, eventId));
+            syncedMessage(msgtype, body, mediaFilename, eventId, mediaSpoiler));
         if (sink.rows.isEmpty()) {
             QTest::qFail(qPrintable(QStringLiteral(
                              "no row was appended for msgtype %1").arg(msgtype)),
@@ -159,8 +162,38 @@ private slots:
             rowFor(client, sink, QStringLiteral("file"),
                    QStringLiteral("here you go"),
                    QStringLiteral("report.pdf"), QStringLiteral("$f1"));
-        QVERIFY(matrix::preview::oneLineSummary(file).contains(
+        QCOMPARE(matrix::preview::oneLineSummary(file),
+                 QStringLiteral("here you go"));
+
+        const TimelineEvent plainFile =
+            rowFor(client, sink, QStringLiteral("file"),
+                   QStringLiteral("report.pdf"),
+                   QStringLiteral("report.pdf"), QStringLiteral("$f2"));
+        QVERIFY(matrix::preview::oneLineSummary(plainFile).contains(
             QStringLiteral("report.pdf")));
+
+        const QString longName = QString(300, QLatin1Char('a'))
+            + QStringLiteral(".pdf");
+        const TimelineEvent longFile =
+            rowFor(client, sink, QStringLiteral("file"), longName, longName,
+                   QStringLiteral("$f3"));
+        QCOMPARE(matrix::preview::oneLineSummary(longFile),
+                 QStringLiteral("File: ") + QString(119, QLatin1Char('a'))
+                     + QChar(0x2026));
+
+        const TimelineEvent spoilerFile =
+            rowFor(client, sink, QStringLiteral("file"),
+                   QStringLiteral("hidden caption"),
+                   QStringLiteral("report.pdf"), QStringLiteral("$f4"), true);
+        QCOMPARE(matrix::preview::oneLineSummary(spoilerFile),
+                 QStringLiteral("File"));
+
+        const TimelineEvent spoilerImage =
+            rowFor(client, sink, QStringLiteral("image"),
+                   QStringLiteral("hidden caption"),
+                   QStringLiteral("photo.png"), QStringLiteral("$f5"), true);
+        QCOMPARE(matrix::preview::oneLineSummary(spoilerImage),
+                 QStringLiteral("Image"));
 
         const TimelineEvent place =
             rowFor(client, sink, QStringLiteral("location"),
@@ -438,6 +471,14 @@ private slots:
         QVERIFY(client.roomInfo(room).lastMessagePreview.isEmpty());
 
         client.m_timelineTrackers[room].request(room);
+        const auto countInTimeline = [&client, &room](const QString &id) {
+            int n = 0;
+            for (const auto &row : client.timeline(room)) {
+                if (row.eventId == id)
+                    ++n;
+            }
+            return n;
+        };
         QJsonObject fromBob = syncedMessage(QStringLiteral("text"),
                                             QStringLiteral("bob again"), QString(),
                                             QStringLiteral("$bob-ignored"));
@@ -445,14 +486,21 @@ private slots:
         bobEvent.insert(QStringLiteral("sender"), QStringLiteral("@bob:example.org"));
         fromBob.insert(QStringLiteral("event"), bobEvent);
         client.handleRustEventForTest(fromBob);
-        QVERIFY2(sink.rows.isEmpty(), "the event took the mirror path, not PreviewOnly");
+        QCOMPARE(sink.rows.size(), 1);
+        QCOMPARE(sink.rows.first().eventId, QStringLiteral("$bob-ignored"));
+        QCOMPARE(sink.rows.first().body, QStringLiteral("bob again"));
+        QCOMPARE(countInTimeline(QStringLiteral("$bob-ignored")), 1);
         QVERIFY2(client.roomInfo(room).lastMessagePreview.isEmpty(),
                  "an ignored sender refilled the preview on the PreviewOnly path");
 
+        sink.rows.clear();
         client.handleRustEventForTest(syncedMessage(QStringLiteral("text"),
-                                                    QStringLiteral("from alice"), QString(),
-                                                    QStringLiteral("$alice-preview")));
-        QVERIFY(sink.rows.isEmpty());
+                                                     QStringLiteral("from alice"), QString(),
+                                                     QStringLiteral("$alice-preview")));
+        QCOMPARE(sink.rows.size(), 1);
+        QCOMPARE(sink.rows.first().eventId, QStringLiteral("$alice-preview"));
+        QCOMPARE(countInTimeline(QStringLiteral("$bob-ignored")), 1);
+        QCOMPARE(countInTimeline(QStringLiteral("$alice-preview")), 1);
         QCOMPARE(client.roomInfo(room).lastMessagePreview, QStringLiteral("from alice"));
 #endif
     }
