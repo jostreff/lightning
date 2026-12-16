@@ -18967,7 +18967,12 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>%1 • mengirim…</translation>
     </message>
     <message>
-        <location line="+61"/>
+        <location line="+29"/>
+        <source>%1 • not sent: could not be encrypted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+32"/>
         <source>edited — show edit history</source>
         <translation>telah disunting — tampilkan riwayat suntingan</translation>
     </message>
@@ -19269,12 +19274,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+3"/>
-        <source>%1 • not sent: unsupported encryption in this room</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
+        <location line="+5"/>
         <source>%1 • not sent: an unknown error occurred</source>
         <translation type="unfinished"></translation>
     </message>
@@ -31243,7 +31243,7 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
 <context>
     <name>RustTimeline</name>
     <message>
-        <location filename="../src/matrix/RustTimelineIngest.cpp" line="+586"/>
+        <location filename="../src/matrix/RustTimelineIngest.cpp" line="+626"/>
         <source>[unable to decrypt yet]</source>
         <translation>[belum dapat didekripsi]</translation>
     </message>

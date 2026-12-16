@@ -19338,12 +19338,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+3"/>
-        <source>%1 • not sent: unsupported encryption in this room</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
+        <location line="+5"/>
         <source>%1 • not sent: an unknown error occurred</source>
         <translation type="unfinished"></translation>
     </message>
@@ -20005,7 +20000,12 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
         <translation>Redigiert</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="-2732"/>
+        <source>%1 • not sent: could not be encrypted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+2732"/>
         <source>Reply target</source>
         <translation>Antwortziel</translation>
     </message>
@@ -31377,7 +31377,7 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
 <context>
     <name>RustTimeline</name>
     <message>
-        <location filename="../src/matrix/RustTimelineIngest.cpp" line="+586"/>
+        <location filename="../src/matrix/RustTimelineIngest.cpp" line="+626"/>
         <source>[unable to decrypt yet]</source>
         <translation>[noch nicht entschlüsselbar]</translation>
     </message>

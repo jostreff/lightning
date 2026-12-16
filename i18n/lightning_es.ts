@@ -19037,7 +19037,12 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>%1 • enviando…</translation>
     </message>
     <message>
-        <location line="+61"/>
+        <location line="+29"/>
+        <source>%1 • not sent: could not be encrypted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+32"/>
         <source>edited — show edit history</source>
         <translation>editado: mostrar el historial de ediciones</translation>
     </message>
@@ -19339,12 +19344,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+3"/>
-        <source>%1 • not sent: unsupported encryption in this room</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
+        <location line="+5"/>
         <source>%1 • not sent: an unknown error occurred</source>
         <translation type="unfinished"></translation>
     </message>
@@ -31377,7 +31377,7 @@ Estos enlaces permanecen en el estado de la sala. Abre la sucesora desde el avis
 <context>
     <name>RustTimeline</name>
     <message>
-        <location filename="../src/matrix/RustTimelineIngest.cpp" line="+586"/>
+        <location filename="../src/matrix/RustTimelineIngest.cpp" line="+626"/>
         <source>[unable to decrypt yet]</source>
         <translation>[todavía no se puede descifrar]</translation>
     </message>

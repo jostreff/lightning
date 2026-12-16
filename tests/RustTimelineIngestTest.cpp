@@ -46,6 +46,25 @@ QJsonObject diffJson(const QString &op)
     return diff;
 }
 
+class LogCapture
+{
+public:
+    LogCapture()
+    {
+        s_messages.clear();
+        m_previous = qInstallMessageHandler(
+            [](QtMsgType, const QMessageLogContext &, const QString &msg) {
+                s_messages.append(msg);
+            });
+    }
+    ~LogCapture() { qInstallMessageHandler(m_previous); }
+    static QStringList messages() { return s_messages; }
+
+private:
+    QtMessageHandler m_previous = nullptr;
+    inline static QStringList s_messages;
+};
+
 QList<TimelineEvent> mirrorOf(int count)
 {
     QJsonArray items;
@@ -74,6 +93,7 @@ private Q_SLOTS:
     void parsesUndecryptableItem();
     void parsesLocalEchoStates();
     void sendRefusalCategoriesReachTheModelBoundary();
+    void aFailedSendLogsItsCategoryOnce();
     void parsesMediaUploadProgress();
     void parsesVirtualItems();
     void parsesReactionsAndReply();
@@ -902,6 +922,42 @@ void RustTimelineIngestTest::sendRefusalCategoriesReachTheModelBoundary()
             QVERIFY(e.sendErrorUsers.isEmpty());
         }
     }
+}
+
+void RustTimelineIngestTest::aFailedSendLogsItsCategoryOnce()
+{
+    LogCapture capture;
+    const auto failedItem = [](const QString &txn, const QString &category) {
+        QJsonObject item = itemJson(QStringLiteral("uid-log"), QString(),
+                                    QStringLiteral("outgoing"));
+        item.insert(QStringLiteral("transaction_id"), txn);
+        item.insert(QStringLiteral("is_local_echo"), true);
+        item.insert(QStringLiteral("send_state"), QStringLiteral("failed"));
+        item.insert(QStringLiteral("send_error"), category);
+        return item;
+    };
+
+    eventFromItemJson(failedItem(QStringLiteral("txn-log-97"),
+                                 QStringLiteral("unsupported_encryption")),
+                      kRoom);
+    eventFromItemJson(failedItem(QStringLiteral("txn-log-97"),
+                                 QStringLiteral("unsupported_encryption")),
+                      kRoom);
+    eventFromItemJson(failedItem(QStringLiteral("txn-log-97b"),
+                                 QStringLiteral("cross_verification_required")),
+                      kRoom);
+
+    const QStringList messages = LogCapture::messages();
+    int unsupported = 0;
+    int crossVerification = 0;
+    for (const QString &message : messages) {
+        if (message.contains(QStringLiteral("send_error category=unsupported_encryption")))
+            ++unsupported;
+        if (message.contains(QStringLiteral("send_error category=cross_verification_required")))
+            ++crossVerification;
+    }
+    QCOMPARE(unsupported, 1);
+    QCOMPARE(crossVerification, 1);
 }
 
 void RustTimelineIngestTest::parsesMediaUploadProgress()
