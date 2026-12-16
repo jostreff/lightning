@@ -239,6 +239,7 @@ constexpr auto kRoomTabsEnabled      = "ui/roomTabs";
 constexpr auto kLabsProtectFreshStores = "labs/protectFreshStores";
 constexpr auto kLabsMessageExpiry = "labs/messageExpiry";
 constexpr auto kActivityReadHorizonDays = "ui/activityReadHorizonDays";
+constexpr auto kEventCacheRetentionDays = "privacy/eventCacheRetentionDays";
 constexpr auto kActivityUnseenOnly = "ui/activityUnseenOnly";
 
 bool settingsValueConfirmed(QSettings *store, const QString &key, const QVariant &expected)
@@ -3172,6 +3173,25 @@ void SettingsManager::setKeepMediaOnDevice(bool v)
         return;
     m_store->setValue(QStringLiteral("privacy/keepMediaOnDevice"), v);
     Q_EMIT keepMediaOnDeviceChanged();
+}
+
+int SettingsManager::eventCacheRetentionDays() const
+{
+    const QVariant v = m_store->value(QLatin1String(kEventCacheRetentionDays));
+    bool ok = false;
+    const int days = v.isValid() ? v.toInt(&ok) : 0;
+    if (!ok || days < 1 || days > kMaxEventCacheRetentionDays)
+        return kDefaultEventCacheRetentionDays;
+    return days;
+}
+
+void SettingsManager::setEventCacheRetentionDays(int days)
+{
+    days = std::clamp(days, 1, kMaxEventCacheRetentionDays);
+    if (eventCacheRetentionDays() == days)
+        return;
+    m_store->setValue(QLatin1String(kEventCacheRetentionDays), days);
+    Q_EMIT eventCacheRetentionDaysChanged();
 }
 
 int SettingsManager::readReceiptMode() const

@@ -1,6 +1,7 @@
 #include "calls/RtpVp8Payloader.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <mutex>
 
@@ -30,6 +31,8 @@ constexpr guint8 kFlagLongPictureId = 0x80;
 constexpr guint kDescriptorBytes = 4;
 constexpr guint16 kPictureIdMask = 0x7fff;
 constexpr gint kClockRate = 90000;
+
+std::atomic<int> g_nextPictureIdForTest{-1};
 
 struct LightningRtpVp8Pay {
     GstRTPBasePayload parent;
@@ -189,8 +192,10 @@ void lightning_rtp_vp8_pay_class_init(LightningRtpVp8PayClass *klass)
 
 void lightning_rtp_vp8_pay_init(LightningRtpVp8Pay *self)
 {
+    const int forced = g_nextPictureIdForTest.exchange(-1);
     self->pictureId = static_cast<guint16>(
-        (g_random_int() & kPictureIdMask) | 1u);
+        forced >= 0 ? (forced & kPictureIdMask)
+                    : static_cast<int>((g_random_int() & kPictureIdMask) | 1u));
     g_object_set(self, "perfect-rtptime", FALSE,
                  "mtu", lightning::rtp::kRtpPayloadMtu, nullptr);
 }
@@ -209,5 +214,10 @@ void registerVp8Payloader()
 }
 
 const char *vp8PayloaderName() { return "lightningrtpvp8pay"; }
+
+void setNextVp8PictureIdForTest(int pictureId)
+{
+    g_nextPictureIdForTest.store(pictureId);
+}
 
 }

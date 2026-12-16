@@ -363,6 +363,58 @@ private Q_SLOTS:
         QVERIFY(s.lastOpenedRoom(uidN(2)).isEmpty());
     }
 
+    void switchingRoomsDoesNotRewriteTheSettingsFilePerSwitch()
+    {
+        CountingSecretStore store;
+        SettingsManager s;
+        s.setSecretStore(&store);
+        save(s, uidN(1));
+        s.flushPendingWrites();
+        const QString path = QSettings().fileName();
+        const QByteArray before = fileBytes(path);
+        QVERIFY(!before.isEmpty());
+        for (int i = 0; i < 200; ++i) {
+            const QString room = QStringLiteral("!room%1:x").arg(i % 2);
+            s.setLastOpenedRoom(uidN(1), room);
+            s.setLastOpenedRoomInScope(uidN(1), QStringLiteral("!team:x"), room);
+        }
+        QCOMPARE(s.lastOpenedRoom(uidN(1)), QStringLiteral("!room1:x"));
+        QCOMPARE(s.lastOpenedRoomInScope(uidN(1), QStringLiteral("!team:x")),
+                 QStringLiteral("!room1:x"));
+        QCOMPARE(fileBytes(path), before);
+        s.flushPendingWrites();
+        QVERIFY(fileBytes(path).contains("room1"));
+    }
+
+    void switchingRoomsAtGuiCadenceRewritesSettingsFileRarely()
+    {
+        CountingSecretStore store;
+        SettingsManager s;
+        s.setSecretStore(&store);
+        save(s, uidN(1));
+        s.flushPendingWrites();
+        const QString path = QSettings().fileName();
+        QByteArray last = fileBytes(path);
+        QVERIFY(!last.isEmpty());
+        int writes = 0;
+        for (int i = 0; i < 40; ++i) {
+            s.setLastOpenedRoom(uidN(1), QStringLiteral("!room%1:x").arg(i % 2));
+            if (fileBytes(path) != last) {
+                ++writes;
+                last = fileBytes(path);
+            }
+            QTest::qWait(50);
+            if (fileBytes(path) != last) {
+                ++writes;
+                last = fileBytes(path);
+            }
+        }
+        QCOMPARE(s.lastOpenedRoom(uidN(1)), QStringLiteral("!room1:x"));
+        QVERIFY2(writes <= 3, qPrintable(QStringLiteral("writes=%1").arg(writes)));
+        QTest::qWait(1500);
+        QVERIFY(fileBytes(path).contains("room1"));
+    }
+
     void workspaceJsonIsPerAccountOptInAndGoesWithTheRecord()
     {
         CountingSecretStore store;

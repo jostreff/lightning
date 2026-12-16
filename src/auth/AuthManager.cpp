@@ -10,6 +10,7 @@
 #include <QRegularExpression>
 #include <QUrl>
 
+#include <limits>
 #include <utility>
 
 namespace {
@@ -29,6 +30,19 @@ AuthManager::AuthManager(MatrixClient *client, QObject *parent)
             setLastError({});
     });
 
+    m_loginRateLimitTimer.setInterval(1000);
+    connect(&m_loginRateLimitTimer, &QTimer::timeout, this, [this] {
+        setLoginRateLimitedSeconds(m_loginRateLimitedSeconds - 1);
+    });
+
+    connect(m_client, &MatrixClient::loginRateLimited, this,
+            [this](qint64 retryAfterMs) {
+        const qint64 seconds = (qMax<qint64>(retryAfterMs, 0) + 999) / 1000;
+        setLoginRateLimitedSeconds(
+            int(qMin<qint64>(seconds, std::numeric_limits<int>::max())));
+        m_loginRateLimitTimer.start();
+    });
+
     connect(m_client, &MatrixClient::loginSucceeded, this, [this](const QString &) {
         m_lastSignInInteractive = m_loggingIn;
         const bool keepError =
@@ -40,6 +54,7 @@ AuthManager::AuthManager(MatrixClient *client, QObject *parent)
         setBrowserLoginRetryable(false);
         ++m_sessionGeneration;
         setLoggingIn(false);
+        setLoginRateLimitedSeconds(-1);
         setBrowserLoginInProgress(false);
         m_discoveryDeferred = false;
         m_deferredDiscovery.clear();
@@ -60,6 +75,7 @@ AuthManager::AuthManager(MatrixClient *client, QObject *parent)
             && m_loginStage != QLatin1String("waiting_for_browser");
         m_browserAttemptCancelled = false;
         setLoggingIn(false);
+        setLoginRateLimitedSeconds(-1);
         setBrowserLoginInProgress(false);
         setLastError(shown);
         setLoginStage(QStringLiteral("idle"));
@@ -163,6 +179,7 @@ AuthManager::AuthManager(MatrixClient *client, QObject *parent)
         m_errorSurvivesRestore = false;
         ++m_sessionGeneration;
         setLoggingIn(false);
+        setLoginRateLimitedSeconds(-1);
         setLastError({});
         setLoginStage(QStringLiteral("idle"));
         Q_EMIT isLoggedInChanged();
@@ -295,6 +312,7 @@ void AuthManager::login(const QString &homeserver,
     m_errorSurvivesRestore = false;
     setLoggingIn(true);
     setLastError({});
+    setLoginRateLimitedSeconds(-1);
     setLoginStage(QStringLiteral("connecting"));
     m_client->login(hs, user, password);
 }
@@ -584,6 +602,8 @@ void AuthManager::cancelLogin()
         return;
     }
     qCInfo(lcAuth) << "password sign-in cancelled; its request is abandoned";
+    m_client->cancelPasswordLogin();
+    setLoginRateLimitedSeconds(-1);
     m_abandonedLogin.start();
     const QString reason = tr("Stopped waiting for the server. If it still "
                               "completes this sign-in, the account may open "
@@ -702,6 +722,7 @@ void AuthManager::noteBrowserAttempt(const QString &kind, const QString &homeser
     m_browserAttemptHomeserver = homeserver;
     m_browserAttemptIdpId = idpId;
     m_browserAttemptCancelled = false;
+    setLoginRateLimitedSeconds(-1);
     setBrowserLoginRetryable(false);
 }
 
@@ -727,6 +748,18 @@ void AuthManager::setLastError(const QString &err)
         return;
     m_lastError = err;
     Q_EMIT lastErrorChanged();
+}
+
+void AuthManager::setLoginRateLimitedSeconds(int seconds)
+{
+    if (seconds < 0) {
+        m_loginRateLimitTimer.stop();
+        seconds = -1;
+    }
+    if (m_loginRateLimitedSeconds == seconds)
+        return;
+    m_loginRateLimitedSeconds = seconds;
+    Q_EMIT loginRateLimitedSecondsChanged();
 }
 
 void AuthManager::setLoginStage(const QString &stage)

@@ -1524,7 +1524,6 @@ static int printDesktopStatus()
     DiagnosticStream out(stdout);
 
     const QString appId = resolvedAppId();
-    QGuiApplication::setDesktopFileName(resolvedAppId());
     out << "qt version: " << QLatin1String(qVersion()) << "\n";
     out << "app id (desktop file name): "
         << QGuiApplication::desktopFileName() << "\n";
@@ -1927,6 +1926,9 @@ int printAiStatus()
 
 int main(int argc, char *argv[])
 {
+    // Qt registers with the host portal during application construction, so the name must precede it.
+    QGuiApplication::setDesktopFileName(resolvedAppId());
+
     lightning::applyAllocatorPolicy();
 
     lightning::applyQmlGcPolicy();
@@ -2608,7 +2610,6 @@ int main(int argc, char *argv[])
     }
     if (zoomEnvSetHere)
         qunsetenv("QT_SCALE_FACTOR");
-    QGuiApplication::setDesktopFileName(resolvedAppId());
     {
         const LauncherEntryReport entry = publishAppImageLauncherEntry();
         if (entry.appImageRun)

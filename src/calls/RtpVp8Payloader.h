@@ -20,6 +20,9 @@ inline constexpr unsigned int kRtpPayloadMtu = 1200;
 
 void registerVp8Payloader();
 
+// Starting picture id for the next payloader element; -1 keeps the random seed.
+void setNextVp8PictureIdForTest(int pictureId);
+
 const char *vp8PayloaderName();
 
 unsigned long rtpHeaderExtensionBudget(GstElement *payloader, GstBuffer *buffer);
