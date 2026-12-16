@@ -1741,6 +1741,9 @@ private:
     QString m_keyringRetrySkipUserId;
     bool m_revokedDetach = false;
     QString m_switchFallbackUserId;
+    // Account whose cross-account caches a switch already cleared, so the
+    // login completion does not clear them again for the same account.
+    QString m_cachesClearedForUserId;
     QString m_lastSessionUserId;
     // Its recorded root: a Rust sign-out drops the record before loggedOut.
     QString m_sessionAccountRoot;

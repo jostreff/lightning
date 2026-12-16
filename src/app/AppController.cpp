@@ -11764,7 +11764,10 @@ void AppController::onLoginSucceeded()
     adoptLegacyAccountFiles(uid, m_sessionAccountRoot);
     refreshTrayAccountLabel();
     if (accountChanged) {
-        clearCrossAccountCaches();
+        if (!uid.isEmpty() && m_cachesClearedForUserId == uid)
+            m_cachesClearedForUserId.clear();
+        else
+            clearCrossAccountCaches();
         ++m_callCaptionAccountEpoch;
         m_callCaptionWasActive = false;
         updateCallCaptionContext();
@@ -12309,6 +12312,7 @@ void AppController::resetSessionNotificationState()
 
 void AppController::clearCrossAccountCaches()
 {
+    m_cachesClearedForUserId.clear();
     dropStoreProtectionState();
     const lightning::switchtrace::StepScope traceS6(
         lightning::switchtrace::Step::S6);
@@ -12856,6 +12860,7 @@ void AppController::switchToAccountImpl(const QString &userId,
     if (m_recoveryCenter)
         m_recoveryCenter->resetForAccount(m_settings->activeAccountUserId());
     clearCrossAccountCaches();
+    m_cachesClearedForUserId = target;
     if (m_shortcuts)
         m_shortcuts->reload();
     if (m_mediaVisibility)
@@ -12925,6 +12930,7 @@ void AppController::failAccountSwitch(const QString &message)
         if (m_recoveryCenter)
             m_recoveryCenter->resetForAccount(m_settings->activeAccountUserId());
         clearCrossAccountCaches();
+        m_cachesClearedForUserId = fallback;
         if (m_client->restoreSession())
             return;
     }
@@ -14196,6 +14202,7 @@ void AppController::finishFallbackRelease(const QString &fallback, int result)
         if (m_recoveryCenter)
             m_recoveryCenter->resetForAccount(m_settings->activeAccountUserId());
         clearCrossAccountCaches();
+        m_cachesClearedForUserId = fallback;
         if (m_client->restoreSession())
             return;
     } else {

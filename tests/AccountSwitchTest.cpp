@@ -235,7 +235,12 @@ private Q_SLOTS:
                         hookMs = hookTimer.elapsed();
                 });
 
-        const auto runSwitch = [&](const QString &target, const char *label) {
+        qint64 firstS6Runs = -1;
+        qint64 secondS6Runs = -1;
+        qint64 firstSyncMs = -1;
+        qint64 secondSyncMs = -1;
+        const auto runSwitch = [&](const QString &target, const char *label,
+                                   qint64 *s6RunsOut, qint64 *syncMsOut) {
             lightning::switchtrace::resetForTest();
             mock->clearViewCallLogForTest();
             const int tokenReadsBefore = secrets.accessTokenReads();
@@ -269,6 +274,8 @@ private Q_SLOTS:
                     << "s4=" << rec.step(lightning::switchtrace::Step::S4)
                     << "s6=" << rec.step(lightning::switchtrace::Step::S6)
                     << "s10=" << rec.step(lightning::switchtrace::Step::S10);
+            *s6RunsOut = rec.s6Runs;
+            *syncMsOut = syncMs;
             measured.append(QStringLiteral(
                                 "%1 sync=%2 hook=%3 settled=%4 tokenReads=%5 "
                                 "timelineCloses=%6 viewCloses=%7 viewOpens=%8 "
@@ -289,8 +296,8 @@ private Q_SLOTS:
         };
 
         lightning::switchtrace::setEnabledForTest(true);
-        runSwitch(kBob, "A-to-B");
-        runSwitch(kAlice, "B-to-A");
+        runSwitch(kBob, "A-to-B", &firstS6Runs, &firstSyncMs);
+        runSwitch(kAlice, "B-to-A", &secondS6Runs, &secondSyncMs);
 
         {
             QElapsedTimer timer;
@@ -328,7 +335,13 @@ private Q_SLOTS:
 
         lightning::switchtrace::setEnabledForTest(false);
         lightning::switchtrace::resetForTest();
-        QVERIFY2(false, qPrintable(measured.join(QStringLiteral("\n"))));
+        const QByteArray measuredText =
+            measured.join(QStringLiteral("\n")).toUtf8();
+        QVERIFY2(firstS6Runs == 1 && secondS6Runs == 1,
+                 measuredText.constData());
+        QVERIFY2(firstSyncMs >= 0 && firstSyncMs < 500
+                     && secondSyncMs >= 0 && secondSyncMs < 500,
+                 measuredText.constData());
     }
 
     void switchingRoomsEndsAMessageSelection()
