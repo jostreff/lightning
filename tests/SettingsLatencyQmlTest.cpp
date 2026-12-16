@@ -307,26 +307,26 @@ private slots:
             appLock, "begin", Q_ARG(QVariant, QStringLiteral("enable"))));
         QTRY_VERIFY_WITH_TIMEOUT(item("appLockNewField"), 5000);
         item("appLockNewField")->setProperty(
-            QStringLiteral("text"), QStringLiteral("secret-new-passcode"));
+            "text", QStringLiteral("secret-new-passcode"));
         QCOMPARE(item("appLockSettingsSection")->property("editorMode").toString(),
                  QStringLiteral("enable"));
 
         m_controller->showSettingsSection(QStringLiteral("account"));
         QTRY_VERIFY_WITH_TIMEOUT(item("networkRoutePasswordField"), 5000);
         item("networkRoutePasswordField")->setProperty(
-            QStringLiteral("text"), QStringLiteral("proxy-secret"));
+            "text", QStringLiteral("proxy-secret"));
 
         m_controller->showSettingsSection(QStringLiteral("privacy"));
         QTRY_VERIFY_WITH_TIMEOUT(item("roomKeyImportPanel"), 5000);
         auto *importPanel = item("roomKeyImportPanel");
         QVERIFY(importPanel);
         importPanel->setProperty(
-            QStringLiteral("selectedFileUrl"),
+            "selectedFileUrl",
             QUrl(QStringLiteral("file:///tmp/keys.lightning-export")));
         QCoreApplication::processEvents();
         QTRY_VERIFY_WITH_TIMEOUT(item("roomKeyImportPassphraseField"), 5000);
         item("roomKeyImportPassphraseField")->setProperty(
-            QStringLiteral("text"), QStringLiteral("import-secret"));
+            "text", QStringLiteral("import-secret"));
 
         auto *closeButton = item("settingsCloseButton");
         QVERIFY(closeButton);
