@@ -1017,76 +1017,15 @@ Item {
 
     property bool emojiPopupDismissed: false
     property bool emojiAutoConverting: false
-    property var richEmojiUndo: null
     function checkEmojiAutoConvert(editor) {
-        if (root.emojiAutoConverting || editor !== root.activeInput())
+        if (root.emojiAutoConverting)
             return
-        if (editor === richInput) {
-            var text = editor.getText(0, editor.length)
-            var edit = pane.composer.shortcodeAutoConvertEdit(
-                text, editor.cursorPosition)
-            if (!edit || edit.start === undefined)
-                return
-            root.emojiAutoConverting = true
-            editor.remove(edit.start, edit.start + edit.length)
-            editor.insert(edit.start, edit.replacement)
-            editor.cursorPosition = edit.cursor
-            root.emojiAutoConverting = false
-            root.richEmojiUndo = {
-                start: edit.start, emoji: edit.replacement,
-                original: text.substr(edit.start, edit.length), cursor: edit.cursor
-            }
-            return
-        }
         root.emojiAutoConverting = true
         var pos = pane.composer.maybeAutoConvertShortcodeBeforeCursor(
             editor.cursorPosition)
         root.emojiAutoConverting = false
         if (pos >= 0)
             editor.cursorPosition = pos
-    }
-    function _isUndoKey(event) {
-        return event.matches(StandardKey.Undo)
-            || (event.key === Qt.Key_Z
-                && (event.modifiers & Qt.ControlModifier) !== 0
-                && (event.modifiers & (Qt.ShiftModifier | Qt.AltModifier
-                                      | Qt.MetaModifier)) === 0)
-    }
-    // Backspace or Undo right after an auto-conversion puts the shortcode back for good.
-    function revertRichEmojiAutoConvert(editor) {
-        var u = root.richEmojiUndo
-        root.richEmojiUndo = null
-        if (!u || editor.cursorPosition !== u.cursor
-                || editor.getText(u.start, u.start + u.emoji.length) !== u.emoji)
-            return false
-        pane.composer.keepShortcodeLiteral(u.original.slice(1, -1))
-        root.emojiAutoConverting = true
-        editor.remove(u.start, u.start + u.emoji.length)
-        editor.insert(u.start, u.original)
-        editor.cursorPosition = u.start + u.original.length + 1
-        root.emojiAutoConverting = false
-        return true
-    }
-    function undoRichEmojiAutoConvert(editor, event) {
-        if ((event.key === Qt.Key_Backspace && event.modifiers === Qt.NoModifier)
-                || root._isUndoKey(event)) {
-            if (root.revertRichEmojiAutoConvert(editor)) {
-                event.accepted = true
-                return true
-            }
-            return false
-        }
-        root.richEmojiUndo = null
-        return false
-    }
-    Shortcut {
-        sequence: "Ctrl+Z"
-        context: Qt.WindowShortcut
-        enabled: root.richMode && root.richEmojiUndo !== null && richInput.activeFocus
-                 && !root.vimNormal && !emojiPopup.visible && !commandPopup.visible
-                 && !mentionPopup.visible
-        onActivated: if (!root.revertRichEmojiAutoConvert(richInput))
-                         richInput.undo()
     }
     EmojiCompletionPopup {
         id: emojiPopup
@@ -3490,8 +3429,6 @@ Item {
                                     root.openEditMenuAtCaret(richInput)
                                     return
                                 }
-                                if (root.undoRichEmojiAutoConvert(richInput, event))
-                                    return
                                 if (richAutocorrect.handleKey(event))
                                     return
                                 var timelineAction =
@@ -4484,7 +4421,6 @@ Item {
             Qt.callLater(function () { root.focusEditor() })
         }
         function onRoomIdChanged() {
-            root.richEmojiUndo = null
             Qt.callLater(root.placeDraftCaret)
         }
     }
