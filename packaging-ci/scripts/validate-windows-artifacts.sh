@@ -444,6 +444,21 @@ good_license="$EXTRACTED/licenses/lightning-gstreamer/gst-plugins-good-1.0/COPYI
     die "the portable ZIP bundles gst-plugins-good binaries and carries no licence for them: $good_license is missing or empty"
 grep -q "GNU LESSER GENERAL PUBLIC LICENSE" "$good_license" || \
     die "the staged gst-plugins-good licence is not the LGPL text"
+# The FFmpeg LGPL text, checked on the extracted artifact rather than
+# on the staging script.
+ffmpeg_license_dir="$EXTRACTED/licenses/lightning-ffmpeg"
+[[ -d "$ffmpeg_license_dir" ]] || \
+    die "the portable ZIP bundles FFmpeg binaries and carries no licence for them: $ffmpeg_license_dir is missing"
+ffmpeg_license_is_lgpl=0
+for ffmpeg_license in "$ffmpeg_license_dir"/*; do
+    [[ -f "$ffmpeg_license" && -s "$ffmpeg_license" ]] || continue
+    if grep -q "GNU LESSER GENERAL PUBLIC LICENSE" "$ffmpeg_license"; then
+        ffmpeg_license_is_lgpl=1
+        break
+    fi
+done
+[[ "$ffmpeg_license_is_lgpl" -eq 1 ]] || \
+    die "the portable ZIP bundles FFmpeg binaries and carries no non-empty LGPL licence text: $ffmpeg_license_dir"
 
 # An inherited windows-msi marker would send a portable user through msiexec.
 [[ ! -e "$EXTRACTED/.lightning-install-type" ]] || \
