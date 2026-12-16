@@ -19,7 +19,9 @@
 #include <QBuffer>
 #include <QClipboard>
 #include <QFutureWatcher>
-#include <QtConcurrent>
+#include <QPromise>
+#include <QRunnable>
+#include <QThreadPool>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -44,6 +46,27 @@ constexpr int kMaxPasteEdge = 4096;
 // Above this a clipboard image is scaled and PNG-encoded on a worker, so the
 // paste does not stall the GUI thread; smaller images stay synchronous.
 constexpr qint64 kAsyncPastePixels = 2000000;
+
+struct PasteEncodeRunnable final : QRunnable
+{
+    QPromise<QByteArray> promise;
+    QImage image;
+
+    void run() override
+    {
+        QImage scaled = image;
+        if (scaled.width() > kMaxPasteEdge
+            || scaled.height() > kMaxPasteEdge)
+            scaled = scaled.scaled(kMaxPasteEdge, kMaxPasteEdge,
+                                   Qt::KeepAspectRatio,
+                                   Qt::SmoothTransformation);
+        QByteArray bytes;
+        QBuffer buffer(&bytes);
+        buffer.open(QIODevice::WriteOnly);
+        promise.addResult(scaled.save(&buffer, "PNG") ? bytes : QByteArray());
+        promise.finish();
+    }
+};
 constexpr int kDraftSaveMs = 1000;
 // A Matrix event is capped at 65,536 bytes of canonical JSON (the server answers
 // M_TOO_LARGE); the envelope (sender, room, hashes, signatures, auth and prev
@@ -524,18 +547,10 @@ bool MessageComposer::pasteFromClipboard()
                         if (!reason.isEmpty())
                             Q_EMIT attachmentRejected(reason);
                     });
-            watcher->setFuture(QtConcurrent::run([image]() {
-                QImage scaled = image;
-                if (scaled.width() > kMaxPasteEdge
-                    || scaled.height() > kMaxPasteEdge)
-                    scaled = scaled.scaled(kMaxPasteEdge, kMaxPasteEdge,
-                                           Qt::KeepAspectRatio,
-                                           Qt::SmoothTransformation);
-                QByteArray bytes;
-                QBuffer buffer(&bytes);
-                buffer.open(QIODevice::WriteOnly);
-                return scaled.save(&buffer, "PNG") ? bytes : QByteArray();
-            }));
+            auto *encode = new PasteEncodeRunnable();
+            encode->image = image;
+            watcher->setFuture(encode->promise.future());
+            QThreadPool::globalInstance()->start(encode);
             return true;
         }
         if (image.width() > kMaxPasteEdge || image.height() > kMaxPasteEdge)
