@@ -247,7 +247,7 @@ private:
         delete m_root;
         m_root = nullptr;
         QQmlComponent component(m_engine);
-        component.setData(QByteArray(scene), QUrl(QStringLiteral(url)));
+        component.setData(QByteArray(scene), QUrl(QString::fromLatin1(url)));
         m_root = component.create();
         QVERIFY2(m_root, qPrintable(component.errorString()));
         component.setParent(m_root);
@@ -326,14 +326,14 @@ private Q_SLOTS:
         QVERIFY(item("dmUserPicker"));
 
         for (const char *mode : { "room", "space", "dm" }) {
-            const QString tabItem = mode == QStringLiteral("room") ? QStringLiteral("roomTab")
-                : mode == QStringLiteral("space") ? QStringLiteral("spaceTab")
-                                                  : QStringLiteral("dmTab");
+            const char *tabItem = qstrcmp(mode, "room") == 0 ? "roomTab"
+                : qstrcmp(mode, "space") == 0 ? "spaceTab"
+                                              : "dmTab";
             QMetaObject::invokeMethod(creation, "switchMode",
-                                      Q_ARG(QVariant, QVariant(QStringLiteral(mode))));
-            ms = timeUntil([&] { return item(qPrintable(tabItem)) != nullptr; });
+                                      Q_ARG(QVariant, QVariant(QString::fromLatin1(mode))));
+            ms = timeUntil([&] { return item(tabItem) != nullptr; });
             qInfo("PERF newConversation switchTo%sMs=%lld", mode, static_cast<long long>(ms));
-            QVERIFY2(item(qPrintable(tabItem)), mode);
+            QVERIFY2(item(tabItem), mode);
         }
         QMetaObject::invokeMethod(creation, "close");
         QTRY_VERIFY(!creation->property("visible").toBool());

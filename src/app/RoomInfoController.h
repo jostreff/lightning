@@ -336,6 +336,7 @@ private:
     QVariantList visibleMembers(const QString &needle,
                                 const QString &membership,
                                 bool alphabetical) const;
+    int memberIndexFor(const QString &userId) const;
 
     MatrixClient *m_client = nullptr;
     QString m_roomId;
@@ -347,6 +348,7 @@ private:
     quint64 m_leaveOp = 0;
     QSet<quint64> m_adhocLeaveOps;
     QVariantList m_members;
+    QHash<QString, int> m_memberIndex;
     int m_joinedCount = 0;
     int m_invitedCount = 0;
     bool m_truncated = false;
