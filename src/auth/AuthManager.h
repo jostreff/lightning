@@ -21,6 +21,8 @@ class AuthManager : public QObject
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
 
     Q_PROPERTY(QString loginStage READ loginStage NOTIFY loginStageChanged)
+    Q_PROPERTY(int loginRateLimitedSeconds READ loginRateLimitedSeconds
+                   NOTIFY loginRateLimitedSecondsChanged)
 
     Q_PROPERTY(bool supportsPasswordLogin READ supportsPasswordLogin CONSTANT)
     Q_PROPERTY(bool supportsSsoLogin      READ supportsSsoLogin      CONSTANT)
@@ -68,6 +70,7 @@ public:
     QString currentUserId() const;
     QString lastError() const { return m_lastError; }
     QString loginStage() const { return m_loginStage; }
+    int loginRateLimitedSeconds() const { return m_loginRateLimitedSeconds; }
 
     bool supportsPasswordLogin() const { return true; }
     bool supportsSsoLogin() const;
@@ -135,6 +138,7 @@ Q_SIGNALS:
     void isLoggedInChanged();
     void lastErrorChanged();
     void loginStageChanged();
+    void loginRateLimitedSecondsChanged();
     void discoveryChanged();
     void browserLoginInProgressChanged();
     void browserLoginRetryableChanged();
@@ -151,6 +155,7 @@ private:
     void setLoggingIn(bool v);
     void setLastError(const QString &err);
     void setLoginStage(const QString &stage);
+    void setLoginRateLimitedSeconds(int seconds);
 
     void setBrowserLoginInProgress(bool v);
     void setBrowserLoginRetryable(bool v);
@@ -176,6 +181,8 @@ private:
     bool m_lastSignInInteractive = false;
     QString m_lastError;
     QString m_loginStage = QStringLiteral("idle");
+    int m_loginRateLimitedSeconds = -1;
+    QTimer m_loginRateLimitTimer;
     QString m_discoveryState = QStringLiteral("idle");
     QString m_discoveredHomeserver;
     QString m_probingHomeserver;

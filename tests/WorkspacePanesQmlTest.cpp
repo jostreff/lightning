@@ -9,10 +9,13 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <cstdio>
 #include <memory>
 
 #include "app/AppController.h"
@@ -21,7 +24,9 @@
 #include "app/SettingsManager.h"
 #include "app/WorkspaceController.h"
 #include "app/WorkPermits.h"
+#include "matrix/MockMatrixClient.h"
 #include "models/AttachmentQueueModel.h"
+#include "models/MediaHistoryModel.h"
 #include "models/MessageComposer.h"
 #include "storage/InMemorySecretStore.h"
 
@@ -72,6 +77,46 @@ bool hasAction(const QVariant &actions, const QString &id)
     return false;
 }
 
+class MediaHistoryClient final : public MockMatrixClient
+{
+public:
+    bool supportsMediaHistory() const override { return true; }
+    quint64 requestMediaHistoryPage(const QString &roomId, int, bool,
+                                    quint64) override
+    {
+        const quint64 op = ++nextOp;
+        QTimer::singleShot(0, this, [this, op, roomId] {
+            QVariantList rows;
+            for (int i = 0; i < 12; ++i) {
+                const QString id = QStringLiteral("$e%1").arg(i);
+                rows.append(QVariantMap{
+                    {QStringLiteral("eventId"), id},
+                    {QStringLiteral("kind"), QStringLiteral("image")},
+                    {QStringLiteral("sender"),
+                     QStringLiteral("@alice:mock.local")},
+                    {QStringLiteral("timestampMs"),
+                     qint64(1700000000000LL + i * 1000)},
+                    {QStringLiteral("body"), QStringLiteral("img") + id},
+                    {QStringLiteral("filename"),
+                     QStringLiteral("img") + id + QStringLiteral(".png")},
+                    {QStringLiteral("mimetype"),
+                     QStringLiteral("image/png")},
+                    {QStringLiteral("size"), qint64(1000 + i)},
+                    {QStringLiteral("mxc"),
+                     QStringLiteral("mxc://mock.local/") + id.mid(1)},
+                    {QStringLiteral("mediaKey"), id},
+                    {QStringLiteral("width"), 100},
+                    {QStringLiteral("height"), 100},
+                });
+            }
+            Q_EMIT mediaHistoryPage(op, roomId, rows, rows.size(),
+                                    rows.size(), 0, true, false);
+        });
+        return op;
+    }
+    quint64 nextOp = 700;
+};
+
 }
 
 class WorkspacePanesQmlTest : public QObject
@@ -83,6 +128,7 @@ private:
     QQmlEngine *m_engine = nullptr;
     QObject *m_root = nullptr;
     QQuickWindow *m_window = nullptr;
+    std::unique_ptr<MediaHistoryClient> m_mediaHistoryClient;
 
     static QQuickItem *findItem(QQuickItem *parent, const QString &name)
     {
@@ -295,6 +341,7 @@ private Q_SLOTS:
         delete m_root;
         m_root = nullptr;
         m_window = nullptr;
+        m_mediaHistoryClient.reset();
         delete m_engine;
         m_engine = nullptr;
         delete m_controller;
@@ -1032,6 +1079,122 @@ private Q_SLOTS:
 
         permits->setOptionalLimit(1);
         QTRY_VERIFY_WITH_TIMEOUT(!queue->entries().at(0).artifactPending, 10000);
+    }
+
+    void tabFromTheMediaSearchReachesTheGridInTheRealPane()
+    {
+        m_mediaHistoryClient = std::make_unique<MediaHistoryClient>();
+        auto *history = qobject_cast<MediaHistoryModel *>(
+            m_controller->mediaHistory());
+        QVERIFY(history);
+        history->setClient(m_mediaHistoryClient.get());
+
+        QQuickItem *pane = findItem(m_window->contentItem(),
+                                    QStringLiteral("timelinePane"));
+        QVERIFY(pane);
+        QVERIFY(pane->setProperty("infoOpen", true));
+        QQuickItem *panel = findItem(m_window->contentItem(),
+                                     QStringLiteral("roomInfoPanel"));
+        QVERIFY(panel);
+        QVERIFY(QMetaObject::invokeMethod(panel, "openForRoom",
+                                          Q_ARG(QVariant, kGeneral)));
+        QCoreApplication::processEvents();
+        QVERIFY(panel->setProperty("section", QStringLiteral("media")));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            history->property("shownCount").toInt() >= 12, 4000);
+
+        auto *search = panel->findChild<QQuickItem *>(
+            QStringLiteral("mediaBrowserSearch"));
+        QVERIFY(search);
+        QQuickItem *grid = nullptr;
+        {
+            QList<QQuickItem *> stack{panel};
+            while (!stack.isEmpty() && !grid) {
+                QQuickItem *item = stack.takeLast();
+                for (QQuickItem *child : item->childItems()) {
+                    if (child->metaObject()->indexOfProperty(
+                            "cellWidth") >= 0 && child->isVisible())
+                        grid = child;
+                    stack.append(child);
+                }
+            }
+        }
+        QVERIFY(grid);
+
+        const QPointF centre = search->mapToItem(
+            m_window->contentItem(), search->boundingRect().center());
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier,
+                          centre.toPoint());
+        QVERIFY(QTest::qWaitFor(
+            [&] { return search->hasActiveFocus(); }, 2000));
+
+        int reachedAt = -1;
+        QString chain;
+        for (int tab = 1; tab <= 25; ++tab) {
+            QTest::keyClick(m_window, Qt::Key_Tab);
+            QCoreApplication::processEvents();
+            QQuickItem *focused = m_window->activeFocusItem();
+            chain += QStringLiteral(" %1:%2/%3")
+                         .arg(tab)
+                         .arg(focused ? focused->metaObject()->className()
+                                      : QStringLiteral("null"),
+                              focused ? focused->objectName()
+                                      : QString());
+            if (grid->hasActiveFocus()) {
+                reachedAt = tab;
+                break;
+            }
+        }
+        std::fprintf(stderr, "TABCHAIN reachedAt=%d chain:%s\n", reachedAt,
+                     qPrintable(chain));
+        QVERIFY2(reachedAt > 0,
+                 qPrintable(QStringLiteral(
+                     "Tab from the media search field never reached the "
+                     "grid; focus chain:%1")
+                                .arg(chain)));
+
+        QTRY_VERIFY_WITH_TIMEOUT(
+            grid->property("currentItem").value<QQuickItem *>() != nullptr,
+            4000);
+        const int atStart = grid->property("currentIndex").toInt();
+        QVERIFY(atStart >= 0);
+        QTest::keyClick(m_window, Qt::Key_Right);
+        QTRY_COMPARE(grid->property("currentIndex").toInt(), atStart + 1);
+        const int beforeDown = grid->property("currentIndex").toInt();
+        QTest::keyClick(m_window, Qt::Key_Down);
+        QTRY_VERIFY(grid->property("currentIndex").toInt() > beforeDown);
+
+        auto *current = grid->property("currentItem").value<QQuickItem *>();
+        QVERIFY(current);
+        QQuickItem *ring = nullptr;
+        {
+            QList<QQuickItem *> stack{current};
+            while (!stack.isEmpty() && !ring) {
+                QQuickItem *item = stack.takeLast();
+                for (QQuickItem *child : item->childItems()) {
+                    if (child->objectName() == QStringLiteral("focusRing"))
+                        ring = child;
+                    stack.append(child);
+                }
+            }
+        }
+        QVERIFY(ring);
+        QTRY_VERIFY(ring->isVisible());
+
+        QSignalSpy opened(panel,
+                          SIGNAL(openImagesRequested(QVariant, int)));
+        QVERIFY(opened.isValid());
+        const int atKey = grid->property("currentIndex").toInt();
+        QTest::keyClick(m_window, Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(opened.count() >= 1, 4000);
+        QCOMPARE(opened.at(0).at(1).toInt(), atKey);
+        // The viewer opened by Return takes focus; closing it returns
+        // focus to the grid, where Space must activate the same tile.
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QTRY_VERIFY(grid->hasActiveFocus());
+        QTest::keyClick(m_window, Qt::Key_Space);
+        QTRY_VERIFY_WITH_TIMEOUT(opened.count() >= 2, 4000);
+        QCOMPARE(opened.at(1).at(1).toInt(), atKey);
     }
 
 private:
