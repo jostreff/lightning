@@ -96,7 +96,6 @@ Item {
     }
     onSectionChanged: {
         root.anchorCache = ({})
-        sectionBuildTimer.restart()
         if (root.keptSections.indexOf(root.section) < 0)
             root.keptSections = root.keptSections.concat([root.section])
         if (root.section === "shortcuts")
@@ -1481,10 +1480,6 @@ Item {
             root.outlinePinned = index
             root.outlinePinnedY = contentFlick.contentY
             root.outlineActive = index
-        } else if (!root.sectionLive(sectionKey)) {
-            outlineRevealTimer.pendingSection = sectionKey
-            outlineRevealTimer.pendingIndex = index
-            outlineRevealTimer.restart()
         }
         return used
     }
@@ -1648,28 +1643,13 @@ Item {
     property string themeEditorStartRole: ""
 
     Timer {
-        id: outlineRevealTimer
-        interval: 0
-        property string pendingSection: ""
-        property int pendingIndex: -1
-        onTriggered: {
-            var key = pendingSection
-            var index = pendingIndex
-            pendingSection = ""
-            pendingIndex = -1
-            if (key.length > 0)
-                root.revealOutlineEntry(key, index)
-        }
-    }
-
-    Timer {
         id: searchRevealSettle
         interval: 16
         repeat: true
         property int ticks: 0
         property real lastTop: -1
         onTriggered: {
-            var top = root.applySearchReveal(lastTop < 0)
+            var top = root.applySearchReveal(false)
             if (top < 0 || (lastTop >= 0 && Math.abs(top - lastTop) < 0.5)
                 || ++ticks >= 12) {
                 root.outlinePinnedY = contentFlick.contentY
@@ -2029,40 +2009,8 @@ Item {
 
     property string section: "account"
     property var keptSections: []
-    // A section joins builtSections one event-loop turn after it becomes
-    // current or kept, so its heading paints before its body instantiates.
-    property var builtSections: []
     function sectionLive(key) {
-        return root.builtSections.indexOf(key) >= 0
-    }
-    Timer {
-        id: sectionBuildTimer
-        interval: 0
-        onTriggered: root.activateKeptSections()
-    }
-    function activateKeptSections() {
-        var wanted = root.keptSections.concat([root.section])
-        var next = root.builtSections
-        var changed = false
-        for (var i = 0; i < wanted.length; ++i) {
-            if (next.indexOf(wanted[i]) < 0) {
-                if (!changed) {
-                    next = next.slice()
-                    changed = true
-                }
-                next.push(wanted[i])
-            }
-        }
-        if (changed)
-            root.builtSections = next
-    }
-    onKeptSectionsChanged: {
-        var kept = root.builtSections.filter(function(key) {
-            return key === root.section || root.keptSections.indexOf(key) >= 0
-        })
-        if (kept.length !== root.builtSections.length)
-            root.builtSections = kept
-        sectionBuildTimer.restart()
+        return root.section === key || root.keptSections.indexOf(key) >= 0
     }
     // Sections are built off the click path so a first switch only flips visibility.
     property var warmQueue: []
@@ -2155,7 +2103,6 @@ Item {
         if (requested.length > 0)
             section = mapLegacySection(requested)
         root.scheduleSectionWarming()
-        sectionBuildTimer.restart()
         if (app.takeSettingsSearchFocusRequested())
             root.focusSettingsSearch()
     }
@@ -3298,37 +3245,34 @@ Item {
                     width: Math.min(860, contentFlick.width - AppTheme.spacing24 * 2)
                     spacing: AppTheme.spacing16
 
-                    Label {
-                        objectName: "appearanceHeading"
-                        visible: root.section === "appearance"
-                        text: qsTr("Appearance")
-                        color: AppTheme.settingsHeading
-                        font.pixelSize: AppTheme.textTitle
-                        font.weight: AppTheme.weightBold
-                    }
-                    Label {
-                        visible: root.section === "appearance"
-                        Layout.fillWidth: true
-                        Layout.topMargin: -AppTheme.spacing12
-                        text: qsTr("Theme, colours and gradients, chat background, "
-                                   + "text and fonts — per account. How the window "
-                                   + "is arranged is under Layout; the timeline and "
-                                   + "the message box are under Chat.")
-                        color: AppTheme.settingsText
-                        font.pixelSize: AppTheme.settingsOptionSize
-                        wrapMode: Text.WordWrap
-                        lineHeight: AppTheme.lineHeightBody
-                        lineHeightMode: Text.ProportionalHeight
-                    }
                     Loader {
                         Layout.fillWidth: true
-                        Layout.topMargin: -AppTheme.spacing4
                         active: root.sectionLive("appearance")
                         asynchronous: root.section !== "appearance"
                         visible: root.section === "appearance"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
                         spacing: AppTheme.spacing12
+
+                        Label {
+                            text: qsTr("Appearance")
+                            color: AppTheme.settingsHeading
+                            font.pixelSize: AppTheme.textTitle
+                            font.weight: AppTheme.weightBold
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.topMargin: -AppTheme.spacing8
+                            text: qsTr("Theme, colours and gradients, chat background, "
+                                       + "text and fonts — per account. How the window "
+                                       + "is arranged is under Layout; the timeline and "
+                                       + "the message box are under Chat.")
+                            color: AppTheme.settingsText
+                            font.pixelSize: AppTheme.settingsOptionSize
+                            wrapMode: Text.WordWrap
+                            lineHeight: AppTheme.lineHeightBody
+                            lineHeightMode: Text.ProportionalHeight
+                        }
 
                         SettingsGroupLabel { text: qsTr("Theme") }
                         Flow {
@@ -4846,36 +4790,33 @@ Item {
                         }
                     }
 
-                    Label {
-                        objectName: "layoutHeading"
-                        visible: root.section === "layout"
-                        text: qsTr("Layout")
-                        color: AppTheme.settingsHeading
-                        font.pixelSize: AppTheme.textTitle
-                        font.weight: AppTheme.weightBold
-                    }
-                    Label {
-                        visible: root.section === "layout"
-                        Layout.fillWidth: true
-                        Layout.topMargin: -AppTheme.spacing12
-                        text: qsTr("How the window is arranged: messages and threads, "
-                                   + "the room list, the Spaces rail and the panels "
-                                   + "— per account.")
-                        color: AppTheme.settingsText
-                        font.pixelSize: AppTheme.settingsOptionSize
-                        wrapMode: Text.WordWrap
-                        lineHeight: AppTheme.lineHeightBody
-                        lineHeightMode: Text.ProportionalHeight
-                    }
                     Loader {
                         Layout.fillWidth: true
-                        Layout.topMargin: -AppTheme.spacing4
                         active: root.sectionLive("layout")
                         asynchronous: root.section !== "layout"
                         visible: root.section === "layout"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
                         spacing: AppTheme.spacing12
+
+                        Label {
+                            text: qsTr("Layout")
+                            color: AppTheme.settingsHeading
+                            font.pixelSize: AppTheme.textTitle
+                            font.weight: AppTheme.weightBold
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.topMargin: -AppTheme.spacing8
+                            text: qsTr("How the window is arranged: messages and threads, "
+                                       + "the room list, the Spaces rail and the panels "
+                                       + "— per account.")
+                            color: AppTheme.settingsText
+                            font.pixelSize: AppTheme.settingsOptionSize
+                            wrapMode: Text.WordWrap
+                            lineHeight: AppTheme.lineHeightBody
+                            lineHeightMode: Text.ProportionalHeight
+                        }
 
                         SettingsGroupLabel {
                             objectName: "layoutPresetHeading"
@@ -5531,35 +5472,32 @@ Item {
                         }
                     }
 
-                    Label {
-                        objectName: "chatHeading"
-                        visible: root.section === "chat"
-                        text: qsTr("Chat")
-                        color: AppTheme.settingsHeading
-                        font.pixelSize: AppTheme.textTitle
-                        font.weight: AppTheme.weightBold
-                    }
-                    Label {
-                        visible: root.section === "chat"
-                        Layout.fillWidth: true
-                        Layout.topMargin: -AppTheme.spacing12
-                        text: qsTr("What a room shows, and how you write in it "
-                                   + "— per account.")
-                        color: AppTheme.settingsText
-                        font.pixelSize: AppTheme.settingsOptionSize
-                        wrapMode: Text.WordWrap
-                        lineHeight: AppTheme.lineHeightBody
-                        lineHeightMode: Text.ProportionalHeight
-                    }
                     Loader {
                         Layout.fillWidth: true
-                        Layout.topMargin: -AppTheme.spacing4
                         active: root.sectionLive("chat")
                         asynchronous: root.section !== "chat"
                         visible: root.section === "chat"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
                         spacing: AppTheme.spacing12
+
+                        Label {
+                            text: qsTr("Chat")
+                            color: AppTheme.settingsHeading
+                            font.pixelSize: AppTheme.textTitle
+                            font.weight: AppTheme.weightBold
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.topMargin: -AppTheme.spacing8
+                            text: qsTr("What a room shows, and how you write in it "
+                                       + "— per account.")
+                            color: AppTheme.settingsText
+                            font.pixelSize: AppTheme.settingsOptionSize
+                            wrapMode: Text.WordWrap
+                            lineHeight: AppTheme.lineHeightBody
+                            lineHeightMode: Text.ProportionalHeight
+                        }
 
                         SettingsCard {
                             ColumnLayout {
@@ -6522,35 +6460,33 @@ Item {
                         }
                     }
 
-                    Label {
-                        objectName: "shortcutsHeading"
-                        visible: root.section === "shortcuts"
-                        text: qsTr("Keyboard shortcuts")
-                        color: AppTheme.settingsHeading
-                        font.pixelSize: AppTheme.textTitle
-                        font.weight: AppTheme.weightBold
-                    }
-                    Label {
-                        visible: root.section === "shortcuts"
-                        Layout.fillWidth: true
-                        Layout.topMargin: -AppTheme.spacing12
-                        wrapMode: Text.WordWrap
-                        lineHeight: AppTheme.lineHeightBody
-                        lineHeightMode: Text.ProportionalHeight
-                        text: qsTr("Per account, like your theme. Press Change "
-                                   + "and then the combination you want.")
-                        color: AppTheme.settingsText
-                        font.pixelSize: AppTheme.settingsHintSize
-                    }
                     Loader {
                         Layout.fillWidth: true
-                        Layout.topMargin: -AppTheme.spacing4
                         active: root.sectionLive("shortcuts")
                         asynchronous: root.section !== "shortcuts"
                         visible: root.section === "shortcuts"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
                         spacing: AppTheme.spacing12
+
+                        Label {
+                            objectName: "shortcutsHeading"
+                            text: qsTr("Keyboard shortcuts")
+                            color: AppTheme.settingsHeading
+                            font.pixelSize: AppTheme.textTitle
+                            font.weight: AppTheme.weightBold
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.topMargin: -AppTheme.spacing8
+                            wrapMode: Text.WordWrap
+                            lineHeight: AppTheme.lineHeightBody
+                            lineHeightMode: Text.ProportionalHeight
+                            text: qsTr("Per account, like your theme. Press Change "
+                                       + "and then the combination you want.")
+                            color: AppTheme.settingsText
+                            font.pixelSize: AppTheme.settingsHintSize
+                        }
 
                         SettingsCard {
                             objectName: "shortcutPracticeCard"
@@ -6931,34 +6867,30 @@ Item {
                         }
                     }
 
-                    Label {
-                        objectName: "privacyHeading"
-                        visible: root.section === "privacy"
-                        text: qsTr("Privacy & security")
-                        color: AppTheme.settingsHeading
-                        font.pixelSize: AppTheme.textTitle
-                        font.weight: AppTheme.weightBold
-                    }
-                    Label {
-                        visible: root.section === "privacy"
-                        Layout.fillWidth: true
-                        Layout.topMargin: -AppTheme.spacing4
-                        text: qsTr("Network privacy, encryption health, and recovery.")
-                        color: AppTheme.stormTextMuted
-                        font.pixelSize: AppTheme.settingsOptionSize
-                        wrapMode: Text.WordWrap
-                        lineHeight: AppTheme.lineHeightBody
-                        lineHeightMode: Text.ProportionalHeight
-                    }
                     Loader {
                         Layout.fillWidth: true
-                        Layout.topMargin: -AppTheme.spacing4
                         active: root.sectionLive("privacy")
                         asynchronous: root.section !== "privacy"
                         visible: root.section === "privacy"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
                         spacing: AppTheme.spacing12
+
+                        Label {
+                            text: qsTr("Privacy & security")
+                            color: AppTheme.settingsHeading
+                            font.pixelSize: AppTheme.textTitle
+                            font.weight: AppTheme.weightBold
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Network privacy, encryption health, and recovery.")
+                            color: AppTheme.stormTextMuted
+                            font.pixelSize: AppTheme.settingsOptionSize
+                            wrapMode: Text.WordWrap
+                            lineHeight: AppTheme.lineHeightBody
+                            lineHeightMode: Text.ProportionalHeight
+                        }
 
                         Label {
                             text: qsTr("Device trust")
@@ -8510,23 +8442,21 @@ Item {
                         }
                     }
 
-                    Label {
-                        objectName: "notificationsHeading"
-                        visible: root.section === "notifications"
-                        text: qsTr("Notifications")
-                        color: AppTheme.settingsHeading
-                        font.pixelSize: AppTheme.textTitle
-                        font.weight: AppTheme.weightStrong
-                    }
                     Loader {
                         Layout.fillWidth: true
-                        Layout.topMargin: -AppTheme.spacing4
                         active: root.sectionLive("notifications")
                         asynchronous: root.section !== "notifications"
                         visible: root.section === "notifications"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
                         spacing: AppTheme.spacing12
+
+                        Label {
+                            text: qsTr("Notifications")
+                            color: AppTheme.settingsHeading
+                            font.pixelSize: AppTheme.textTitle
+                            font.weight: AppTheme.weightStrong
+                        }
                         SettingsCard {
                             ColumnLayout {
                                 width: parent.width
@@ -9002,17 +8932,8 @@ Item {
                         }
                     }
 
-                    Label {
-                        objectName: "soundHeading"
-                        visible: root.section === "sound"
-                        text: qsTr("Sound & video")
-                        color: AppTheme.settingsHeading
-                        font.pixelSize: AppTheme.textTitle
-                        font.weight: AppTheme.weightStrong
-                    }
                     Loader {
                         Layout.fillWidth: true
-                        Layout.topMargin: -AppTheme.spacing4
                         active: root.sectionLive("sound")
                         asynchronous: root.section !== "sound"
                         visible: root.section === "sound"
@@ -9024,6 +8945,13 @@ Item {
                         }
                         Layout.fillWidth: true
                         spacing: AppTheme.spacing12
+
+                        Label {
+                            text: qsTr("Sound & video")
+                            color: AppTheme.settingsHeading
+                            font.pixelSize: AppTheme.textTitle
+                            font.weight: AppTheme.weightStrong
+                        }
                         SettingsCard {
                             ColumnLayout {
                                 width: parent.width
@@ -9532,23 +9460,21 @@ Item {
                         }
                     }
 
-                    Label {
-                        objectName: "accountHeading"
-                        visible: root.section === "account"
-                        text: qsTr("Account")
-                        color: AppTheme.settingsHeading
-                        font.pixelSize: AppTheme.textTitle
-                        font.weight: AppTheme.weightStrong
-                    }
                     Loader {
                         Layout.fillWidth: true
-                        Layout.topMargin: -AppTheme.spacing4
                         active: root.sectionLive("account")
                         asynchronous: root.section !== "account"
                         visible: root.section === "account"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
                         spacing: AppTheme.spacing12
+
+                        Label {
+                            text: qsTr("Account")
+                            color: AppTheme.settingsHeading
+                            font.pixelSize: AppTheme.textTitle
+                            font.weight: AppTheme.weightStrong
+                        }
                         SettingsCard {
                             id: accountIdentityCard
                             objectName: "accountIdentityCard"
@@ -11573,29 +11499,8 @@ Item {
                         }
                     }
 
-                    Label {
-                        visible: root.section === "sessions"
-                        text: qsTr("Sessions")
-                        color: AppTheme.settingsHeading
-                        font.pixelSize: AppTheme.textTitle
-                        font.weight: AppTheme.weightBold
-                    }
-                    Label {
-                        objectName: "sessionsHeading"
-                        visible: root.section === "sessions"
-                        Layout.fillWidth: true
-                        Layout.topMargin: -AppTheme.spacing4
-                        text: qsTr("This account's Matrix sessions and device "
-                                   + "verification.")
-                        color: AppTheme.stormTextMuted
-                        font.pixelSize: AppTheme.settingsOptionSize
-                        wrapMode: Text.WordWrap
-                        lineHeight: AppTheme.lineHeightBody
-                        lineHeightMode: Text.ProportionalHeight
-                    }
                     Loader {
                         Layout.fillWidth: true
-                        Layout.topMargin: -AppTheme.spacing4
                         active: root.sectionLive("sessions")
                         asynchronous: root.section !== "sessions"
                         visible: root.section === "sessions"
@@ -11605,6 +11510,24 @@ Item {
                         onVisibleChanged: {
                             if (visible && app.backendName === "rust")
                                 app.refreshSessionDevices()
+                        }
+
+                        Label {
+                            text: qsTr("Sessions")
+                            color: AppTheme.settingsHeading
+                            font.pixelSize: AppTheme.textTitle
+                            font.weight: AppTheme.weightBold
+                        }
+                        Label {
+                            objectName: "sessionsHeading"
+                            Layout.fillWidth: true
+                            text: qsTr("This account's Matrix sessions and device "
+                                       + "verification.")
+                            color: AppTheme.stormTextMuted
+                            font.pixelSize: AppTheme.settingsOptionSize
+                            wrapMode: Text.WordWrap
+                            lineHeight: AppTheme.lineHeightBody
+                            lineHeightMode: Text.ProportionalHeight
                         }
 
                         SettingsCard {
@@ -12975,34 +12898,30 @@ Item {
                         }
                     }
 
-                    Label {
-                        objectName: "labsHeading"
-                        visible: root.section === "labs"
-                        text: qsTr("Labs")
-                        color: AppTheme.settingsHeading
-                        font.pixelSize: AppTheme.textTitle
-                        font.weight: AppTheme.weightBold
-                    }
-                    Label {
-                        visible: root.section === "labs"
-                        Layout.fillWidth: true
-                        Layout.topMargin: -AppTheme.spacing4
-                        text: qsTr("Experimental features, and diagnostics.")
-                        color: AppTheme.stormTextMuted
-                        font.pixelSize: AppTheme.settingsOptionSize
-                        wrapMode: Text.WordWrap
-                        lineHeight: AppTheme.lineHeightBody
-                        lineHeightMode: Text.ProportionalHeight
-                    }
                     Loader {
                         Layout.fillWidth: true
-                        Layout.topMargin: -AppTheme.spacing4
                         active: root.sectionLive("labs")
                         asynchronous: root.section !== "labs"
                         visible: root.section === "labs"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
                         spacing: AppTheme.spacing12
+
+                        Label {
+                            text: qsTr("Labs")
+                            color: AppTheme.settingsHeading
+                            font.pixelSize: AppTheme.textTitle
+                            font.weight: AppTheme.weightBold
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Experimental features, and diagnostics.")
+                            color: AppTheme.stormTextMuted
+                            font.pixelSize: AppTheme.settingsOptionSize
+                            wrapMode: Text.WordWrap
+                            lineHeight: AppTheme.lineHeightBody
+                            lineHeightMode: Text.ProportionalHeight
+                        }
                         SettingsGroupLabel {
                             objectName: "noiseSuppressionHeading"
                             text: qsTr("Microphone noise suppression")
@@ -13371,23 +13290,21 @@ Item {
                         text: qsTr("Updates are handled by your distribution's package manager.")
                     }
 
-                    Label {
-                        objectName: "aboutHeading"
-                        visible: root.section === "about"
-                        text: qsTr("About")
-                        color: AppTheme.settingsHeading
-                        font.pixelSize: AppTheme.textTitle
-                        font.weight: AppTheme.weightStrong
-                    }
                     Loader {
                         Layout.fillWidth: true
-                        Layout.topMargin: -AppTheme.spacing4
                         active: root.sectionLive("about")
                         asynchronous: root.section !== "about"
                         visible: root.section === "about"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
                         spacing: AppTheme.spacing12
+
+                        Label {
+                            text: qsTr("About")
+                            color: AppTheme.settingsHeading
+                            font.pixelSize: AppTheme.textTitle
+                            font.weight: AppTheme.weightStrong
+                        }
                         SettingsCard {
                             ColumnLayout {
                                 width: parent.width
