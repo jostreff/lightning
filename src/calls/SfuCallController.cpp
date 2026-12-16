@@ -5752,8 +5752,11 @@ bool SfuCallController::allPresentTargetsAnswered() const
 void SfuCallController::startUseKeyDelay(quint64 serial)
 {
     if (serial == 0 || serial != m_newestKey.serial
-        || m_newestKey.serial == m_adoptedKeySerial
-        || m_useKeyTimer.isActive()) {
+        || m_newestKey.serial == m_adoptedKeySerial) {
+        return;
+    }
+    if (m_useKeyTimer.isActive()) {
+        m_keySwitchConfirmed = false;
         return;
     }
     if (!allPresentTargetsAnswered())

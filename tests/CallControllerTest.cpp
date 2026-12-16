@@ -4038,6 +4038,44 @@ private Q_SLOTS:
         QTRY_COMPARE_WITH_TIMEOUT(c.adopted(), second, 3000);
     }
 
+    void aDeviceRejoiningDuringTheSecondGraceIsNotAdoptedOnItsQuickAnswer()
+    {
+        KeyLaneCall c({ QStringLiteral("ADEV"), QStringLiteral("BDEV") });
+        c.call.setKeyTimingForTest(300, 60000, 60000);
+        c.sfuJoin(QStringLiteral("ADEV"), QStringLiteral("PA_A1"));
+        c.sfuJoin(QStringLiteral("BDEV"), QStringLiteral("PA_B1"));
+        c.call.startKeyLaneForTest();
+        const int first = c.newest();
+        QCOMPARE(c.adopted(), first);
+
+        c.sfuLeave(QStringLiteral("BDEV"));
+        const int second = c.newest();
+        QVERIFY(second != first);
+        const KeyRecordingClient::KeySend rollout = c.lastSend();
+        QCOMPARE(rollout.devices, QStringList{ QStringLiteral("ADEV") });
+        const qsizetype beforeConfirm = c.client.keySends.size();
+        c.client.answerKeySend(rollout, true);
+        c.confirmKeySwitch(beforeConfirm);
+
+        c.sfuJoin(QStringLiteral("BDEV"), QStringLiteral("PA_B2"));
+        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("BDEV") });
+        QCOMPARE(c.lastSend().index, second);
+        c.client.answerKeySend(c.lastSend(), true);
+        const qsizetype beforeFreshSend = c.client.keySends.size();
+
+        QTest::qWait(500);
+        QVERIFY2(c.adopted() == first,
+                 "adopted at the original second-grace expiry on the "
+                 "rejoined device's quick answer");
+        QCOMPARE(c.client.keySends.size(), beforeFreshSend + 1);
+        QCOMPARE(c.lastSend().index, second);
+        QCOMPARE(c.lastSend().devices,
+                 (QStringList{ QStringLiteral("ADEV"),
+                               QStringLiteral("BDEV") }));
+        c.client.answerKeySend(c.lastSend(), true);
+        QTRY_COMPARE_WITH_TIMEOUT(c.adopted(), second, 3000);
+    }
+
     void aSwitchWaitsForTheSendToThePeersToBeAnswered()
     {
         KeyLaneCall c({ QStringLiteral("ADEV"), QStringLiteral("BDEV"),
