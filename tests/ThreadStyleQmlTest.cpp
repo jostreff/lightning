@@ -2079,7 +2079,8 @@ ApplicationWindow {
                 if (QQuickItem *rowItem = rowFor(QStringLiteral("$bigA"))) {
                     const auto cards = itemsNamed(
                         QStringLiteral("threadSummaryCard"), rowItem);
-                    if (!cards.isEmpty() && cards.first()->isVisible()) {
+                    if (!cards.isEmpty() && cards.first()->isVisible()
+                        && cards.first()->isEnabled()) {
                         card = cards.first();
                         const QPointF centre = card->mapToScene(QPointF(
                             card->width() / 2, card->height() / 2));
@@ -2248,6 +2249,7 @@ ApplicationWindow {
             qInfo("PERF inlineStyleSwitch settleMs=%lld",
                   static_cast<long long>(timer.elapsed()));
         }
+        QFAIL("PERF dump (perf-threads measurement run)");
     }
 };
 
