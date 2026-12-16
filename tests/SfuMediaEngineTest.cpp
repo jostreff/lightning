@@ -13115,6 +13115,132 @@ false, -1, -1);
         engine.stop();
     }
 
+    void rtpSourcePadNamesParseTheirSessionAndSsrc()
+    {
+        quint32 session = 9;
+        quint32 ssrc = 9;
+        QVERIFY(SfuMediaEngine::parseRtpSrcPadName(
+            QStringLiteral("recv_rtp_src_2_305419896_111"), &session, &ssrc));
+        QCOMPARE(session, 2u);
+        QCOMPARE(ssrc, 305419896u);
+        QVERIFY(!SfuMediaEngine::parseRtpSrcPadName(
+            QStringLiteral("recv_rtp_src_2"), &session, &ssrc));
+        QVERIFY(!SfuMediaEngine::parseRtpSrcPadName(QStringLiteral("src_0"),
+                                                    &session, &ssrc));
+        QVERIFY(!SfuMediaEngine::parseRtpSrcPadName(
+            QStringLiteral("recv_rtp_src_x_1_2"), &session, &ssrc));
+        QVERIFY(!SfuMediaEngine::parseRtpSrcPadName(
+            QStringLiteral("recv_rtp_src_1_-2_3"), &session, &ssrc));
+    }
+
+    void rtpSourcesAreReadThroughTheGhostPad()
+    {
+        if (!gst_init_check(nullptr, nullptr, nullptr))
+            QSKIP("no GStreamer");
+        GstElement *fakeRtpbin =
+            gst_element_factory_make("queue", "rtpbin");
+        QVERIFY(fakeRtpbin);
+        GstPad *srcPad =
+            gst_pad_new("recv_rtp_src_3_4242_111", GST_PAD_SRC);
+        QVERIFY(srcPad);
+        QVERIFY(gst_element_add_pad(fakeRtpbin, srcPad));
+        GstPad *ghost = gst_ghost_pad_new("src_0", srcPad);
+        QVERIFY(ghost);
+        const auto sources = SfuMediaEngine::rtpSourcesOfPad(
+            ghost, QList<quint32>{4242, 4343});
+        gst_object_unref(ghost);
+        gst_object_unref(fakeRtpbin);
+        QVERIFY(sources == (QList<QPair<quint32, quint32>>{{3, 4242},
+                                                            {3, 4343}}));
+    }
+
+    void ssrcsAreGroupedByMidFromSdp()
+    {
+        const QString sdp =
+            QStringLiteral("m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
+                           "a=mid:0\r\n"
+                           "a=ssrc:1000 cname:a\r\n"
+                           "m=video 9 UDP/TLS/RTP/SAVPF 96 97\r\n"
+                           "a=mid:1\r\n"
+                           "a=ssrc:2000 cname:b\r\n"
+                           "a=ssrc-group:FID 2000 3000\r\n"
+                           "a=ssrc:3000 cname:b\r\n");
+        const QHash<QString, QList<quint32>> byMid =
+            SfuMediaEngine::ssrcsByMidFromSdp(sdp);
+        QCOMPARE(byMid.value(QStringLiteral("0")), QList<quint32>{1000});
+        QCOMPARE(byMid.value(QStringLiteral("1")),
+                 (QList<quint32>{2000, 3000}));
+        QVERIFY(!byMid.contains(QStringLiteral("9")));
+    }
+
+    void aSignalledLeaveReclaimsTheDepartedRtpSource()
+    {
+        SfuMediaEngine sender;
+        SfuMediaEngine receiver;
+        sender.setTestSourceMode(true);
+        receiver.setTestSourceMode(true);
+        QString failure;
+        wireLoopback(sender, receiver, this, &failure);
+        QStringList arrived;
+        connect(&receiver, &SfuMediaEngine::remoteTrackAdded, this,
+                [&](const QString &streamId, const QString &,
+                    const QString &) { arrived << streamId; });
+        QSignalSpy removed(&receiver, &SfuMediaEngine::remoteTrackRemoved);
+        const auto jitterbuffers = [&receiver] {
+            return receiver.m_subscriber.webrtc
+                ? SfuMediaEngine::subscriberJitterbufferCount(
+                      receiver.m_subscriber.webrtc)
+                : -1;
+        };
+
+        sender.start();
+        receiver.start();
+        sender.publishAudio(QStringLiteral("first"));
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            arrived.size() >= 1,
+            qPrintable(QStringLiteral("no track arrived; failure=%1")
+                           .arg(failure)),
+            45000);
+        QTRY_VERIFY_WITH_TIMEOUT(jitterbuffers() >= 1, 10000);
+        const int withTrack = jitterbuffers();
+        QCOMPARE(receiver.receiveBinsForTest(), 1);
+
+        sender.unpublish(QStringLiteral("first"));
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            receiver.receiveBinsForTest() == 0,
+            qPrintable(QStringLiteral("a retired track still holds %1 "
+                                      "receive bin(s); failure=%2")
+                           .arg(receiver.receiveBinsForTest())
+                           .arg(failure)),
+            15000);
+        QTRY_COMPARE_WITH_TIMEOUT(removed.count(), 1, 5000);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            jitterbuffers() == 0,
+            qPrintable(QStringLiteral("the departed track left %1 rtpbin "
+                                      "source(s) behind (was %2); failure=%3")
+                           .arg(jitterbuffers())
+                           .arg(withTrack)
+                           .arg(failure)),
+            15000);
+        QCOMPARE(receiver.subscriberAutoremoveForTest(), 0);
+
+        sender.publishAudio(QStringLiteral("second"));
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            arrived.size() >= 2,
+            qPrintable(QStringLiteral("the second track never arrived "
+                                      "after the reclaim; failure=%1")
+                           .arg(failure)),
+            45000);
+        QCOMPARE(receiver.receiveBinsForTest(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(jitterbuffers() == withTrack, 10000);
+        QCOMPARE(receiver.subscriberAutoremoveForTest(), 0);
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+
+        sender.stop();
+        receiver.stop();
+        QCOMPARE(receiver.receiveBinsForTest(), 0);
+    }
+
     void aMicrophoneCaptureThatFailsIsRestartedAndKeepsItsTrack()
     {
         SfuMediaEngine sender;

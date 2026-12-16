@@ -1341,6 +1341,10 @@ SfuMediaEngine::SfuMediaEngine(QObject *parent)
     m_outputChangeTimer.setSingleShot(true);
     connect(&m_outputChangeTimer, &QTimer::timeout, this,
             &SfuMediaEngine::rearmReceiveChains);
+    m_rtpReclaimTimer.setInterval(1000);
+    m_rtpReclaimTimer.setSingleShot(false);
+    connect(&m_rtpReclaimTimer, &QTimer::timeout, this,
+            &SfuMediaEngine::pollRtpReclaim);
     QMutexLocker lock(&g_aliveMutex);
     g_aliveEngines.insert(this);
 }
@@ -1493,6 +1497,8 @@ true);
     }
     m_playbackFailureAnnounced = false;
     m_outputChangeTimer.stop();
+    m_rtpReclaimTimer.stop();
+    m_pendingRtpSources.clear();
     m_outputChangeBurstStartMs = -1;
     m_receiveRebuildAttempts = 0;
     m_receiveRearms = 0;
@@ -1983,9 +1989,8 @@ bool SfuMediaEngine::ensurePeer(Target target)
         // SSRC's new payload pad is linked to nothing. Its not-linked flow
         // return stops the bundled nicesrc, and every received track in the
         // call goes silent for good (measured live against Element, 1.26).
-        // The cost is two threads per remote rejoin that are never reclaimed;
-        // reclaiming them needs a removal tied to a signalled leave, not to a
-        // timeout.
+        // A signalled leave reclaims the source by name (clear-ssrc); a
+        // timeout never does, so a muted track keeps its source.
         if (GstElement *rtpbin =
                 gst_bin_get_by_name(GST_BIN(webrtc), "rtpbin")) {
             if (g_object_class_find_property(G_OBJECT_GET_CLASS(rtpbin),
@@ -6612,6 +6617,66 @@ QHash<quint32, QString> SfuMediaEngine::ssrcKindsFromSdp(const QString &sdp)
     return kinds;
 }
 
+QHash<QString, QList<quint32>> SfuMediaEngine::ssrcsByMidFromSdp(
+    const QString &sdp)
+{
+    QHash<QString, QList<quint32>> byMid;
+    QString mid;
+    for (QStringView line : QStringView(sdp).split(u'\n')) {
+        line = line.trimmed();
+        if (line.startsWith(u"m=")) {
+            mid.clear();
+            continue;
+        }
+        if (line.startsWith(u"a=mid:")) {
+            mid = line.mid(6).trimmed().toString();
+            continue;
+        }
+        QStringView ssrcs;
+        if (line.startsWith(u"a=ssrc-group:")) {
+            const QStringView rest = line.mid(13).trimmed();
+            const qsizetype sp = rest.indexOf(u' ');
+            if (sp < 0)
+                continue;
+            ssrcs = rest.mid(sp + 1);
+        } else if (line.startsWith(u"a=ssrc:")) {
+            ssrcs = line.mid(7).split(u' ').value(0);
+        } else {
+            continue;
+        }
+        if (mid.isEmpty())
+            continue;
+        for (QStringView word : ssrcs.split(u' ', Qt::SkipEmptyParts)) {
+            bool ok = false;
+            const quint32 ssrc = word.toUInt(&ok);
+            if (ok && !byMid[mid].contains(ssrc))
+                byMid[mid].append(ssrc);
+        }
+    }
+    return byMid;
+}
+
+bool SfuMediaEngine::parseRtpSrcPadName(const QString &name, quint32 *session,
+                                        quint32 *ssrc)
+{
+    const QStringList parts = name.split(QLatin1Char('_'));
+    if (parts.size() < 6 || parts.at(0) != QLatin1String("recv")
+        || parts.at(1) != QLatin1String("rtp")
+        || parts.at(2) != QLatin1String("src"))
+        return false;
+    bool okSession = false;
+    bool okSsrc = false;
+    const quint32 parsedSession = parts.at(3).toUInt(&okSession);
+    const quint32 parsedSsrc = parts.at(4).toUInt(&okSsrc);
+    if (!okSession || !okSsrc)
+        return false;
+    if (session)
+        *session = parsedSession;
+    if (ssrc)
+        *ssrc = parsedSsrc;
+    return true;
+}
+
 SfuMediaEngine::JitterbufferChoice SfuMediaEngine::receiveJitterbuffer(
     const QString &kind)
 {
@@ -6991,6 +7056,21 @@ struct ReceiveTeardown {
     GstElement *pipeline = nullptr;
     std::shared_ptr<std::atomic<int>> outstanding;
 };
+
+struct RtpReclaim {
+    GstElement *rtpbin = nullptr;
+    SfuMediaEngine *engine = nullptr;
+    quint64 generation = 0;
+    QList<QPair<quint32, quint32>> sources;
+};
+
+void rtpReclaimFree(gpointer data)
+{
+    auto *ctx = static_cast<RtpReclaim *>(data);
+    if (ctx->rtpbin)
+        gst_object_unref(ctx->rtpbin);
+    delete ctx;
+}
 
 void receiveTeardownFree(gpointer data)
 {
@@ -7508,8 +7588,11 @@ void SfuMediaEngine::applyRemoteDescription(Target target, const QString &kind,
         streamIdsFromSdp(message, &streams, &mids, &tracks);
         noteStreamIds(streams, mids, tracks);
         const QHash<quint32, QString> kinds = ssrcKindsFromSdp(sdp);
+        const QHash<QString, QList<quint32>> ssrcsByMid =
+            ssrcsByMidFromSdp(sdp);
         QMutexLocker lock(&m_recvMutex);
         m_kindForSsrc = kinds;
+        m_ssrcsForMid = ssrcsByMid;
     }
 
     if (target == Target::Subscriber && kind == QLatin1String("offer")) {
@@ -9021,6 +9104,7 @@ void SfuMediaEngine::clearKeys()
         m_midForMline.clear();
         m_trackForMline.clear();
         m_kindForSsrc.clear();
+        m_ssrcsForMid.clear();
     }
     m_sendKeyReady.store(false);
     m_recvKeyReady.store(false);
@@ -9035,6 +9119,7 @@ void SfuMediaEngine::clearSessionRouting()
         m_midForMline.clear();
         m_trackForMline.clear();
         m_kindForSsrc.clear();
+        m_ssrcsForMid.clear();
     }
     setServerInjectedTrailer(QByteArray());
 }
@@ -10266,6 +10351,7 @@ void SfuMediaEngine::onPadRemoved(GstElement *webrtc, void *pad,
     qCInfo(lcSfuMedia) << "a remote track's pad was removed; retiring its "
                           "receive bin";
     engine->teardownReceiveBin(entry);
+    engine->reclaimRtpSources(entry, webrtc);
 }
 
 void SfuMediaEngine::teardownReceiveBin(const ReceiveBin &entry,
@@ -10288,6 +10374,195 @@ void SfuMediaEngine::teardownReceiveBin(const ReceiveBin &entry,
     marshal(this, [engine = this, streamId, kind] {
         Q_EMIT engine->remoteTrackRemoved(streamId, kind);
     });
+}
+
+QList<QPair<quint32, quint32>> SfuMediaEngine::rtpSourcesOfPad(
+    GstPad *pad, const QList<quint32> &sectionSsrcs)
+{
+    QList<QPair<quint32, quint32>> out;
+    if (!pad)
+        return out;
+    // webrtcbin's src pad is a ghost pad targeting the rtpbin pad, never
+    // linked to it, so the peer is our own receive bin, not the source.
+    GstPad *peer = GST_IS_GHOST_PAD(pad)
+        ? gst_ghost_pad_get_target(GST_GHOST_PAD(pad))
+        : gst_pad_get_peer(pad);
+    if (!peer)
+        return out;
+    GstElement *parent = gst_pad_get_parent_element(peer);
+    gchar *name = gst_pad_get_name(peer);
+    quint32 session = 0;
+    quint32 ssrc = 0;
+    const bool parsed = parent
+        && g_strcmp0(GST_OBJECT_NAME(parent), "rtpbin") == 0 && name
+        && parseRtpSrcPadName(QString::fromUtf8(name), &session, &ssrc);
+    if (name)
+        g_free(name);
+    if (parent)
+        gst_object_unref(parent);
+    gst_object_unref(peer);
+    if (!parsed)
+        return out;
+    const auto add = [&out, session](quint32 value) {
+        const QPair<quint32, quint32> source{session, value};
+        if (!out.contains(source))
+            out.append(source);
+    };
+    add(ssrc);
+    for (const quint32 value : sectionSsrcs)
+        add(value);
+    return out;
+}
+
+QSet<quint32> SfuMediaEngine::rtpSourceSsrcsOf(GstElement *rtpbin)
+{
+    QSet<quint32> present;
+    if (!rtpbin)
+        return present;
+    GstIterator *it = gst_element_iterate_src_pads(rtpbin);
+    if (!it)
+        return present;
+    GValue item = G_VALUE_INIT;
+    bool done = false;
+    while (!done) {
+        switch (gst_iterator_next(it, &item)) {
+        case GST_ITERATOR_OK: {
+            auto *pad = GST_PAD(g_value_get_object(&item));
+            gchar *name = gst_pad_get_name(pad);
+            quint32 session = 0;
+            quint32 ssrc = 0;
+            if (name
+                && parseRtpSrcPadName(QString::fromUtf8(name), &session,
+                                      &ssrc))
+                present.insert(ssrc);
+            if (name)
+                g_free(name);
+            g_value_reset(&item);
+            break;
+        }
+        case GST_ITERATOR_RESYNC:
+            present.clear();
+            gst_iterator_resync(it);
+            break;
+        default:
+            done = true;
+            break;
+        }
+    }
+    if (G_IS_VALUE(&item))
+        g_value_unset(&item);
+    gst_iterator_free(it);
+    return present;
+}
+
+void SfuMediaEngine::reclaimRtpSources(const ReceiveBin &entry,
+                                       GstElement *subscriberWebrtc)
+{
+    if (entry.rtpSources.isEmpty())
+        return;
+    GstElement *webrtc =
+        subscriberWebrtc ? subscriberWebrtc : m_subscriber.webrtc;
+    if (!webrtc)
+        return;
+    GstElement *rtpbin = gst_bin_get_by_name(GST_BIN(webrtc), "rtpbin");
+    if (!rtpbin)
+        return;
+    // A source a live pad still feeds (a same-SSRC replacement) stays.
+    QList<QPair<quint32, quint32>> live;
+    {
+        QMutexLocker lock(&m_receiveBinMutex);
+        for (const ReceiveBin &other : std::as_const(m_receiveBins))
+            live += other.rtpSources;
+    }
+    QList<QPair<quint32, quint32>> sources = entry.rtpSources;
+    sources.removeIf(
+        [&live](const QPair<quint32, quint32> &source) {
+            return live.contains(source);
+        });
+    if (sources.isEmpty()) {
+        gst_object_unref(rtpbin);
+        return;
+    }
+    auto *ctx = new RtpReclaim{rtpbin, this, m_generation.load(), sources};
+    gst_element_call_async(rtpbin, &SfuMediaEngine::reclaimRtpSourcesAsync,
+                           ctx, rtpReclaimFree);
+}
+
+void SfuMediaEngine::reclaimRtpSourcesAsync(GstElement *, void *data)
+{
+    auto *ctx = static_cast<RtpReclaim *>(data);
+    if (!ctx->rtpbin)
+        return;
+    if (g_signal_lookup("clear-ssrc", G_OBJECT_TYPE(ctx->rtpbin))) {
+        for (const auto &source : ctx->sources)
+            g_signal_emit_by_name(ctx->rtpbin, "clear-ssrc",
+                                  guint(source.first), guint(source.second));
+        qCInfo(lcSfuMedia) << "cleared" << ctx->sources.size()
+                           << "rtp source(s) of a departed track";
+        return;
+    }
+    // No clear-ssrc (pre-1.20): borrow autoremove until the source times
+    // out, then pollRtpReclaim() gives it back.
+    if (!g_object_class_find_property(G_OBJECT_GET_CLASS(ctx->rtpbin),
+                                      "autoremove"))
+        return;
+    g_object_set(ctx->rtpbin, "autoremove", TRUE, nullptr);
+    if (ctx->engine)
+        marshal(ctx->engine,
+                [engine = ctx->engine, generation = ctx->generation,
+                 sources = ctx->sources] {
+                    engine->noteRtpReclaimPending(generation, sources);
+                });
+}
+
+void SfuMediaEngine::noteRtpReclaimPending(
+    quint64 generation, const QList<QPair<quint32, quint32>> &sources)
+{
+    if (generation != m_generation.load())
+        return;
+    for (const auto &source : sources)
+        m_pendingRtpSources.insert(source.second);
+    m_pendingRtpGeneration = generation;
+    m_pendingRtpTicks = 0;
+    if (!m_pendingRtpSources.isEmpty() && !m_rtpReclaimTimer.isActive())
+        m_rtpReclaimTimer.start();
+}
+
+void SfuMediaEngine::pollRtpReclaim()
+{
+    if (m_pendingRtpSources.isEmpty()
+        || m_pendingRtpGeneration != m_generation.load()) {
+        m_pendingRtpSources.clear();
+        m_rtpReclaimTimer.stop();
+        return;
+    }
+    ++m_pendingRtpTicks;
+    GstElement *rtpbin = m_subscriber.webrtc ? gst_bin_get_by_name(
+                                                   GST_BIN(m_subscriber.webrtc),
+                                                   "rtpbin")
+                                             : nullptr;
+    if (!rtpbin) {
+        m_pendingRtpSources.clear();
+        m_rtpReclaimTimer.stop();
+        return;
+    }
+    const QSet<quint32> present = rtpSourceSsrcsOf(rtpbin);
+    for (auto it = m_pendingRtpSources.begin();
+         it != m_pendingRtpSources.end();) {
+        if (present.contains(*it))
+            ++it;
+        else
+            it = m_pendingRtpSources.erase(it);
+    }
+    constexpr int kMaxPolls = 120;
+    if (m_pendingRtpSources.isEmpty() || m_pendingRtpTicks >= kMaxPolls) {
+        if (g_object_class_find_property(G_OBJECT_GET_CLASS(rtpbin),
+                                         "autoremove"))
+            g_object_set(rtpbin, "autoremove", FALSE, nullptr);
+        m_pendingRtpSources.clear();
+        m_rtpReclaimTimer.stop();
+    }
+    gst_object_unref(rtpbin);
 }
 
 int SfuMediaEngine::retireReceiveBins(const QSet<QString> &transceiverMids,
@@ -10325,6 +10600,7 @@ int SfuMediaEngine::retireReceiveBins(const QSet<QString> &transceiverMids,
                            << "transceiver mid=" << r.entry.transceiverMid
                            << "reason=" << reason;
         teardownReceiveBin(r.entry);
+        reclaimRtpSources(r.entry, subscriberWebrtc);
     }
     if (!retired.isEmpty()) {
         qCInfo(lcSfuMedia) << "subscriber rtp jitterbuffers="
@@ -11775,13 +12051,21 @@ void SfuMediaEngine::onPadAdded(GstElement *webrtc, void *pad, void *userData)
         QThread::msleep(static_cast<unsigned long>(delay));
         engine->m_initialAttachSleeping.store(0);
     }
+    QList<quint32> sectionSsrcs;
+    {
+        QMutexLocker lock(&engine->m_recvMutex);
+        sectionSsrcs = engine->m_ssrcsForMid.value(padTransceiverMid);
+    }
+    const QList<QPair<quint32, quint32>> sources = rtpSourcesOfPad(
+        static_cast<GstPad *>(pad), sectionSsrcs);
     {
         QMutexLocker lock(&engine->m_receiveBinMutex);
         engine->m_receiveBins.insert(
             static_cast<GstPad *>(pad),
             ReceiveBin{bin, streamId, mediaKind, padTransceiverMid, trackMid});
-        engine->m_receiveBins[static_cast<GstPad *>(pad)].captionFallback =
-            captionDropped;
+        auto &stored = engine->m_receiveBins[static_cast<GstPad *>(pad)];
+        stored.captionFallback = captionDropped;
+        stored.rtpSources = sources;
     }
     if (!padTransceiverMid.isEmpty()) {
         engine->retireReceiveBins({padTransceiverMid},
