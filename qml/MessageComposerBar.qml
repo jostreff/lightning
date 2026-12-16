@@ -541,6 +541,7 @@ Item {
         root.commandPopupDismissed = false
         root.updateCommandPopupState()
         root.emojiPopupDismissed = false
+        root.resetEmojiScanGuard()
         root.updateEmojiPopupState()
         root.checkEmojiAutoConvert(richInput)
     }
@@ -1066,15 +1067,23 @@ Item {
             emojiPopup.close()
         }
     }
+    function resetEmojiScanGuard() {
+        root.lastEmojiScanCursor = -1
+        root.lastEmojiRichCursor = -1
+        root.lastEmojiRichLength = -1
+        root.lastEmojiRichVersion = -1
+    }
     function updateEmojiPopupState() {
         if (commandPopup.visible || mentionPopup.visible) {
             emojiPopup.close()
+            root.resetEmojiScanGuard()
             return
         }
         var editor = root.activeInput()
         if (!editor || !editor.activeFocus || pane.roomId === ""
                 || root.vimNormal) {
             emojiPopup.close()
+            root.resetEmojiScanGuard()
             return
         }
         if (root.richMode) {

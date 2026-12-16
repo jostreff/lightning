@@ -411,6 +411,10 @@ private:
     // Bumped on sign-out and client change: a portal answer to a drop made in
     // an earlier session must never stage a file in this one (§9).
     quint64 m_dropGeneration = 0;
+    // Clipboard encodes still running on a worker, and whether Send already
+    // asked for their rows: a finished row is marked sendRequested then.
+    int m_pasteEncodePending = 0;
+    bool m_pasteSendPending = false;
     QString m_replyingToEventId;
     QString m_replyingToSender;
     QString m_replyingToPreview;

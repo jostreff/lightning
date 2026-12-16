@@ -37,6 +37,22 @@
 #include <QThreadPool>
 #include <QTimer>
 
+void PasteEncodeRunnable::run()
+{
+    QImage scaled = image;
+    if (scaled.width() > AttachmentQueueModel::kPasteMaxEdge
+        || scaled.height() > AttachmentQueueModel::kPasteMaxEdge)
+        scaled = scaled.scaled(AttachmentQueueModel::kPasteMaxEdge,
+                               AttachmentQueueModel::kPasteMaxEdge,
+                               Qt::KeepAspectRatio,
+                               Qt::SmoothTransformation);
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    promise.addResult(scaled.save(&buffer, "PNG") ? bytes : QByteArray());
+    promise.finish();
+}
+
 #ifdef Q_OS_UNIX
 #include <sys/stat.h>
 #endif

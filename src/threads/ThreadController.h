@@ -289,6 +289,8 @@ private:
     QString m_roomId;
     QString m_rootEventId;
     quint64 m_dropGeneration = 0;
+    int m_pasteEncodePending = 0;
+    bool m_pasteSendPending = false;
     QString m_failureCategory;
     QString m_replyToEventId;
     QString m_replyToSender;

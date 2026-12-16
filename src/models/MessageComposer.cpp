@@ -40,33 +40,6 @@ namespace {
 // calls itself; renew just before expiry. Text is never forwarded.
 constexpr int kTypingRefreshMs = 3000;
 constexpr int kTypingTimeoutMs = 4000;
-// Clipboard images larger than this are scaled down before encoding, so a
-// paste cannot cause an unbounded allocation or upload.
-constexpr int kMaxPasteEdge = 4096;
-// Above this a clipboard image is scaled and PNG-encoded on a worker, so the
-// paste does not stall the GUI thread; smaller images stay synchronous.
-constexpr qint64 kAsyncPastePixels = 2000000;
-
-struct PasteEncodeRunnable final : QRunnable
-{
-    QPromise<QByteArray> promise;
-    QImage image;
-
-    void run() override
-    {
-        QImage scaled = image;
-        if (scaled.width() > kMaxPasteEdge
-            || scaled.height() > kMaxPasteEdge)
-            scaled = scaled.scaled(kMaxPasteEdge, kMaxPasteEdge,
-                                   Qt::KeepAspectRatio,
-                                   Qt::SmoothTransformation);
-        QByteArray bytes;
-        QBuffer buffer(&bytes);
-        buffer.open(QIODevice::WriteOnly);
-        promise.addResult(scaled.save(&buffer, "PNG") ? bytes : QByteArray());
-        promise.finish();
-    }
-};
 constexpr int kDraftSaveMs = 1000;
 // A Matrix event is capped at 65,536 bytes of canonical JSON (the server answers
 // M_TOO_LARGE); the envelope (sender, room, hashes, signatures, auth and prev
@@ -514,23 +487,32 @@ bool MessageComposer::pasteFromClipboard()
 
     if (QImage image = AttachmentQueueModel::clipboardImage(mime);
         !image.isNull()) {
-        if (qint64(image.width()) * image.height() > kAsyncPastePixels) {
+        if (qint64(image.width()) * image.height()
+            > AttachmentQueueModel::kAsyncPastePixels) {
             const QString roomId = m_roomId;
             const quint64 generation = m_dropGeneration;
             const MatrixClient *client = m_client;
             const QString userId = m_client->currentUserId();
             const QSize scaledSize =
-                (image.width() > kMaxPasteEdge
-                 || image.height() > kMaxPasteEdge)
+                (image.width() > AttachmentQueueModel::kPasteMaxEdge
+                 || image.height() > AttachmentQueueModel::kPasteMaxEdge)
                 ? QSize(image.width(), image.height()).scaled(
-                      kMaxPasteEdge, kMaxPasteEdge, Qt::KeepAspectRatio)
+                      AttachmentQueueModel::kPasteMaxEdge,
+                      AttachmentQueueModel::kPasteMaxEdge,
+                      Qt::KeepAspectRatio)
                 : image.size();
+            ++m_pasteEncodePending;
             auto *watcher = new QFutureWatcher<QByteArray>(this);
             connect(watcher, &QFutureWatcher<QByteArray>::finished, this,
                     [this, watcher, roomId, generation, client, userId,
                      scaledSize]() {
                         const QByteArray bytes = watcher->result();
                         watcher->deleteLater();
+                        --m_pasteEncodePending;
+                        const bool drained = m_pasteEncodePending == 0;
+                        const bool sendPending = m_pasteSendPending;
+                        if (drained)
+                            m_pasteSendPending = false;
                         if (m_roomId != roomId
                             || m_dropGeneration != generation
                             || m_client != client || !m_client
@@ -544,8 +526,21 @@ bool MessageComposer::pasteFromClipboard()
                         const QString reason = m_attachments->addImageData(
                             bytes, QStringLiteral("image/png"),
                             scaledSize.width(), scaledSize.height(), true);
-                        if (!reason.isEmpty())
+                        if (!reason.isEmpty()) {
                             Q_EMIT attachmentRejected(reason);
+                            return;
+                        }
+                        // A Send pressed while this encode ran owns the row.
+                        if (sendPending) {
+                            auto &entries = m_attachments->entries();
+                            if (!entries.isEmpty()) {
+                                entries.last().sendRequested = true;
+                                captureSendTarget(entries.last());
+                                m_attachments->prioritizeSendPreparation(
+                                    entries.last());
+                            }
+                            pumpAttachments();
+                        }
                     });
             auto *encode = new PasteEncodeRunnable();
             encode->image = image;
@@ -553,9 +548,12 @@ bool MessageComposer::pasteFromClipboard()
             QThreadPool::globalInstance()->start(encode);
             return true;
         }
-        if (image.width() > kMaxPasteEdge || image.height() > kMaxPasteEdge)
-            image = image.scaled(kMaxPasteEdge, kMaxPasteEdge,
-                                 Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        if (image.width() > AttachmentQueueModel::kPasteMaxEdge
+            || image.height() > AttachmentQueueModel::kPasteMaxEdge)
+            image = image.scaled(AttachmentQueueModel::kPasteMaxEdge,
+                                 AttachmentQueueModel::kPasteMaxEdge,
+                                 Qt::KeepAspectRatio,
+                                 Qt::SmoothTransformation);
         QByteArray bytes;
         QBuffer buffer(&bytes);
         buffer.open(QIODevice::WriteOnly);
@@ -829,6 +827,8 @@ QVariantMap MessageComposer::prepareAttachmentsForSchedule(
     };
     // The dialog snapshot names the room; the composer may have moved since.
     if (!m_client || m_roomId.isEmpty() || roomId != m_roomId)
+        return incomplete();
+    if (m_pasteEncodePending > 0)
         return incomplete();
     // Decide before uploading anything: a row still preparing, a failed row,
     // or a changed source keeps the whole tray and draft for the user.
@@ -1332,6 +1332,8 @@ bool MessageComposer::finishParkedAttachment(quint64 opId, bool settled)
 
 void MessageComposer::discardAllAttachments()
 {
+    ++m_dropGeneration;
+    m_pasteSendPending = false;
     m_attachments->clearAll();
     for (const auto &entries : std::as_const(m_parkedAttachments))
         m_attachments->discardEntries(entries);
@@ -1494,8 +1496,11 @@ void MessageComposer::sendInternal(bool allowCommands)
                                   editBody, mentionIds, editSpec);
     } else {
         const bool captioned = takeTextAsCaption(body, mentionIds);
+        if (m_pasteEncodePending > 0)
+            m_pasteSendPending = true;
         const bool hold = m_undoSendSeconds > 0 && !captioned
-            && !body.isEmpty() && !hasAttachments();
+            && !body.isEmpty() && !hasAttachments()
+            && m_pasteEncodePending == 0;
         if (!hold)
             dispatchAttachments();
         if (!body.isEmpty() && !captioned) {
@@ -1536,7 +1541,10 @@ void MessageComposer::sendPrepared(const QString &body, const QString &html,
         m_client->editMessage(editTargetTimelineId(), m_editingEventId, body,
                               mentionUserIds, spec);
     } else {
-        if (m_undoSendSeconds > 0 && !hasAttachments()) {
+        if (m_pasteEncodePending > 0)
+            m_pasteSendPending = true;
+        if (m_undoSendSeconds > 0 && !hasAttachments()
+            && m_pasteEncodePending == 0) {
             beginHeldSend(body, mentionUserIds, spec, true);
             finishSuccessfulSend();
             return;
@@ -1778,6 +1786,8 @@ bool MessageComposer::executeCommand(const SlashCommands::Parse &parsed,
         clear();
     };
     actions.clearComposer = [this] {
+        ++m_dropGeneration;
+        m_pasteSendPending = false;
         if (m_attachments)
             m_attachments->clearAll();
         stopTyping();

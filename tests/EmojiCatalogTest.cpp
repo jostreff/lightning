@@ -267,6 +267,7 @@ private Q_SLOTS:
             QStringLiteral("no-such-emoji-query-4b11"), 12).isEmpty());
     }
 
+    // Measurement smoke bound only; red-on-old proof lives in the structural mention/paste cases.
     void completionsForPrefixStaysCheap()
     {
         SettingsManager settings;

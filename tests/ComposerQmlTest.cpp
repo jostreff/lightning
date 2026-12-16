@@ -2683,9 +2683,36 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(composer->attachments()->rowCount(), 1,
                                   15000);
         composer->attachments()->removeAt(0);
+
+        // Send pressed while a second paste is still encoding: the text goes
+        // out now and the image follows once its row lands, instead of the
+        // row being staged after the send and left unsent in the tray.
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        composer->setText(QStringLiteral("caption words"));
+        QVERIFY(composer->pasteFromClipboard());
+        QCOMPARE(composer->attachments()->rowCount(), 0);
+        QSignalSpy counts(composer->attachments(),
+                          &AttachmentQueueModel::countChanged);
+        composer->send();
+        QTRY_COMPARE_WITH_TIMEOUT(mock->lastSentBodyForTest(),
+                                  QStringLiteral("caption words"), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            counts.count() >= 2 && composer->attachments()->rowCount() == 0,
+            15000);
+
+        // An explicit discard while the encode runs must not resurrect it.
+        QVERIFY(composer->pasteFromClipboard());
+        composer->discardAllAttachments();
+        QSignalSpy resurrected(composer->attachments(),
+                               &AttachmentQueueModel::countChanged);
+        QVERIFY2(!resurrected.wait(4000),
+                 "discarded paste staged a row after its encode finished");
+        QCOMPARE(composer->attachments()->rowCount(), 0);
         QGuiApplication::clipboard()->setText(QStringLiteral(""));
     }
 
+    // Measurement smoke bound only (60k wrapped draft); not a red-on-old proof.
     void typingInALargeDraftStaysCheap()
     {
         const QString previousRoom = m_controller->currentRoomId();
@@ -4582,6 +4609,49 @@ private slots:
         QTest::keyClick(m_window, Qt::Key_Escape);
         QTest::qWait(40);
         QVERIFY(!emoji->property("visible").toBool());
+    }
+
+    void richEmojiPopupOpensAfterTheDeferredMirrorSettles()
+    {
+        const QString previousRoom = m_controller->currentRoomId();
+        const auto restoreRoom = qScopeGuard([&] {
+            m_controller->setCurrentRoomId(previousRoom);
+        });
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *settings = m_controller->settings();
+        ModeScope scope{settings, settings->composerMode(),
+                        m_controller->composer()};
+        auto *composer = m_controller->composer();
+        auto *editor = editorFor(QStringLiteral("rich"));
+        QVERIFY(editor);
+
+        QString big;
+        for (int i = 0; i < 40; ++i)
+            big.append(QString(79, QLatin1Char('x')) + QLatin1Char('\n'));
+        big += QStringLiteral("tail");
+        composer->setText(big);
+        editor->setProperty("cursorPosition",
+                            editor->property("length").toInt());
+        QTest::qWait(30);
+
+        // Past the mirror sync limit the mirror is deferred, so these caret
+        // scans run against the stale composer text and find no token.
+        for (const char c : { ' ', ':', 's', 'm', 'i' })
+            QTest::keyClick(m_window, c);
+        const int length = editor->property("length").toInt();
+        editor->setProperty("cursorPosition", length - 1);
+        editor->setProperty("cursorPosition", length);
+        auto *emoji = m_root->findChild<QObject *>(
+            QStringLiteral("emojiCompletionPopup"));
+        QVERIFY(emoji);
+        QVERIFY(!emoji->property("visible").toBool());
+
+        auto *bar = item("composerBar");
+        QVERIFY(bar);
+        QVERIFY(QMetaObject::invokeMethod(bar, "mirrorRichText"));
+        QTRY_VERIFY(emoji->property("visible").toBool());
+        QVERIFY(emoji->property("count").toInt() > 0);
+        composer->clear();
     }
 
     void sharedKeysOperateOnEmojiCompletionWithoutSending_data() { modeColumn(); }
