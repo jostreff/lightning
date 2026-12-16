@@ -3207,6 +3207,18 @@ Item {
         property bool developerTools: false
     }
     QtObject {
+        id: fakeShortcuts
+        property int bindingRevision: 0
+        function sequenceFor(id) {
+            if (id === "call.toggleMute") return "Ctrl+Shift+M"
+            if (id === "call.toggleDeafen") return "Ctrl+Shift+D"
+            if (id === "call.toggleCamera") return "Ctrl+Shift+V"
+            if (id === "call.leave") return "Ctrl+Shift+Y"
+            if (id === "call.toggleScreenShare") return "Ctrl+Shift+S"
+            return ""
+        }
+    }
+    QtObject {
         id: app
         objectName: "fakeApp"
         property QtObject calls: fakeCalls
@@ -3214,6 +3226,7 @@ Item {
         property QtObject appLock: fakeAppLock
         property QtObject accounts: fakeAccounts
         property QtObject settings: fakeSettings
+        property QtObject shortcuts: fakeShortcuts
     }
 }
 )"), QUrl());
@@ -3264,6 +3277,187 @@ Item {
                  QStringLiteral("Bob"));
         QCOMPARE(remoteTile->property("_label").toString(),
                  QStringLiteral("Bob"));
+    }
+
+    void theFloatingWindowAnswersTheCallShortcuts()
+    {
+        QQmlEngine engine;
+        QQmlComponent holderComponent(&engine);
+        holderComponent.setData(QByteArrayLiteral(R"(
+import QtQuick
+import MatrixClient
+
+Item {
+    QtObject {
+        id: fakeStageState
+        property bool pictureInPicture: true
+        property string spotlightShareId: ""
+        property string pinnedIdentity: ""
+        function setPictureInPicture(value) { pictureInPicture = value }
+    }
+    QtObject {
+        id: fakeGroupCall
+        objectName: "fakeGroupCall"
+        property bool active: false
+        property var stageState: fakeStageState
+        property var participantModel: null
+        property var shareModel: null
+        property int participantsRevision: 0
+        property bool microphoneMuted: false
+        property bool deafened: false
+        property bool cameraOn: false
+        property bool screenSharing: false
+        property int muteToggles: 0
+        property int deafenToggles: 0
+        property int cameraToggles: 0
+        property int leaves: 0
+        property int shareRequests: 0
+        property int shareStops: 0
+        function toggleMicrophoneMuted() { muteToggles++ }
+        function toggleDeafened() { deafenToggles++ }
+        function toggleCamera() { cameraToggles++ }
+        function leave() { leaves++ }
+        function requestScreenShare() { shareRequests++ }
+        function stopScreenShare() { shareStops++ }
+    }
+    QtObject {
+        id: fakeCalls
+        objectName: "fakeCalls"
+        property int state: CallController.Active
+        property bool microphoneMuted: false
+        property bool deafened: true
+        property bool remoteMicrophoneMuted: true
+        property bool remoteVideoVisible: false
+        property bool cameraOn: false
+        property string callerUserId: ""
+        property string callerDisplayName: ""
+        property string remoteUserId: "@bob:mock.local"
+        property string remoteDisplayName: "Bob"
+        property string activeRoomId: "!r:mock.local"
+        property int muteToggles: 0
+        property int deafenToggles: 0
+        property int cameraToggles: 0
+        property int hangups: 0
+        function toggleMicrophoneMuted() { muteToggles++ }
+        function toggleDeafened() { deafenToggles++ }
+        function toggleCamera() { cameraToggles++ }
+        function hangup() { hangups++ }
+    }
+    QtObject {
+        id: fakeAppLock
+        property bool locked: false
+    }
+    QtObject {
+        id: fakeAccounts
+        property string activeUserId: "@alice:mock.local"
+    }
+    QtObject {
+        id: fakeSettings
+        property bool holdWritesWhileDragging: false
+        property bool developerTools: false
+    }
+    QtObject {
+        id: fakeShortcuts
+        property int bindingRevision: 0
+        function sequenceFor(id) {
+            if (id === "call.toggleMute") return "Ctrl+Shift+M"
+            if (id === "call.toggleDeafen") return "Ctrl+Shift+D"
+            if (id === "call.toggleCamera") return "Ctrl+Shift+V"
+            if (id === "call.leave") return "Ctrl+Shift+Y"
+            if (id === "call.toggleScreenShare") return "Ctrl+Shift+S"
+            return ""
+        }
+    }
+    QtObject {
+        id: app
+        objectName: "fakeApp"
+        property QtObject calls: fakeCalls
+        property QtObject groupCall: fakeGroupCall
+        property QtObject appLock: fakeAppLock
+        property QtObject accounts: fakeAccounts
+        property QtObject settings: fakeSettings
+        property QtObject shortcuts: fakeShortcuts
+    }
+}
+)"), QUrl());
+        QVERIFY2(holderComponent.isReady(),
+                 qPrintable(holderComponent.errorString()));
+        std::unique_ptr<QObject> holder(holderComponent.create());
+        QVERIFY(holder != nullptr);
+        auto *fakeApp = holder->findChild<QObject *>(
+            QStringLiteral("fakeApp"));
+        QVERIFY2(fakeApp != nullptr, "the fake app did not materialise");
+        engine.rootContext()->setContextProperty(QStringLiteral("app"),
+                                                 fakeApp);
+
+        QQmlComponent component(&engine, this);
+        component.loadFromModule(QStringLiteral("MatrixClient"),
+                                 QStringLiteral("CallPipWindow"));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        std::unique_ptr<QObject> pipHolder(component.create());
+        auto *pip = qobject_cast<QWindow *>(pipHolder.get());
+        QVERIFY2(pip != nullptr, "CallPipWindow must instantiate");
+        pip->show();
+        pip->requestActivate();
+        QVERIFY(QTest::qWaitForWindowExposed(pip));
+        QTRY_VERIFY(pip->property("legacyLive").toBool());
+
+        auto *calls = holder->findChild<QObject *>(
+            QStringLiteral("fakeCalls"));
+        auto *group = holder->findChild<QObject *>(
+            QStringLiteral("fakeGroupCall"));
+        QVERIFY(calls != nullptr && group != nullptr);
+        for (const auto *name : { "pipMuteShortcut", "pipDeafenShortcut",
+                                  "pipCameraShortcut", "pipLeaveShortcut",
+                                  "pipScreenShareShortcut" }) {
+            QVERIFY2(pipHolder->findChild<QObject *>(
+                         QString::fromLatin1(name)) != nullptr,
+                     qPrintable(QStringLiteral(
+                         "the floating window has no %1").arg(
+                         QString::fromLatin1(name))));
+        }
+
+        const auto send = [pip](Qt::Key key) {
+            QTest::keyClick(pip, key,
+                            Qt::ControlModifier | Qt::ShiftModifier);
+            QTest::qWait(30);
+        };
+
+        send(Qt::Key_M);
+        QTRY_COMPARE(calls->property("muteToggles").toInt(), 1);
+        QCOMPARE(group->property("muteToggles").toInt(), 0);
+        send(Qt::Key_D);
+        QTRY_COMPARE(calls->property("deafenToggles").toInt(), 1);
+        QCOMPARE(group->property("deafenToggles").toInt(), 0);
+        send(Qt::Key_V);
+        QTRY_COMPARE(calls->property("cameraToggles").toInt(), 1);
+        QCOMPARE(group->property("cameraToggles").toInt(), 0);
+        send(Qt::Key_S);
+        QCOMPARE(group->property("shareRequests").toInt(), 0);
+        send(Qt::Key_Y);
+        QTRY_COMPARE(calls->property("hangups").toInt(), 1);
+        QCOMPARE(group->property("leaves").toInt(), 0);
+
+        group->setProperty("active", true);
+        QTRY_VERIFY(pip->property("groupLive").toBool());
+        send(Qt::Key_M);
+        QTRY_COMPARE(group->property("muteToggles").toInt(), 1);
+        QCOMPARE(calls->property("muteToggles").toInt(), 1);
+        send(Qt::Key_D);
+        QTRY_COMPARE(group->property("deafenToggles").toInt(), 1);
+        QCOMPARE(calls->property("deafenToggles").toInt(), 1);
+        send(Qt::Key_V);
+        QTRY_COMPARE(group->property("cameraToggles").toInt(), 1);
+        QCOMPARE(calls->property("cameraToggles").toInt(), 1);
+        send(Qt::Key_S);
+        QTRY_COMPARE(group->property("shareRequests").toInt(), 1);
+        group->setProperty("screenSharing", true);
+        send(Qt::Key_S);
+        QTRY_COMPARE(group->property("shareStops").toInt(), 1);
+        send(Qt::Key_Y);
+        QTRY_COMPARE(group->property("leaves").toInt(), 1);
+        QCOMPARE(calls->property("hangups").toInt(), 1);
     }
 
     void theCallControlsMayShrinkRatherThanOverflow()
