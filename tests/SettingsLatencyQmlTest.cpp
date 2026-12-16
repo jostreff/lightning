@@ -302,18 +302,7 @@ private slots:
 
     void closingSettingsWipesSectionSecrets()
     {
-        m_controller->showSettingsSection(QStringLiteral("privacy"));
-        QTRY_VERIFY_WITH_TIMEOUT(item("appLockSettingsSection"), 5000);
-        auto *appLock = item("appLockSettingsSection");
-        QVERIFY(appLock);
-        QVERIFY(QMetaObject::invokeMethod(
-            appLock, "begin", Q_ARG(QVariant, QStringLiteral("enable"))));
-        QTRY_VERIFY_WITH_TIMEOUT(item("appLockNewField"), 5000);
-        item("appLockNewField")->setProperty(
-            "text", QStringLiteral("secret-new-passcode"));
-        QCOMPARE(item("appLockSettingsSection")->property("editorMode").toString(),
-                 QStringLiteral("enable"));
-
+        // Shown-gated wipes fire on the shown transition, so each section closes while shown.
         m_controller->showSettingsSection(QStringLiteral("account"));
         QTRY_VERIFY_WITH_TIMEOUT(item("networkRoutePasswordField"), 5000);
         item("networkRoutePasswordField")->setProperty(
@@ -329,8 +318,44 @@ private slots:
         item("deactivateConfirmationField")->setProperty(
             "text", QStringLiteral("deactivate"));
         item("eraseMessagesCheck")->setProperty("checked", true);
+        QCOMPARE(item("currentPasswordField")->property("text").toString(),
+                 QStringLiteral("current-secret"));
+
+        auto *closeButton = item("settingsCloseButton");
+        QVERIFY(closeButton);
+        clickItem(closeButton);
+        QTRY_COMPARE_WITH_TIMEOUT(int(m_controller->currentScreen()),
+                                  int(AppController::MainScreen), 3000);
+
+        m_controller->showSettingsSection(QStringLiteral("account"));
+        QTRY_VERIFY_WITH_TIMEOUT(item("networkRoutePasswordField"), 5000);
+        QCOMPARE(item("networkRoutePasswordField")->property("text").toString(),
+                 QStringLiteral(""));
+        QCOMPARE(item("currentPasswordField")->property("text").toString(),
+                 QStringLiteral(""));
+        QCOMPARE(item("newPasswordField")->property("text").toString(),
+                 QStringLiteral(""));
+        QCOMPARE(item("confirmPasswordField")->property("text").toString(),
+                 QStringLiteral(""));
+        QCOMPARE(item("deactivateConfirmationField")->property("text").toString(),
+                 QStringLiteral(""));
+        QCOMPARE(item("eraseMessagesCheck")->property("checked").toBool(), false);
+
+        m_controller->showSettingsSection(QStringLiteral("sessions"));
+        QTRY_VERIFY_WITH_TIMEOUT(item("sessionsRecoveryField"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(item("plainVerifyRecoveryField"), 5000);
 
         m_controller->showSettingsSection(QStringLiteral("privacy"));
+        QTRY_VERIFY_WITH_TIMEOUT(item("appLockSettingsSection"), 5000);
+        auto *appLock = item("appLockSettingsSection");
+        QVERIFY(appLock);
+        QVERIFY(QMetaObject::invokeMethod(
+            appLock, "begin", Q_ARG(QVariant, QStringLiteral("enable"))));
+        QTRY_VERIFY_WITH_TIMEOUT(item("appLockNewField"), 5000);
+        item("appLockNewField")->setProperty(
+            "text", QStringLiteral("secret-new-passcode"));
+        QCOMPARE(item("appLockSettingsSection")->property("editorMode").toString(),
+                 QStringLiteral("enable"));
         QTRY_VERIFY_WITH_TIMEOUT(item("roomKeyImportPanel"), 5000);
         auto *importPanel = item("roomKeyImportPanel");
         QVERIFY(importPanel);
@@ -356,8 +381,23 @@ private slots:
             "text", QStringLiteral("account-secret"));
         item("crossSigningCurrentRecoveryKey")->setProperty(
             "text", QStringLiteral("current-key-secret"));
+        QTRY_VERIFY_WITH_TIMEOUT(item("healthRecoveryField"), 5000);
+        item("healthRecoveryField")->setProperty(
+            "text", QStringLiteral("health-recovery-secret"));
+        item("sessionsRecoveryField")->setProperty(
+            "text", QStringLiteral("sessions-recovery-secret"));
+        item("plainVerifyRecoveryField")->setProperty(
+            "text", QStringLiteral("plain-verify-secret"));
+        QCOMPARE(item("healthRecoveryField")->property("text").toString(),
+                 QStringLiteral("health-recovery-secret"));
+        QCOMPARE(item("sessionsRecoveryField")->property("text").toString(),
+                 QStringLiteral("sessions-recovery-secret"));
+        QCOMPARE(item("plainVerifyRecoveryField")->property("text").toString(),
+                 QStringLiteral("plain-verify-secret"));
+        QCOMPARE(item("appLockNewField")->property("text").toString(),
+                 QStringLiteral("secret-new-passcode"));
 
-        auto *closeButton = item("settingsCloseButton");
+        closeButton = item("settingsCloseButton");
         QVERIFY(closeButton);
         clickItem(closeButton);
         QTRY_COMPARE_WITH_TIMEOUT(int(m_controller->currentScreen()),
@@ -385,20 +425,15 @@ private slots:
                  QStringLiteral(""));
         QCOMPARE(item("crossSigningCurrentRecoveryKey")->property("text").toString(),
                  QStringLiteral(""));
+        QCOMPARE(item("healthRecoveryField")->property("text").toString(),
+                 QStringLiteral(""));
 
-        m_controller->showSettingsSection(QStringLiteral("account"));
-        QTRY_VERIFY_WITH_TIMEOUT(item("networkRoutePasswordField"), 5000);
-        QCOMPARE(item("networkRoutePasswordField")->property("text").toString(),
+        m_controller->showSettingsSection(QStringLiteral("sessions"));
+        QTRY_VERIFY_WITH_TIMEOUT(item("sessionsRecoveryField"), 5000);
+        QCOMPARE(item("sessionsRecoveryField")->property("text").toString(),
                  QStringLiteral(""));
-        QCOMPARE(item("currentPasswordField")->property("text").toString(),
+        QCOMPARE(item("plainVerifyRecoveryField")->property("text").toString(),
                  QStringLiteral(""));
-        QCOMPARE(item("newPasswordField")->property("text").toString(),
-                 QStringLiteral(""));
-        QCOMPARE(item("confirmPasswordField")->property("text").toString(),
-                 QStringLiteral(""));
-        QCOMPARE(item("deactivateConfirmationField")->property("text").toString(),
-                 QStringLiteral(""));
-        QCOMPARE(item("eraseMessagesCheck")->property("checked").toBool(), false);
 
         m_controller->showMain();
         QCoreApplication::processEvents();

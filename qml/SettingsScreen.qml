@@ -26,6 +26,12 @@ Item {
             root.roomKeyExportRef.wipe()
         if (root.recoveryEntryRef)
             root.recoveryEntryRef.wipeSecrets()
+        if (root.healthRecoveryEntryRef)
+            root.healthRecoveryEntryRef.wipeSecrets()
+        if (root.sessionsRecoveryEntryRef)
+            root.sessionsRecoveryEntryRef.wipeSecrets()
+        if (root.plainVerifyRecoveryEntryRef)
+            root.plainVerifyRecoveryEntryRef.wipeSecrets()
         if (root.deactivateRef)
             root.deactivateRef.wipe()
     }
@@ -2033,6 +2039,9 @@ Item {
     property var crossSigningRef: null
     property var roomKeyExportRef: null
     property var recoveryEntryRef: null
+    property var healthRecoveryEntryRef: null
+    property var sessionsRecoveryEntryRef: null
+    property var plainVerifyRecoveryEntryRef: null
     property var deactivateRef: null
 
     readonly property bool navNarrow: root.width < 720
@@ -11290,6 +11299,8 @@ Item {
                                     visible: false
                                     fieldObjectName: "healthRecoveryField"
                                     buttonText: qsTr("Use recovery key")
+                                    Component.onCompleted: root.healthRecoveryEntryRef = healthRecoveryEntry
+                                    Component.onDestruction: root.healthRecoveryEntryRef = null
                                 }
                                 Label {
                                     font.pixelSize: AppTheme.textBody
@@ -11987,6 +11998,8 @@ Item {
                                     Layout.fillWidth: true
                                     fieldObjectName: "sessionsRecoveryField"
                                     buttonText: qsTr("Use recovery key")
+                                    Component.onCompleted: root.sessionsRecoveryEntryRef = sessionsRecoveryEntry
+                                    Component.onDestruction: root.sessionsRecoveryEntryRef = null
                                 }
                             }
                         }
@@ -12492,6 +12505,8 @@ Item {
                                     visible: false
                                     fieldObjectName: "plainVerifyRecoveryField"
                                     buttonText: qsTr("Use recovery key")
+                                    Component.onCompleted: root.plainVerifyRecoveryEntryRef = plainVerifyRecoveryEntry
+                                    Component.onDestruction: root.plainVerifyRecoveryEntryRef = null
                                 }
 
                                 Pane {
