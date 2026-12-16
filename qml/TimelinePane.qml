@@ -5952,13 +5952,15 @@ Rectangle {
                         restoreHoldsGate = true
                         presentationReady = false
                         restoreHoldGuard.restart()
-                        pane.pagination.restoreConversation(
-                            pane.roomId, app.settings.conversationReturnMode)
+                        if (!pane.timeline.pendingReload)
+                            pane.pagination.restoreConversation(
+                                pane.roomId, app.settings.conversationReturnMode)
                     }
                     if (!restoreHoldsGate)
                         scrollToEndTimer.restart()
                     presentationComponentReady = true
-                    maybeFillViewport()
+                    if (!pane.timeline.pendingReload)
+                        maybeFillViewport()
                     if (pane.roomId !== "" && count > 0)
                         presentationGuard.restart()
                     recomputePresentationReady()
@@ -5973,7 +5975,8 @@ Rectangle {
                     onTriggered: {
                         if (timeline.resetEpoch !== timeline.resetRestoreEpoch
                                 || timeline.navigationEpoch
-                                        !== timeline.resetRestoreReaderEpoch)
+                                        !== timeline.resetRestoreReaderEpoch
+                                || (pane.timeline && pane.timeline.pendingReload))
                             return
                         pane.pagination.restoreConversation(
                             pane.roomId,
@@ -5984,7 +5987,10 @@ Rectangle {
                     id: resetFillTimer
                     interval: 0
                     repeat: false
-                    onTriggered: timeline.maybeFillViewport()
+                    onTriggered: {
+                        if (!(pane.timeline && pane.timeline.pendingReload))
+                            timeline.maybeFillViewport()
+                    }
                 }
                 Connections {
                     target: pane.timeline

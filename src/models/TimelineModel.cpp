@@ -13,8 +13,10 @@
 #include <QCoreApplication>
 #include <QColor>
 #include <QCryptographicHash>
+#include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSet>
+#include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
 
@@ -774,9 +776,66 @@ void TimelineModel::setRoomId(const QString &roomId)
         Q_EMIT threadFilterRootIdChanged();
         Q_EMIT threadPresentationChanged();
     }
-    reload();
+    if (m_deferReloads && !roomId.isEmpty()) {
+        cancelPendingReload();
+        const quint64 serial = ++m_nextReloadSerial;
+        m_pendingReloadSerial = serial;
+        Q_EMIT pendingReloadChanged();
+        if (!m_events.isEmpty())
+            resetEvents({});
+        schedulePendingReload(serial);
+    } else {
+        reload();
+    }
     refreshTypingText();
     Q_EMIT paginationChanged();
+}
+
+void TimelineModel::setDeferReloads(bool on)
+{
+    m_deferReloads = on;
+    if (!on && pendingReload())
+        applyPendingReload();
+}
+
+void TimelineModel::setReloadWindow(QQuickWindow *window)
+{
+    m_reloadWindow = window;
+}
+
+void TimelineModel::schedulePendingReload(quint64 serial)
+{
+    const auto apply = [this, serial] {
+        if (m_pendingReloadSerial == serial)
+            applyPendingReload();
+    };
+    if (QQuickWindow *window = m_reloadWindow) {
+        if (window->isVisible()) {
+            QObject::disconnect(m_reloadFrameConnection);
+            m_reloadFrameConnection = connect(window, &QQuickWindow::frameSwapped,
+                                              this, apply);
+            QTimer::singleShot(250, this, apply);
+            return;
+        }
+    }
+    QTimer::singleShot(0, this, apply);
+}
+
+void TimelineModel::applyPendingReload()
+{
+    const QString roomId = m_roomId;
+    reload();
+    Q_EMIT deferredReloadApplied(roomId);
+}
+
+void TimelineModel::cancelPendingReload()
+{
+    QObject::disconnect(m_reloadFrameConnection);
+    m_reloadFrameConnection = {};
+    if (m_pendingReloadSerial == 0)
+        return;
+    m_pendingReloadSerial = 0;
+    Q_EMIT pendingReloadChanged();
 }
 
 void TimelineModel::setThreadRepliesInline(bool on)
@@ -4606,12 +4665,10 @@ void TimelineModel::clearRenderedHtml()
     m_htmlMemberDeps.clear();
 }
 
-void TimelineModel::reload()
+void TimelineModel::resetEvents(QList<TimelineEvent> events)
 {
     beginResetModel();
-    m_events = (m_client && !m_roomId.isEmpty())
-                   ? m_client->timeline(m_roomId)
-                   : QList<TimelineEvent>{};
+    m_events = std::move(events);
     invalidateRowIndex();
     invalidateReceiptIndex();
     clearRenderedHtml();
@@ -4621,6 +4678,14 @@ void TimelineModel::reload()
     forgetImageGridAnnouncements();
     endResetModel();
     Q_EMIT countChanged();
+}
+
+void TimelineModel::reload()
+{
+    cancelPendingReload();
+    resetEvents((m_client && !m_roomId.isEmpty())
+                    ? m_client->timeline(m_roomId)
+                    : QList<TimelineEvent>{});
 }
 
 void TimelineModel::noteSenderProfile(const TimelineEvent &event)

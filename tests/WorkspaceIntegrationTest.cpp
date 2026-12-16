@@ -762,6 +762,47 @@ private Q_SLOTS:
         QCoreApplication::processEvents();
     }
 
+    void roomSwitchDefersTimelineReloadUntilAfterTheFrame()
+    {
+        QVERIFY(startMock());
+        m_app->registerMainWindow(m_window);
+        const QString target =
+            m_app->currentRoomId() == kGeneral ? kDevs : kGeneral;
+        m_app->setCurrentRoomId(target);
+        ConversationPane *pane = m_app->focusedPane();
+        QVERIFY(pane);
+        QCOMPARE(pane->roomId(), target);
+        QCOMPARE(pane->timeline()->roomId(), target);
+        QVERIFY(pane->timeline()->pendingReload());
+        QCOMPARE(pane->timeline()->rowCount(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(pane->timeline()->rowCount() > 0
+                                     && !pane->timeline()->pendingReload(),
+                                 3000);
+    }
+
+    void settingsCloseDefersTimelineReloadUntilAfterTheFrame()
+    {
+        QVERIFY(startMock());
+        const QString target =
+            m_app->currentRoomId() == kGeneral ? kDevs : kGeneral;
+        m_app->setCurrentRoomId(target);
+        ConversationPane *pane = m_app->focusedPane();
+        QVERIFY(pane);
+        QTRY_VERIFY_WITH_TIMEOUT(pane->timeline()->rowCount() > 0, 3000);
+        m_app->registerMainWindow(m_window);
+        m_app->showSettings();
+        QVERIFY(!pane->isVisible());
+        QTRY_COMPARE(pane->timeline()->rowCount(), 0);
+        QVERIFY(m_app->showMain());
+        QVERIFY(pane->isVisible());
+        QCOMPARE(pane->timeline()->roomId(), target);
+        QVERIFY(pane->timeline()->pendingReload());
+        QCOMPARE(pane->timeline()->rowCount(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(pane->timeline()->rowCount() > 0
+                                     && !pane->timeline()->pendingReload(),
+                                 3000);
+    }
+
 private:
     MockMatrixClient *mock() const
     {
