@@ -1010,6 +1010,7 @@ impl RustClient {
         register_terminal_delivery(&command_events);
         let serial = labs::next_handle_serial();
         let sticky = Arc::new(Mutex::new(sticky::StickyStore::new(serial)));
+        let call_media_capable = Arc::new(std::sync::atomic::AtomicBool::new(false));
         Ok(Self {
             store_path,
             serial,
@@ -1037,10 +1038,13 @@ impl RustClient {
             adopted_reset_generation: Arc::new(AtomicU64::new(0)),
             sync_mode: Arc::new(Mutex::new(SyncMode::Stopped)),
             runtime: Arc::new(runtime),
-            timelines: Arc::new(timeline::TimelineRegistry::new(events)),
+            timelines: {
+                let registry = timeline::TimelineRegistry::new(events);
+                registry.set_call_media_capable(Arc::clone(&call_media_capable));
+                Arc::new(registry)
+            },
             dm_creates: Arc::new(rooms::DmCreateRegistry::default()),
-            call_media_capable: Arc::new(
-                std::sync::atomic::AtomicBool::new(false)),
+            call_media_capable,
             room_list_service: Arc::new(Mutex::new(None)),
             room_list_entries: Arc::new(Mutex::new(None)),
             active_room_subscription: Arc::new(Mutex::new(Default::default())),

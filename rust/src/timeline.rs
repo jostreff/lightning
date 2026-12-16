@@ -872,6 +872,7 @@ pub struct TimelineRegistry {
     unthreaded_receipts: AtomicBool,
     stable_poll_tallies: Mutex<HashMap<String, crate::stablepoll::Tally>>,
     poll_reconcile_gen: Mutex<Option<u64>>,
+    call_media_capable: Mutex<Arc<AtomicBool>>,
 }
 
 #[derive(Clone, Copy)]
@@ -945,7 +946,21 @@ impl TimelineRegistry {
             unthreaded_receipts: AtomicBool::new(false),
             stable_poll_tallies: Mutex::new(HashMap::new()),
             poll_reconcile_gen: Mutex::new(None),
+            call_media_capable: Mutex::new(Arc::new(AtomicBool::new(false))),
         }
+    }
+
+    pub fn set_call_media_capable(&self, capable: Arc<AtomicBool>) {
+        if let Ok(mut slot) = self.call_media_capable.lock() {
+            *slot = capable;
+        }
+    }
+
+    fn call_media_capable(&self) -> Arc<AtomicBool> {
+        self.call_media_capable
+            .lock()
+            .map(|slot| Arc::clone(&*slot))
+            .unwrap_or_else(|_| Arc::new(AtomicBool::new(false)))
     }
 
     fn request_hidden_reply_refresh(&self, room_id: &str, root: &str) {
@@ -4875,6 +4890,45 @@ async fn heal_open_room_hole(
     }
 }
 
+/// Sync handlers never see an invite undecryptable at sync time; C++ dedups.
+fn emit_late_call_invites<'a>(
+    events: &EventQueue,
+    registry: &TimelineRegistry,
+    room_id: &str,
+    lifecycle: u64,
+    items: impl IntoIterator<Item = &'a Arc<TimelineItem>>,
+) {
+    let capable = registry.call_media_capable();
+    for item in items {
+        let Some(event) = item.as_event() else { continue };
+        if !matches!(event.content(), TimelineItemContent::CallInvite) {
+            continue;
+        }
+        if !crate::calls::is_fresh(event.timestamp()) {
+            continue;
+        }
+        let Some(event_id) = event.event_id() else { continue };
+        let Some(raw) = event.original_json() else { continue };
+        let Ok(value) = raw.deserialize_as::<serde_json::Value>() else { continue };
+        if value.get("type").and_then(|value| value.as_str()) != Some("m.call.invite") {
+            continue;
+        }
+        let Some(content) = value.get("content") else { continue };
+        if let Some(payload) = crate::calls::invite_payload_from_content(
+            content,
+            room_id,
+            event_id.as_str(),
+            event.sender().as_str(),
+            event.is_own(),
+            u64::from(event.timestamp().get()),
+            lifecycle,
+            &capable,
+        ) {
+            enqueue(events, payload);
+        }
+    }
+}
+
 async fn open_room_task(
     registry: Arc<TimelineRegistry>,
     client: Client,
@@ -5100,6 +5154,7 @@ send queue owes nothing for them: {in_flight:?}"
             "trim_shrunk": trim_report.map(|(_, shrunk)| shrunk),
         }),
     );
+    emit_late_call_invites(&events, &registry, &room_id, lifecycle, items.iter());
     let poll_view = StablePollRepaint {
         room: &room, registry: &registry, events: &events, room_id: &room_id,
         room_gen, lifecycle, own_user: &own_user, thread_root: None,
@@ -5199,6 +5254,12 @@ send queue owes nothing for them: {in_flight:?}"
                         |item| crate::push_verdict::item_facts(item),
                     );
                     enqueue(&events, value);
+                    let arrival = !matches!(&diff, VectorDiff::Set { .. });
+                    if decrypted || arrival {
+                        emit_late_call_invites(
+                            &events, &registry, &room_id, lifecycle, changed.iter(),
+                        );
+                    }
                 }
                 if !polls_seen.is_empty() {
                     poll_view.refresh(&mut stable_polls, &polls_seen, &tail).await;
@@ -13868,6 +13929,92 @@ mod thread_utd_tests {
             row["thread_root_id"], ROOT,
             "the live timeline row must name the thread it belongs to"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_timeline_call_invite_replays_its_sync_payload() {
+        use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
+        use matrix_sdk::ruma::serde::Raw;
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use matrix_sdk_base::RequestedRequiredStates;
+        use std::sync::{atomic::AtomicBool, Arc, Mutex};
+        use std::time::{Duration, Instant};
+
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let room_id = matrix_sdk::ruma::room_id!("!lateinvite:localhost");
+        let now = u64::from(matrix_sdk::ruma::MilliSecondsSinceUnixEpoch::now().get());
+        let invite = |id: &str, ts: u64, call_id: &str|
+            -> Raw<matrix_sdk::ruma::events::AnySyncTimelineEvent> {
+            Raw::from_json_string(json!({
+                "type": "m.call.invite",
+                "event_id": id,
+                "sender": "@alice:localhost",
+                "origin_server_ts": ts,
+                "content": {
+                    "call_id": call_id,
+                    "party_id": "party-1",
+                    "lifetime": 120_000,
+                    "version": "1",
+                    "offer": { "type": "offer", "sdp": "v=0\r\nm=audio 9 UDP\r\n" }
+                }
+            }).to_string()).unwrap()
+        };
+        let mut response = v5::Response::new("pos-1".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.timeline = vec![
+            invite("$stale:localhost", now - 3_600_000, "stale-call"),
+            invite("$fresh:localhost", now, "fresh-call"),
+        ];
+        response.rooms.insert(room_id.to_owned(), entry);
+        client
+            .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+            .await
+            .expect("sync processed");
+
+        let room = client.get_room(room_id).expect("room known");
+        let timeline = super::lightning_timeline_builder(&room)
+            .with_focus(matrix_sdk_ui::timeline::TimelineFocus::Live {
+                hide_threaded_events: true,
+            })
+            .build()
+            .await
+            .expect("timeline");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let items = loop {
+            let items = timeline.items().await;
+            if items.iter().any(|item| {
+                item.as_event().is_some_and(|event| {
+                    matches!(event.content(), super::TimelineItemContent::CallInvite)
+                        && event.event_id().is_some_and(|id| id.as_str() == "$fresh:localhost")
+                })
+            }) {
+                break items;
+            }
+            assert!(Instant::now() < deadline, "the fresh invite never reached the timeline");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+
+        let events: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let registry = TimelineRegistry::new(Arc::clone(&events));
+        registry.set_call_media_capable(Arc::new(AtomicBool::new(true)));
+        super::emit_late_call_invites(&events, &registry, room_id.as_str(), 3, items.iter());
+
+        let queued: Vec<serde_json::Value> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|raw| serde_json::from_str(raw).expect("queued JSON"))
+            .collect();
+        assert_eq!(queued.len(), 1, "only the fresh invite replays: {queued:?}");
+        assert_eq!(queued[0]["type"], json!("call_invite"));
+        assert_eq!(queued[0]["call_id"], json!("fresh-call"));
+        assert_eq!(queued[0]["party_id"], json!("party-1"));
+        assert_eq!(queued[0]["sender"], json!("@alice:localhost"));
+        assert_eq!(queued[0]["event_id"], json!("$fresh:localhost"));
+        assert_eq!(queued[0]["lifecycle"], json!(3));
+        assert_eq!(queued[0]["offer_sdp"], json!("v=0\r\nm=audio 9 UDP"));
     }
 }
 
