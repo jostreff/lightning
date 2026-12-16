@@ -1044,21 +1044,21 @@ Item {
         root.emojiAutoConverting = true
         var pos = pane.composer.maybeAutoConvertShortcodeBeforeCursor(
             editor.cursorPosition)
-        if (pos >= 0)
+        if (pos >= 0 && editor !== richInput)
             editor.cursorPosition = pos
         root.emojiAutoConverting = false
-        if (pos >= 0 && candidate) {
+        if (pos >= 0 && candidate && editor === richInput) {
             var nowText = editor.getText(0, editor.length)
-            var emojiEnd = editor.cursorPosition
-            if (emojiEnd > candidate.start
-                    && nowText.charAt(emojiEnd - 1) === ' ')
-                emojiEnd--
+            var spaceAt = nowText.indexOf(' ', candidate.start)
+            var emojiEnd = spaceAt >= 0 ? spaceAt : nowText.length
             var emoji = nowText.substring(candidate.start, emojiEnd)
-            if (emoji.length > 0)
+            if (emoji.length > 0) {
+                editor.cursorPosition = emojiEnd + 1
                 root.richEmojiUndo = {
                     start: candidate.start, emoji: emoji,
                     original: candidate.original, cursor: editor.cursorPosition
                 }
+            }
         }
     }
     function _isUndoKey(event) {
@@ -3514,7 +3514,6 @@ Item {
                                     var undone = pane.composer.undoShortcodeAutoConvert(
                                         richInput.cursorPosition)
                                     if (undone >= 0) {
-                                        richInput.cursorPosition = undone
                                         event.accepted = true
                                         return
                                     }

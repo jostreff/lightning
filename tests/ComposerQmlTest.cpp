@@ -4577,6 +4577,36 @@ private slots:
         QCOMPARE(richText(), QStringLiteral(":+1:"));
     }
 
+    void backspaceRevertsARichMidTextShortcodeConversion()
+    {
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *settings = m_controller->findChild<SettingsManager *>();
+        ModeScope scope{ settings, settings->composerMode(), m_controller->composer() };
+        auto *editor = editorFor(QStringLiteral("rich"));
+        QVERIFY(editor);
+        auto *document = editor->property("textDocument")
+                             .value<QQuickTextDocument *>();
+        QVERIFY(document && document->textDocument());
+        document->textDocument()->setPlainText(
+            QStringLiteral("bold :+1: following"));
+        QTextCursor cursor(document->textDocument());
+        cursor.setPosition(0);
+        cursor.setPosition(4, QTextCursor::KeepAnchor);
+        QTextCharFormat bold;
+        bold.setFontWeight(QFont::Bold);
+        cursor.mergeCharFormat(bold);
+        editor->setProperty("cursorPosition", 9);
+        QTRY_COMPARE(editor->property("cursorPosition").toInt(), 9);
+        QTest::keyClick(m_window, Qt::Key_Space);
+        QTRY_COMPARE(editorText(editor, QStringLiteral("rich")).trimmed(),
+                     QStringLiteral("bold 👍  following"));
+        QTest::keyClick(m_window, Qt::Key_Backspace);
+        QTRY_COMPARE(editorText(editor, QStringLiteral("rich")),
+                     QStringLiteral("bold :+1:  following"));
+        QTRY_COMPARE(m_controller->composer()->text().trimmed(),
+                     QStringLiteral("**bold** :+1:  following"));
+    }
+
     void ctrlZRevertsARichShortcodeAutoConversion()
     {
         m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
