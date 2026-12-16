@@ -441,8 +441,10 @@ Popup {
                     root.activityFeed.entryFor(card.modelData)
                 liveState: card.activity.liveState
                 mentionCount: card.activity.mentionCount
+                unreadRooms: card.activity.unreadRooms
                 mentionsLowerBound: card.activity.mentionsLowerBound
                 activityDot: card.activity.hasUnread
+                retainedUnreadRooms: card.activity.retainedUnreadRooms
                 retainedMentionCount: card.activity.retainedMentionCount
                 retainedHasUnread: card.activity.retainedHasUnread
                 retainedMentionsLowerBound: card.activity.retainedMentionsLowerBound

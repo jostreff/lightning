@@ -926,6 +926,49 @@ Window {
         restore.evaluate();
     }
 
+    void anUnreadOnlyBackgroundAccountShowsItsUnreadRoomCount()
+    {
+        lightning::accounts::setRustBridgeApiForTest(&m_bridge);
+        auto *controller = labsqml::makeController(true, { kAlice, kBob });
+        controller->switchToAccount(kAlice);
+        QTRY_VERIFY(!controller->accountSwitching());
+        controller->settings()->setLabsConcurrentAccounts(true);
+        QTRY_VERIFY(controller->liveAccountsActive());
+        AccountActivityModel *activity = controller->accountActivity();
+        QVERIFY(activity);
+
+        auto s = makeSurfaces(controller);
+        QVERIFY(s);
+        openMenu(*s, 2);
+        if (QTest::currentTestFailed())
+            return;
+        auto *menu = s->find(QStringLiteral("menu"));
+        QVERIFY(menu);
+
+        AccountActivityModel::Summary retained;
+        retained.unreadRooms = 2;
+        activity->setRetainedSummary(kBob, retained);
+        QTRY_VERIFY(s->badgeOf(kBob) && s->badgeOf(kBob)->isVisible());
+        QCOMPARE(s->badgeOf(kBob)->property("text").toString(),
+                 QStringLiteral("2"));
+        QVERIFY(!s->badgeOf(kBob)->property("dotOnly").toBool());
+        QVERIFY(!s->badgeOf(kBob)->property("mention").toBool());
+
+        activity->setLiveState(kBob, AccountActivityModel::Running);
+        AccountActivityModel::Summary live;
+        live.unreadRooms = 3;
+        QVERIFY(activity->setSummary(kBob, kEpoch, live));
+        QTRY_COMPARE(s->badgeOf(kBob)->property("text").toString(),
+                     QStringLiteral("3"));
+        QCOMPARE(s->card(kBob)->property("unreadRooms").toInt(), 3);
+
+        QVERIFY(activity->setSummary(kBob, kEpoch, AccountActivityModel::Summary{}));
+        QTRY_VERIFY(s->badgeOf(kBob) && !s->badgeOf(kBob)->isVisible());
+
+        QMetaObject::invokeMethod(menu, "close");
+        QTRY_VERIFY(!menu->property("visible").toBool());
+    }
+
     void aSwitchedAwayAccountKeepsItsLastKnownBadge()
     {
         lightning::accounts::setRustBridgeApiForTest(&m_bridge);
@@ -1124,7 +1167,10 @@ Window {
         carol.unreadRooms = 4;
         QVERIFY(activity->setSummary(kCarol, kEpoch, carol));
         QTRY_VERIFY(s->badgeOf(kCarol) && s->badgeOf(kCarol)->isVisible());
-        QVERIFY(s->badgeOf(kCarol)->property("dotOnly").toBool());
+        QCOMPARE(s->badgeOf(kCarol)->property("text").toString(),
+                 QStringLiteral("4"));
+        QVERIFY(!s->badgeOf(kCarol)->property("dotOnly").toBool());
+        QVERIFY(!s->badgeOf(kCarol)->property("mention").toBool());
 
         activity->setLiveState(kAlice, AccountActivityModel::Running);
         AccountActivityModel::Summary alice;
@@ -1175,7 +1221,8 @@ Window {
         auto *entryBadge = findItem(entry, QStringLiteral("quickSwitcherAccountBadge"));
         QVERIFY(entryBadge);
         QTRY_VERIFY(entryBadge->isVisible());
-        QVERIFY(entryBadge->property("dotOnly").toBool());
+        QCOMPARE(entryBadge->property("text").toString(), QStringLiteral("4"));
+        QVERIFY(!entryBadge->property("dotOnly").toBool());
 
         const QPointer<QQuickItem> entryBefore = entry;
         auto *commandList = switcher->findChild<QQuickItem *>(

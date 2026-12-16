@@ -397,12 +397,12 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
 <context>
     <name>AccountActivityBadge</name>
     <message>
-        <location filename="../qml/AccountActivityBadge.qml" line="+36"/>
+        <location filename="../qml/AccountActivityBadge.qml" line="+42"/>
         <source>%1+</source>
         <translation>%1+</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>Active</source>
         <translation>Aktif</translation>
     </message>
@@ -468,6 +468,13 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <source>%n mention(s)</source>
         <translation>
             <numerusform>%n sebutan</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n unread room(s)</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
         </translation>
     </message>
     <message>
@@ -598,7 +605,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Akun</translation>
     </message>
     <message>
-        <location line="+171"/>
+        <location line="+173"/>
         <source>Encryption ready. Open Security and Recovery.</source>
         <translation>Enkripsi siap. Buka Keamanan dan Pemulihan.</translation>
     </message>
@@ -624,12 +631,12 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Ubah status…</translation>
     </message>
     <message>
-        <location line="-359"/>
+        <location line="-361"/>
         <source>Choose an account to open this link.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+155"/>
+        <location line="+157"/>
         <source>Encrypted</source>
         <translation>Terenkripsi</translation>
     </message>
@@ -14053,7 +14060,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
 <context>
     <name>IdentityCard</name>
     <message>
-        <location filename="../qml/IdentityCard.qml" line="+57"/>
+        <location filename="../qml/IdentityCard.qml" line="+59"/>
         <source>Active account, %1, %2</source>
         <translation>Akun aktif, %1, %2</translation>
     </message>
@@ -14078,7 +14085,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Enkripsi perlu perhatian</translation>
     </message>
     <message>
-        <location line="+221"/>
+        <location line="+223"/>
         <source>Remove account %1</source>
         <translation>Hapus akun %1</translation>
     </message>
@@ -24763,7 +24770,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         </translation>
     </message>
     <message>
-        <location line="+271"/>
+        <location line="+273"/>
         <source>navigate</source>
         <translation>navigasi</translation>
     </message>

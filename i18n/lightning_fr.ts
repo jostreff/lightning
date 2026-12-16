@@ -398,12 +398,12 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
 <context>
     <name>AccountActivityBadge</name>
     <message>
-        <location filename="../qml/AccountActivityBadge.qml" line="+36"/>
+        <location filename="../qml/AccountActivityBadge.qml" line="+42"/>
         <source>%1+</source>
         <translation>%1+</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>Active</source>
         <translation>Actif</translation>
     </message>
@@ -471,6 +471,14 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
         <translation>
             <numerusform>%n mention</numerusform>
             <numerusform>%n mentions</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n unread room(s)</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
         </translation>
     </message>
     <message>
@@ -601,7 +609,7 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
         <translation>Comptes</translation>
     </message>
     <message>
-        <location line="+171"/>
+        <location line="+173"/>
         <source>Encryption ready. Open Security and Recovery.</source>
         <translation>Chiffrement prêt. Ouvrez Sécurité et récupération.</translation>
     </message>
@@ -627,12 +635,12 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
         <translation>Modifier le statut…</translation>
     </message>
     <message>
-        <location line="-359"/>
+        <location line="-361"/>
         <source>Choose an account to open this link.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+155"/>
+        <location line="+157"/>
         <source>Encrypted</source>
         <translation>Chiffré</translation>
     </message>
@@ -14105,7 +14113,7 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
 <context>
     <name>IdentityCard</name>
     <message>
-        <location filename="../qml/IdentityCard.qml" line="+57"/>
+        <location filename="../qml/IdentityCard.qml" line="+59"/>
         <source>Active account, %1, %2</source>
         <translation>Compte actif, %1, %2</translation>
     </message>
@@ -14130,7 +14138,7 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation>Le chiffrement demande votre attention</translation>
     </message>
     <message>
-        <location line="+221"/>
+        <location line="+223"/>
         <source>Remove account %1</source>
         <translation>Supprimer le compte %1</translation>
     </message>
@@ -24862,7 +24870,7 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         </translation>
     </message>
     <message>
-        <location line="+271"/>
+        <location line="+273"/>
         <source>navigate</source>
         <translation>naviguer</translation>
     </message>
