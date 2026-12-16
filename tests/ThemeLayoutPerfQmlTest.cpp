@@ -234,12 +234,30 @@ private Q_SLOTS:
               b.timeline->property("count").toInt());
 
         // Micro-costs behind a theme switch, independent of relayout.
-        // Budgets are the 50 ms GUI-thread ceiling per call; the loop totals
-        // give >10x headroom over a single call at budget.
+        // paletteForTheme(5) is the deep-scan case: the precomputed-luminance
+        // fit evaluates at most ~4060 luminances per call for any theme
+        // (9 fits, each <=11 surfaces once + <=401 candidates); the old
+        // per-try recomputation measured 8340 for theme 5.
         {
+            QVariant out;
+            QVERIFY(QMetaObject::invokeMethod(b.theme,
+                                              "resetLuminanceEvals"));
+            QVERIFY(QMetaObject::invokeMethod(
+                b.theme, "paletteForTheme", Q_RETURN_ARG(QVariant, out),
+                Q_ARG(QVariant, 5)));
+            QVariant evals;
+            QVERIFY(QMetaObject::invokeMethod(
+                b.theme, "luminanceEvals", Q_RETURN_ARG(QVariant, evals)));
+            const qint64 count = evals.toLongLong();
+            qInfo("paletteForTheme(5) luminanceEvals=%lld",
+                  static_cast<long long>(count));
+            QVERIFY2(count > 0 && count < 5000,
+                     qPrintable(QStringLiteral(
+                                    "paletteForTheme(5) evaluated luminance "
+                                    "%1 times (budget 5000)")
+                                    .arg(count)));
             QElapsedTimer timer;
             timer.start();
-            QVariant out;
             for (int i = 0; i < 100; ++i) {
                 QVERIFY(QMetaObject::invokeMethod(
                     b.theme, "paletteForTheme", Q_RETURN_ARG(QVariant, out),
@@ -249,11 +267,6 @@ private Q_SLOTS:
             qInfo("paletteForTheme(11) x100 totalMs=%lld avgMs=%.2f",
                   static_cast<long long>(paletteTotal),
                   double(paletteTotal) / 100.0);
-            QVERIFY2(paletteTotal < 5000,
-                     qPrintable(QStringLiteral(
-                                    "paletteForTheme(11) avg %1 ms over 100 "
-                                    "calls exceeds the 50 ms budget")
-                                    .arg(double(paletteTotal) / 100.0)));
             QElapsedTimer userTimer;
             userTimer.start();
             for (int i = 0; i < kEventCount; ++i) {

@@ -85,7 +85,11 @@ QtObject {
         var lb = relativeLuminance(_asColor(b))
         return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
     }
+    property var _lumEvals: ({ count: 0 })
+    function resetLuminanceEvals() { _lumEvals.count = 0 }
+    function luminanceEvals() { return _lumEvals.count }
     function relativeLuminance(c) {
+        _lumEvals.count++
         function lin(v) {
             return v <= 0.03928 ? v / 12.92
                                 : Math.pow((v + 0.055) / 1.055, 2.4)
