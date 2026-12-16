@@ -882,6 +882,7 @@ struct RustClient {
     document_events: document_events::DocumentEvents<document_events::WorkerSink>,
     events: Arc<Mutex<VecDeque<String>>>,
     sync_task: Mutex<Option<SyncTask>>,
+    sync_start_generation: Arc<std::sync::atomic::AtomicU64>,
     sync_mode: Arc<Mutex<SyncMode>>,
     runtime: Arc<tokio::runtime::Runtime>,
     timelines: Arc<timeline::TimelineRegistry>,
@@ -1032,6 +1033,7 @@ impl RustClient {
             document_events: Default::default(),
             events: Arc::clone(&events),
             sync_task: Mutex::new(None),
+            sync_start_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             sync_mode: Arc::new(Mutex::new(SyncMode::Stopped)),
             runtime: Arc::new(runtime),
             timelines: Arc::new(timeline::TimelineRegistry::new(events)),
@@ -3444,6 +3446,7 @@ pub unsafe extern "C" fn mx_rust_start_sync(ptr: *mut c_void) {
             return;
         };
 
+        bridge.sync_start_generation.fetch_add(1, Ordering::SeqCst);
         bridge.reap_finished_sync();
         let mut task_slot = match bridge.sync_task.lock() {
             Ok(g) => g,
@@ -15994,6 +15997,13 @@ pub unsafe extern "C" fn mx_rust_bg_promote(ptr: *mut c_void) -> *mut c_char {
             .ok_or_else(|| "the background handle has no signed-in user".to_owned())?;
         let device_id = client.device_id().map(|device| device.to_string()).unwrap_or_default();
         bridge.stop_sync_and_wait();
+        let snapshot_rooms: Vec<_> = client
+            .rooms()
+            .into_iter()
+            .filter(|room| {
+                !matches!(room.state(), RoomState::Left | RoomState::Banned)
+            })
+            .collect();
         bridge.identities.clear(&bridge.events);
         {
             let mut jobs = bridge.index_jobs.lock()
@@ -16034,6 +16044,29 @@ pub unsafe extern "C" fn mx_rust_bg_promote(ptr: *mut c_void) -> *mut c_char {
             "handle_profile": bg.handle_profile(),
             "trust_snapshot": trust_snapshot(bridge, true),
         }));
+        // The adopted handle already knows its rooms; publish them now so the
+        // foreground need not wait for a fresh sync to open one.
+        let snapshot_generation =
+            bridge.sync_start_generation.load(Ordering::SeqCst);
+        if !snapshot_rooms.is_empty() {
+            let events = Arc::clone(&bridge.events);
+            let sync_starts = Arc::clone(&bridge.sync_start_generation);
+            bridge.spawn_room_action(async move {
+                let mut rooms = Vec::with_capacity(snapshot_rooms.len());
+                for room in &snapshot_rooms {
+                    rooms.push(room_payload(room).await);
+                }
+                if let Ok(serialized) = serde_json::to_string(
+                    &json!({ "type": "room_list_reset", "rooms": rooms }),
+                ) {
+                    if let Ok(mut queue) = events.lock() {
+                        if sync_starts.load(Ordering::SeqCst) == snapshot_generation {
+                            queue.push_back(serialized);
+                        }
+                    }
+                }
+            });
+        }
         Ok(String::new())
     })
 }
@@ -34090,6 +34123,117 @@ mod labs_tests {
             let report = retire(background);
             assert!(report.starts_with("store_closed=true "), "{report}");
             assert_eq!(storeclose::any_held_path(&store.0), 0);
+        }
+        labs::disable_for_test();
+    }
+
+    fn serve_with_one_room() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("addr");
+        std::thread::spawn(move || {
+            static BATCH: AtomicUsize = AtomicUsize::new(0);
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 8192];
+                    let read = stream.read(&mut buf).unwrap_or(0);
+                    let request = String::from_utf8_lossy(&buf[..read]).into_owned();
+                    let line = request.lines().next().unwrap_or("");
+                    let target = line.split_whitespace().nth(1).unwrap_or("");
+                    let path = target.split('?').next().unwrap_or("");
+                    let (status, body) = if path.starts_with("/_matrix/client/versions") {
+                        ("200 OK", r#"{"versions":["v1.1","v1.11"],"unstable_features":{}}"#.to_owned())
+                    } else if path == "/_matrix/client/v3/sync" {
+                        let n = BATCH.fetch_add(1, Ordering::SeqCst);
+                        if n == 0 {
+                            ("200 OK", r#"{"next_batch":"b1","rooms":{"join":{"!warm:localhost":{
+                                "state":{"events":[
+                                    {"type":"m.room.create","sender":"@labs:localhost","event_id":"$create:localhost","origin_server_ts":1,"content":{"creator":"@labs:localhost"}},
+                                    {"type":"m.room.member","sender":"@labs:localhost","state_key":"@labs:localhost","event_id":"$join:localhost","origin_server_ts":2,"content":{"membership":"join"}}
+                                ]},
+                                "timeline":{"events":[],"prev_batch":"t1","limited":false},
+                                "summary":{},"unread_notifications":{}
+                            }}}}"#.to_owned())
+                        } else {
+                            ("200 OK", format!(r#"{{"next_batch":"b{n}"}}"#))
+                        }
+                    } else {
+                        ("404 Not Found",
+                         r#"{"errcode":"M_UNRECOGNIZED","error":"test"}"#.to_owned())
+                    };
+                    let response = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+                         Connection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.flush();
+                });
+            }
+        });
+        format!("http://{}:{}", addr.ip(), addr.port())
+    }
+
+    #[test]
+    fn promotion_publishes_the_known_rooms_without_a_new_sync() {
+        let _labs = labs_on();
+        let homeserver = serve_with_one_room();
+        let store = StoreDir::new("promote-rooms");
+        unsafe {
+            let foreground = super::mx_rust_create(store.c().as_ptr());
+            restore(foreground, &homeserver);
+            let mut fg_seen = Vec::new();
+            wait_for(foreground, &mut fg_seen, "foreground login_ok", |v| {
+                v["type"] == "login_ok"
+            });
+            let report = retire(foreground);
+            assert!(report.starts_with("store_closed=true "), "{report}");
+
+            let background =
+                super::mx_rust_create_background(store.c().as_ptr(), profile(USER, DEVICE).as_ptr());
+            assert!(!background.is_null());
+            restore(background, &homeserver);
+            let mut seen = Vec::new();
+            wait_for(background, &mut seen, "background login_ok", |v| {
+                v["type"] == "login_ok"
+            });
+            super::mx_rust_start_sync(background);
+            let room_id = matrix_sdk::ruma::RoomId::parse("!warm:localhost").expect("room id");
+            let bridge = super::bridge(background).expect("background bridge");
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                let known = bridge
+                    .client
+                    .lock()
+                    .expect("client slot")
+                    .as_ref()
+                    .is_some_and(|client| client.get_room(&room_id).is_some());
+                if known {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "background sync never learned the room: {seen:?}"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+
+            assert_eq!(take(super::mx_rust_bg_promote(background)), "");
+            let mut promoted = Vec::new();
+            let snapshot = wait_for(
+                background,
+                &mut promoted,
+                "promoted room_list_reset",
+                |v| {
+                    v["type"] == "room_list_reset"
+                        && v["rooms"].as_array().is_some_and(|rooms| {
+                            rooms.iter().any(|room| room["id"] == "!warm:localhost")
+                        })
+                },
+            );
+            assert_eq!(snapshot["type"], "room_list_reset");
+            let report = retire(background);
+            assert!(report.starts_with("store_closed=true "), "{report}");
         }
         labs::disable_for_test();
     }
