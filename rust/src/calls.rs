@@ -51,7 +51,7 @@ use crate::{enqueue, RustClient};
 const CALL_SEND_TIMEOUT: Duration = Duration::from_secs(15);
 
 const MIN_INVITE_LIFETIME_MS: u64 = 5_000;
-const MAX_INVITE_LIFETIME_MS: u64 = 300_000;
+pub(crate) const MAX_INVITE_LIFETIME_MS: u64 = 300_000;
 
 type EventQueue = Arc<Mutex<VecDeque<String>>>;
 
@@ -315,6 +315,7 @@ pub(crate) async fn subscribe_call_room(
     subscriptions: &Mutex<SubscriptionSet>,
     room_list: &Mutex<Option<Arc<RoomListService>>>,
     room_id: &matrix_sdk::ruma::RoomId,
+    send_lock: &tokio::sync::Mutex<()>,
 ) {
     let desired = subscriptions.lock().ok().and_then(|mut guard| {
         guard.warm(room_id.to_owned());
@@ -325,6 +326,7 @@ pub(crate) async fn subscribe_call_room(
     if let Some(service) = service {
         let refs: Vec<&matrix_sdk::ruma::RoomId> =
             desired.iter().map(|r| r.as_ref()).collect();
+        let _guard = send_lock.lock().await;
         service.set_room_subscriptions(&refs).await;
     }
 }
@@ -334,6 +336,7 @@ pub(crate) async fn subscribe_call_room_forced(
     subscriptions: &Mutex<SubscriptionSet>,
     room_list: &Mutex<Option<Arc<RoomListService>>>,
     room_id: &matrix_sdk::ruma::RoomId,
+    send_lock: &tokio::sync::Mutex<()>,
 ) {
     let (without, with) = {
         let Ok(mut guard) = subscriptions.lock() else { return };
@@ -341,6 +344,7 @@ pub(crate) async fn subscribe_call_room_forced(
     };
     let service = room_list.lock().ok().and_then(|guard| guard.clone());
     let Some(service) = service else { return };
+    let _guard = send_lock.lock().await;
     let without_refs: Vec<&matrix_sdk::ruma::RoomId> =
         without.iter().map(|r| r.as_ref()).collect();
     service.set_room_subscriptions(&without_refs).await;
@@ -389,8 +393,9 @@ pub(crate) fn send_invite(
     content.sdp_stream_metadata = parse_stream_metadata(&stream_metadata)?;
     let subscriptions = Arc::clone(&bridge.active_room_subscription);
     let room_list = Arc::clone(&bridge.room_list_service);
+    let send_lock = bridge.timelines.call_send_lock();
     if !spawn_call_send(bridge, op_id, call_id, async move {
-        subscribe_call_room(&subscriptions, &room_list, room.room_id()).await;
+        subscribe_call_room(&subscriptions, &room_list, room.room_id(), &send_lock).await;
         room.send(content).await.map(|result| result.response.event_id)
     }) {
         return Err("the operation queue is busy".to_owned());
@@ -1013,6 +1018,7 @@ pub(crate) fn register_handlers(
         let media_capable = Arc::clone(media_capable);
         let subscriptions = Arc::clone(subscriptions);
         let room_list = Arc::clone(room_list);
+        let send_lock = timelines.call_send_lock();
         let handle = client.add_event_handler(
             move |ev: OriginalSyncCallInviteEvent, room: Room, client: Client| {
                 let events = Arc::clone(&events);
@@ -1020,6 +1026,7 @@ pub(crate) fn register_handlers(
                 let media_capable = Arc::clone(&media_capable);
                 let subscriptions = Arc::clone(&subscriptions);
                 let room_list = Arc::clone(&room_list);
+                let send_lock = Arc::clone(&send_lock);
                 async move {
                     let own = client
                         .user_id()
@@ -1028,8 +1035,13 @@ pub(crate) fn register_handlers(
                         invite_payload(&ev, &room, own, &timelines, &media_capable)
                     {
                         if !own && is_fresh(ev.origin_server_ts) {
-                            subscribe_call_room(&subscriptions, &room_list, room.room_id())
-                                .await;
+                            subscribe_call_room(
+                                &subscriptions,
+                                &room_list,
+                                room.room_id(),
+                                &send_lock,
+                            )
+                            .await;
                         }
                         enqueue(&events, payload);
                     }
@@ -1043,6 +1055,8 @@ pub(crate) fn register_handlers(
         let events = Arc::clone(events);
         let timelines = Arc::clone(timelines);
         let media_capable = Arc::clone(media_capable);
+        let subscriptions = Arc::clone(subscriptions);
+        let room_list = Arc::clone(room_list);
         let handle = client.add_event_handler(
             move |ev: OriginalSyncCallAnswerEvent, room: Room, client: Client| {
                 let events = Arc::clone(&events);
@@ -1274,6 +1288,7 @@ pub(crate) fn register_handlers(
         let media_capable = Arc::clone(media_capable);
         let subscriptions = Arc::clone(subscriptions);
         let room_list = Arc::clone(room_list);
+        let send_lock = timelines.call_send_lock();
         let handle = client.add_event_handler(
             move |ev: OriginalSyncCallCandidatesEvent,
                   room: Room,
@@ -1283,6 +1298,7 @@ pub(crate) fn register_handlers(
                 let media_capable = Arc::clone(&media_capable);
                 let subscriptions = Arc::clone(&subscriptions);
                 let room_list = Arc::clone(&room_list);
+                let send_lock = Arc::clone(&send_lock);
                 async move {
                     if !media_capable.load(Ordering::Relaxed) {
                         return;
@@ -1295,8 +1311,13 @@ pub(crate) fn register_handlers(
                     // subscription's first response brings the invite back.
                     if let Some(payload) = candidates_payload(&ev, &room, own, &timelines) {
                         if !own && is_fresh(ev.origin_server_ts) {
-                            subscribe_call_room(&subscriptions, &room_list, room.room_id())
-                                .await;
+                            subscribe_call_room(
+                                &subscriptions,
+                                &room_list,
+                                room.room_id(),
+                                &send_lock,
+                            )
+                            .await;
                         }
                         enqueue(&events, payload);
                     }

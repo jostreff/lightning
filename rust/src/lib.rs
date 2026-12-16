@@ -1022,6 +1022,8 @@ impl RustClient {
                 Arc::clone(&active_room_subscription),
                 Arc::clone(&room_list_service),
             );
+            registry.set_call_send_lock(Arc::new(tokio::sync::Mutex::new(())));
+            registry.set_background_profile(profile.is_some());
             Arc::new(registry)
         };
         Ok(Self {
