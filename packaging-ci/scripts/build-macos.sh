@@ -381,6 +381,21 @@ while IFS= read -r macho; do
             *) continue ;;
         esac
 
+        # Record the origin formula for the licence sweeps; the rewrite
+        # below erases the path it came from.
+        case "$dep" in
+            "$BREW_PREFIX"/opt/*|/opt/homebrew/opt/*|/usr/local/opt/*)
+                origin_rest="${dep##*/opt/}"
+                printf '%s\n' "${origin_rest%%/*}" \
+                    >>"$REPORT_DIR/brew-licence-formulae.txt"
+                ;;
+            "$BREW_PREFIX"/Cellar/*|/opt/homebrew/Cellar/*|/usr/local/Cellar/*)
+                origin_rest="${dep##*/Cellar/}"
+                printf '%s\n' "${origin_rest%%/*}" \
+                    >>"$REPORT_DIR/brew-licence-formulae.txt"
+                ;;
+        esac
+
         # .../SomeFramework.framework/Versions/A/SomeFramework  or  .../libfoo.1.dylib
         if [[ "$dep" == *.framework/* ]]; then
             fw="${dep##*/}"
@@ -458,10 +473,9 @@ jq -n \
     >"$CONTENTS/Resources/build-info.json"
 
 # --- licences ----------------------------------------------------------------
-# Lightning is GPL-3.0-or-later and must ship its licence text; the bundle
-# also stages gst-plugins-good. Licensing for the rest of the bundled stack is
-# tracked in docs/open-items.md. Staged before signing (Contents/Resources is
-# sealed).
+# Vendored texts cover what a prefix does not ship; the sweeps below stage
+# whatever else each bundled prefix ships. Staged before signing
+# (Contents/Resources is sealed).
 LICENSE_DIR="$CONTENTS/Resources/licenses"
 mkdir -p "$LICENSE_DIR"
 [[ -f "$SOURCE_DIR/LICENSE" ]] \
@@ -480,18 +494,88 @@ install -m 0644 "$GOOD_LICENSE_SRC/COPYING" \
 install -m 0644 "$GOOD_LICENSE_SRC/PROVENANCE.txt" \
     "$LICENSE_DIR/lightning-gstreamer/gst-plugins-good-1.0/PROVENANCE.txt"
 
-# Whatever licence text the upstream framework ships. Reported, not asserted.
-gst_license_files=0
-while IFS= read -r f; do
-    rel="${f#"$GSTREAMER_PREFIX"/}"
-    mkdir -p "$LICENSE_DIR/gstreamer-framework/$(dirname "$rel")"
-    install -m 0644 "$f" "$LICENSE_DIR/gstreamer-framework/$rel"
-    gst_license_files=$((gst_license_files + 1))
-done < <(find "$GSTREAMER_PREFIX/share" \
-    \( -iname 'COPYING*' -o -iname 'LICENSE*' -o -iname 'LICENCE*' \) \
-    -type f 2>/dev/null)
-printf 'licences: staged Lightning GPL-3, vendored gst-plugins-good, and %s file(s) found in the GStreamer framework prefix\n' \
-    "$gst_license_files"
+# Qt ships under LGPL-3.0; its text is vendored like gst-plugins-good's.
+QT_LICENSE_SRC="$ROOT/packaging-ci/packaging/common/licenses/qt-6"
+[[ -s "$QT_LICENSE_SRC/LGPL-3.0.txt" ]] \
+    || die "the vendored Qt LGPL-3.0 licence is missing at $QT_LICENSE_SRC: the bundle stages Qt frameworks and must carry its licence"
+mkdir -p "$LICENSE_DIR/qt"
+install -m 0644 "$QT_LICENSE_SRC/LGPL-3.0.txt" "$LICENSE_DIR/qt/LGPL-3.0.txt"
+install -m 0644 "$QT_LICENSE_SRC/PROVENANCE.txt" "$LICENSE_DIR/qt/PROVENANCE.txt"
+
+# OpenSSL is linked statically, so no bundled dylib carries its licence.
+OPENSSL_LICENSE_SRC="$ROOT/packaging-ci/packaging/common/licenses/openssl"
+[[ -s "$OPENSSL_LICENSE_SRC/LICENSE.txt" ]] \
+    || die "the vendored OpenSSL licence is missing at $OPENSSL_LICENSE_SRC: libcrypto is linked statically and must carry its licence"
+mkdir -p "$LICENSE_DIR/openssl"
+install -m 0644 "$OPENSSL_LICENSE_SRC/LICENSE.txt" "$LICENSE_DIR/openssl/LICENSE.txt"
+install -m 0644 "$OPENSSL_LICENSE_SRC/PROVENANCE.txt" "$LICENSE_DIR/openssl/PROVENANCE.txt"
+
+# The brew dependencies below cannot be relied on to ship their text from
+# share/, so each is vendored like Qt's and OpenSSL's above.
+for vendored_lib in freetype harfbuzz hunspell icu4c pcre2 glib libpng \
+                    jpeg-turbo libtiff sqlite webp zstd expat brotli; do
+    vendored_src="$ROOT/packaging-ci/packaging/common/licenses/$vendored_lib"
+    [[ -s "$vendored_src/LICENSE.txt" ]] \
+        || die "the vendored $vendored_lib licence is missing at $vendored_src: the bundle stages its binaries and must carry its licence"
+    mkdir -p "$LICENSE_DIR/$vendored_lib"
+    install -m 0644 "$vendored_src/LICENSE.txt" "$LICENSE_DIR/$vendored_lib/LICENSE.txt"
+    install -m 0644 "$vendored_src/PROVENANCE.txt" "$LICENSE_DIR/$vendored_lib/PROVENANCE.txt"
+done
+
+# libintl is LGPL-2.1; the GPL-3 gettext tools are not bundled.
+GETTEXT_LICENSE_SRC="$ROOT/packaging-ci/packaging/common/licenses/gettext"
+[[ -s "$GETTEXT_LICENSE_SRC/COPYING.LIB" ]] \
+    || die "the vendored libintl licence is missing at $GETTEXT_LICENSE_SRC: the bundle stages libintl and must carry its licence"
+mkdir -p "$LICENSE_DIR/gettext"
+install -m 0644 "$GETTEXT_LICENSE_SRC/COPYING.LIB" "$LICENSE_DIR/gettext/COPYING.LIB"
+install -m 0644 "$GETTEXT_LICENSE_SRC/PROVENANCE.txt" "$LICENSE_DIR/gettext/PROVENANCE.txt"
+
+# Whatever licence text a bundled prefix ships. Reported in the counts.
+swept_licence_files=0
+stage_licences_from() {
+    local sweep_root="$1" strip_prefix="$2" dest="$3" f rel
+    swept_licence_files=0
+    [[ -d "$sweep_root" ]] || return 0
+    while IFS= read -r f; do
+        rel="${f#"$strip_prefix"/}"
+        mkdir -p "$LICENSE_DIR/$dest/$(dirname "$rel")"
+        install -m 0644 "$f" "$LICENSE_DIR/$dest/$rel"
+        printf 'licences: %s <- %s\n' "$dest/$rel" "$f"
+        swept_licence_files=$((swept_licence_files + 1))
+    done < <(find -L "$sweep_root" \
+        \( -iname 'COPYING*' -o -iname 'LICENSE*' -o -iname 'LICENCE*' \
+           -o -iname 'NOTICE*' \) \
+        -type f 2>/dev/null)
+}
+stage_licences_from "$GSTREAMER_PREFIX/share" "$GSTREAMER_PREFIX" gstreamer-framework
+gst_license_files="$swept_licence_files"
+stage_licences_from "$QT_PREFIX/share" "$QT_PREFIX" qt-prefix
+qt_license_files="$swept_licence_files"
+stage_licences_from "$BREW_PREFIX/share/qt" "$BREW_PREFIX/share" brew-share
+brew_qt_license_files="$swept_licence_files"
+stage_licences_from "$OPENSSL_PREFIX/share" "$OPENSSL_PREFIX" openssl-prefix
+openssl_license_files="$swept_licence_files"
+# Brew dependencies macdeployqt bundled: the origin formulae recorded in
+# the repair pass, unioned with the known Qt/GStreamer dependency formulae
+# (a dep macdeployqt already rewrote may leave no origin behind).
+brew_dep_license_files=0
+while IFS= read -r formula; do
+    case "$formula" in
+        qt|openssl|openssl@3|"") continue ;;
+    esac
+    stage_licences_from "$BREW_PREFIX/opt/$formula/share" \
+        "$BREW_PREFIX/opt/$formula" "brew-$formula"
+    brew_dep_license_files=$((brew_dep_license_files + swept_licence_files))
+done < <({
+    if [[ -f "$REPORT_DIR/brew-licence-formulae.txt" ]]; then
+        cat "$REPORT_DIR/brew-licence-formulae.txt"
+    fi
+    printf '%s\n' freetype harfbuzz hunspell icu4c glib libpng jpeg-turbo \
+        libtiff sqlite pcre2 webp zstd expat gettext brotli
+} | sort -u)
+printf 'licences: staged Lightning GPL-3, vendored gst-plugins-good, Qt LGPL-3, OpenSSL and brew-dependency licences, and swept %s GStreamer-framework, %s Qt-prefix, %s brew-share-qt, %s OpenSSL-prefix and %s brew-dependency file(s)\n' \
+    "$gst_license_files" "$qt_license_files" "$brew_qt_license_files" \
+    "$openssl_license_files" "$brew_dep_license_files"
 
 # --- signature ---------------------------------------------------------------
 # Ad-hoc signature: on Apple Silicon every executable page must be signed, and

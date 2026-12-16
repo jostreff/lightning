@@ -1,0 +1,6 @@
+SQLite is bundled in Lightning's packages (as a Homebrew dependency of the Qt
+or GStreamer runtime), and a Homebrew keg cannot be relied on to ship its
+licence text from share/, so the text is vendored HERE, in this repository,
+and staged by the macOS build from here.
+
+LICENSE.txt in this directory is sqlite's own src/sqlite.h.in header dedication (SQLite is dedicated to the public domain; upstream ships no licence file) verbatim. Taken from https://raw.githubusercontent.com/sqlite/sqlite/master/src/sqlite.h.in

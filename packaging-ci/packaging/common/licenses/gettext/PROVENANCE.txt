@@ -1,0 +1,11 @@
+libintl is bundled in Lightning's packages (as a Homebrew dependency of the Qt
+or GStreamer runtime), and a Homebrew keg cannot be relied on to ship its
+licence text from share/, so the text is vendored HERE, in this repository,
+and staged by the macOS build from here.
+
+COPYING.LIB in this directory is GNU/gettext's own
+gettext-runtime/intl/COPYING.LIB (the GNU Lesser General Public License
+version 2.1 or later, covering libintl) verbatim. Taken from
+https://git.savannah.gnu.org/cgit/gettext.git/plain/gettext-runtime/intl/COPYING.LIB
+The GPL-3 gettext tools themselves are not bundled, so only libintl's
+LGPL text is staged.

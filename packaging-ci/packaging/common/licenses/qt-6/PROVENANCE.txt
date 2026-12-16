@@ -1,0 +1,13 @@
+Qt 6 is available under the GNU Lesser General Public License version 3
+(LGPL-3.0-only), among other licences, and every Lightning package that
+bundles Qt frameworks carries binaries from it.
+
+Homebrew's Qt does not install an LGPL text at a path this repository can
+rely on, so the text is vendored HERE, in this repository, and staged by
+the macOS build from here. Nothing has to be fetched at build time and no
+runner has to be rebuilt.
+
+LGPL-3.0.txt in this directory is the canonical GNU Lesser General Public
+License version 3 verbatim, which is what Qt's own LICENSES/LGPL-3.0-only.txt
+in qt/qtbase contains. Taken from
+https://raw.githubusercontent.com/qt/qtbase/dev/LICENSES/LGPL-3.0-only.txt
