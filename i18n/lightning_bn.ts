@@ -617,12 +617,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location line="+7"/>
-        <location line="+292"/>
+        <location line="+307"/>
         <source>Sign out</source>
         <translation>সাইন আউট</translation>
     </message>
     <message>
-        <location line="-350"/>
+        <location line="-365"/>
         <source>Edit status…</source>
         <translation>স্ট্যাটাস সম্পাদনা…</translation>
     </message>
@@ -729,12 +729,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location line="+15"/>
-        <location line="+188"/>
+        <location line="+197"/>
         <source>Cancel</source>
         <translation>বাতিল</translation>
     </message>
     <message>
-        <location line="-181"/>
+        <location line="-190"/>
         <source>Remove</source>
         <translation>সরান</translation>
     </message>
@@ -749,12 +749,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>সাইন আউট করবেন?</translation>
     </message>
     <message>
-        <location line="+62"/>
+        <location line="+64"/>
         <source>You will be signed out of this session. Lightning&apos;s local data for this account is removed from this computer; your messages stay on the server, and encrypted history may need your recovery key after the next sign-in.</source>
         <translation>আপনি এই সেশন থেকে সাইন আউট হয়ে যাবেন। এই অ্যাকাউন্টের স্থানীয় Lightning ডেটা এই কম্পিউটার থেকে সরানো হবে; আপনার বার্তা সার্ভারে থাকবে, আর পরের সাইন-ইনের পর এনক্রিপ্টেড ইতিহাসের জন্য আপনার পুনরুদ্ধার কী লাগতে পারে।</translation>
     </message>
     <message numerus="yes">
-        <location line="+17"/>
+        <location line="+18"/>
         <source>%n of your chat backgrounds is not saved on your homeserver yet. Signing out now deletes it from this device.</source>
         <translation>
             <numerusform>আপনার %nটি চ্যাট ব্যাকগ্রাউন্ড এখনও আপনার হোমসার্ভারে সংরক্ষিত হয়নি। এখন সাইন আউট করলে এটি এই ডিভাইস থেকে মুছে যাবে।</numerusform>
@@ -762,7 +762,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         </translation>
     </message>
     <message numerus="yes">
-        <location line="+15"/>
+        <location line="+16"/>
         <source>%n chat background you removed is still on your homeserver and comes back when you sign in again.</source>
         <translation>
             <numerusform>আপনার সরানো %nটি চ্যাট ব্যাকগ্রাউন্ড এখনও আপনার হোমসার্ভারে আছে এবং আবার সাইন ইন করলে ফিরে আসবে।</numerusform>
@@ -770,7 +770,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         </translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+19"/>
         <source>Checking your key backup…</source>
         <translation>আপনার কী ব্যাকআপ পরীক্ষা করা হচ্ছে…</translation>
     </message>
@@ -811,12 +811,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>আপনার অন্য কোনো যাচাইকৃত সেশন নেই।</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+30"/>
         <source>Set up recovery</source>
         <translation>পুনরুদ্ধার সেট করুন</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+14"/>
         <source>Sign out anyway</source>
         <translation>তবুও সাইন আউট করুন</translation>
     </message>

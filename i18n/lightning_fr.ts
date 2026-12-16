@@ -617,12 +617,12 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
     </message>
     <message>
         <location line="+7"/>
-        <location line="+292"/>
+        <location line="+307"/>
         <source>Sign out</source>
         <translation>Se déconnecter</translation>
     </message>
     <message>
-        <location line="-350"/>
+        <location line="-365"/>
         <source>Edit status…</source>
         <translation>Modifier le statut…</translation>
     </message>
@@ -729,12 +729,12 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
     </message>
     <message>
         <location line="+15"/>
-        <location line="+188"/>
+        <location line="+197"/>
         <source>Cancel</source>
         <translation>Annuler</translation>
     </message>
     <message>
-        <location line="-181"/>
+        <location line="-190"/>
         <source>Remove</source>
         <translation>Supprimer</translation>
     </message>
@@ -749,12 +749,12 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
         <translation>Se déconnecter ?</translation>
     </message>
     <message>
-        <location line="+62"/>
+        <location line="+64"/>
         <source>You will be signed out of this session. Lightning&apos;s local data for this account is removed from this computer; your messages stay on the server, and encrypted history may need your recovery key after the next sign-in.</source>
         <translation>Vous serez déconnecté de cette session. Les données locales de Lightning pour ce compte sont supprimées de cet ordinateur ; vos messages restent sur le serveur et l&apos;historique chiffré pourra nécessiter votre clé de récupération à la prochaine connexion.</translation>
     </message>
     <message numerus="yes">
-        <location line="+17"/>
+        <location line="+18"/>
         <source>%n of your chat backgrounds is not saved on your homeserver yet. Signing out now deletes it from this device.</source>
         <translation>
             <numerusform>%n arrière-plan de discussion n&apos;est pas encore enregistré sur votre serveur d&apos;accueil. Se déconnecter maintenant le supprime de cet appareil.</numerusform>
@@ -762,7 +762,7 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
         </translation>
     </message>
     <message numerus="yes">
-        <location line="+15"/>
+        <location line="+16"/>
         <source>%n chat background you removed is still on your homeserver and comes back when you sign in again.</source>
         <translation>
             <numerusform>%n arrière-plan de discussion que vous avez retiré est toujours sur votre serveur d&apos;accueil et revient à votre prochaine connexion.</numerusform>
@@ -770,7 +770,7 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
         </translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+19"/>
         <source>Checking your key backup…</source>
         <translation>Vérification de votre sauvegarde de clés…</translation>
     </message>
@@ -811,12 +811,12 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
         <translation>Vous n&apos;avez aucune autre session vérifiée.</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+30"/>
         <source>Set up recovery</source>
         <translation>Configurer la récupération</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+14"/>
         <source>Sign out anyway</source>
         <translation>Se déconnecter quand même</translation>
     </message>

@@ -614,12 +614,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location line="+7"/>
-        <location line="+292"/>
+        <location line="+307"/>
         <source>Sign out</source>
         <translation>退出登录</translation>
     </message>
     <message>
-        <location line="-350"/>
+        <location line="-365"/>
         <source>Edit status…</source>
         <translation>编辑状态…</translation>
     </message>
@@ -726,12 +726,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location line="+15"/>
-        <location line="+188"/>
+        <location line="+197"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location line="-181"/>
+        <location line="-190"/>
         <source>Remove</source>
         <translation>移除</translation>
     </message>
@@ -746,26 +746,26 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>退出登录？</translation>
     </message>
     <message>
-        <location line="+62"/>
+        <location line="+64"/>
         <source>You will be signed out of this session. Lightning&apos;s local data for this account is removed from this computer; your messages stay on the server, and encrypted history may need your recovery key after the next sign-in.</source>
         <translation>你将退出此会话。Lightning 在这台电脑上为该账号保存的本地数据会被删除；消息仍保留在服务器上，下次登录后可能需要恢复密钥才能查看加密的历史消息。</translation>
     </message>
     <message numerus="yes">
-        <location line="+17"/>
+        <location line="+18"/>
         <source>%n of your chat backgrounds is not saved on your homeserver yet. Signing out now deletes it from this device.</source>
         <translation>
             <numerusform>你的 %n 个聊天背景尚未保存到你的主服务器。现在退出登录会将其从此设备删除。</numerusform>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="+15"/>
+        <location line="+16"/>
         <source>%n chat background you removed is still on your homeserver and comes back when you sign in again.</source>
         <translation>
             <numerusform>你移除的 %n 个聊天背景仍在你的主服务器上，重新登录后会再次出现。</numerusform>
         </translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+19"/>
         <source>Checking your key backup…</source>
         <translation>正在检查你的密钥备份…</translation>
     </message>
@@ -804,12 +804,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>你没有其他已验证的会话。</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+30"/>
         <source>Set up recovery</source>
         <translation>设置恢复</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+14"/>
         <source>Sign out anyway</source>
         <translation>仍然退出登录</translation>
     </message>

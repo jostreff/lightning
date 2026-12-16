@@ -617,12 +617,12 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
     </message>
     <message>
         <location line="+7"/>
-        <location line="+292"/>
+        <location line="+307"/>
         <source>Sign out</source>
         <translation>Cerrar sesión</translation>
     </message>
     <message>
-        <location line="-350"/>
+        <location line="-365"/>
         <source>Edit status…</source>
         <translation>Editar estado…</translation>
     </message>
@@ -729,12 +729,12 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
     </message>
     <message>
         <location line="+15"/>
-        <location line="+188"/>
+        <location line="+197"/>
         <source>Cancel</source>
         <translation>Cancelar</translation>
     </message>
     <message>
-        <location line="-181"/>
+        <location line="-190"/>
         <source>Remove</source>
         <translation>Eliminar</translation>
     </message>
@@ -749,12 +749,12 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         <translation>¿Cerrar sesión?</translation>
     </message>
     <message>
-        <location line="+62"/>
+        <location line="+64"/>
         <source>You will be signed out of this session. Lightning&apos;s local data for this account is removed from this computer; your messages stay on the server, and encrypted history may need your recovery key after the next sign-in.</source>
         <translation>Se cerrará esta sesión. Los datos locales de Lightning de esta cuenta se eliminarán de este equipo; tus mensajes permanecen en el servidor y puede que necesites tu clave de recuperación para ver el historial cifrado tras el próximo inicio de sesión.</translation>
     </message>
     <message numerus="yes">
-        <location line="+17"/>
+        <location line="+18"/>
         <source>%n of your chat backgrounds is not saved on your homeserver yet. Signing out now deletes it from this device.</source>
         <translation>
             <numerusform>%n de tus fondos de chat aún no está guardado en tu servidor doméstico. Si cierras sesión ahora, se borrará de este dispositivo.</numerusform>
@@ -762,7 +762,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         </translation>
     </message>
     <message numerus="yes">
-        <location line="+15"/>
+        <location line="+16"/>
         <source>%n chat background you removed is still on your homeserver and comes back when you sign in again.</source>
         <translation>
             <numerusform>%n fondo de chat que eliminaste sigue en tu servidor doméstico y volverá al iniciar sesión de nuevo.</numerusform>
@@ -770,7 +770,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         </translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+19"/>
         <source>Checking your key backup…</source>
         <translation>Comprobando tu copia de seguridad de claves…</translation>
     </message>
@@ -811,12 +811,12 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         <translation>No tienes ninguna otra sesión verificada.</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+30"/>
         <source>Set up recovery</source>
         <translation>Configurar la recuperación</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+14"/>
         <source>Sign out anyway</source>
         <translation>Cerrar sesión de todos modos</translation>
     </message>
