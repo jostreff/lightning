@@ -11,6 +11,7 @@
 #include "models/UserLookup.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QGuiApplication>
 #include <QLoggingCategory>
 #include <QDir>
@@ -1839,6 +1840,10 @@ int NotificationManager::withdrawWhere(
     m_shownEntries.removeIf([&match, &accountKey](const Balloon &b) {
         return b.accountKey == accountKey && match(b.payload);
     });
+    if (!m_lastFallbackPayload.isEmpty()
+        && m_lastFallbackAccountKey == accountKey
+        && match(m_lastFallbackPayload))
+        retireBalloonOnScreen();
     if (dropped > 0) {
         qCInfo(lcNotify) << "dropped" << dropped
                          << "notification(s) not shown yet";
@@ -2743,25 +2748,44 @@ bool NotificationManager::deliverThroughTray(const QString &title,
     m_lastTrayTitle = title;
     m_lastTrayBody = body;
     m_lastTrayPayload = payload;
+    if (m_balloonMayBeVisible && balloonGate())
+        retireBalloonOnScreen();
     if (m_fallbackTray) {
-        if (m_balloonMayBeVisible && balloonGate())
-            m_fallbackTray->hideMessage();
         if (!m_fallbackTray->showMessage(title, body, avatar, platformSound))
             return false;
     } else if (!m_trayShowsForTest) {
         return false;
     }
-    noteBalloon(accountKey, payload);
+    const QString groupRaw = payload.value(QStringLiteral("group")).toString();
+    const QString groupSeed = groupRaw.isEmpty()
+        ? accountKey + kKeySeparator
+            + routableRoomId(payload.value(QStringLiteral("roomId")).toString())
+        : accountKey + kKeySeparator + groupRaw;
+    const auto hash16 = [](const QString &seed) {
+        return QString::fromLatin1(
+            QCryptographicHash::hash(seed.toUtf8(), QCryptographicHash::Sha256)
+                .toHex()
+                .left(16));
+    };
+    const QString group = hash16(groupSeed);
+    const QString tag = hash16(groupSeed + kKeySeparator
+        + payload.value(QStringLiteral("eventId")).toString() + kKeySeparator
+        + payload.value(QStringLiteral("threadRootId")).toString()
+        + kKeySeparator + title);
+    noteBalloon(accountKey, payload, tag, group);
     if (!payload.value(QStringLiteral("roomId")).toString().isEmpty())
         qCInfo(lcNotify) << "notification delivered through the tray balloon";
     return true;
 }
 
 void NotificationManager::noteBalloon(const QString &accountKey,
-                                      const QVariantMap &payload)
+                                      const QVariantMap &payload,
+                                      const QString &tag, const QString &group)
 {
     m_lastFallbackPayload = payload;
     m_lastFallbackAccountKey = accountKey;
+    m_shownBalloonTag = tag;
+    m_shownBalloonGroup = group;
     m_balloonIsCall = false;
     m_shownEntries.clear();
     if (!balloonGate()) {
@@ -2933,9 +2957,24 @@ void NotificationManager::onBalloonHoldExpired()
 {
     m_lastFallbackPayload.clear();
     m_lastFallbackAccountKey.clear();
+    m_shownBalloonTag.clear();
+    m_shownBalloonGroup.clear();
     m_balloonMayBeVisible = false;
     m_shownEntries.clear();
     showPendingBalloons();
+}
+
+void NotificationManager::emitBalloonHistoryRemove()
+{
+    if (m_shownBalloonTag.isEmpty())
+        return;
+    const QString tag = std::exchange(m_shownBalloonTag, {});
+    const QString group = std::exchange(m_shownBalloonGroup, {});
+    m_balloonHistoryRemovals.append(tag);
+    while (m_balloonHistoryRemovals.size() > kMaxPendingPayloads)
+        m_balloonHistoryRemovals.removeFirst();
+    if (m_fallbackTray)
+        m_fallbackTray->hideMessage(tag, group);
 }
 
 void NotificationManager::retireBalloonOnScreen()
@@ -2945,8 +2984,8 @@ void NotificationManager::retireBalloonOnScreen()
     m_balloonHold.stop();
     m_balloonIsCall = false;
     m_shownEntries.clear();
-    if (std::exchange(m_balloonMayBeVisible, false) && m_fallbackTray)
-        m_fallbackTray->hideMessage();
+    m_balloonMayBeVisible = false;
+    emitBalloonHistoryRemove();
 }
 
 void NotificationManager::onFallbackMessageClicked()
@@ -2966,6 +3005,8 @@ void NotificationManager::onFallbackMessageClicked()
     const qsizetype rooms = m_balloonRooms.size();
     m_balloonRooms.clear();
     m_balloonHold.stop();
+    m_shownBalloonTag.clear();
+    m_shownBalloonGroup.clear();
     m_balloonMayBeVisible = false;
     m_balloonIsCall = false;
     m_shownEntries.clear();

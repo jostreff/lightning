@@ -293,6 +293,10 @@ public:
     { m_balloonWithdrawableOverride = withdrawable ? 1 : 0; }
     void setBalloonHoldMsForTest(int ms) { m_balloonHoldOverrideMs = ms; }
     bool balloonOnScreenForTest() const { return m_balloonHold.isActive(); }
+    QString shownBalloonTagForTest() const { return m_shownBalloonTag; }
+    QString shownBalloonGroupForTest() const { return m_shownBalloonGroup; }
+    QStringList balloonHistoryRemovalsForTest() const
+    { return m_balloonHistoryRemovals; }
     int pendingBalloonEntriesForTest() const
     { return int(m_balloonQueue.size()); }
     int pendingBalloonMessagesForTest() const;
@@ -491,7 +495,9 @@ private:
     bool deliverThroughTray(const QString &title, const QString &body,
                             const QVariantMap &payload, const QImage &avatar,
                             bool platformSound, const QString &accountKey);
-    void noteBalloon(const QString &accountKey, const QVariantMap &payload);
+    void noteBalloon(const QString &accountKey, const QVariantMap &payload,
+                     const QString &tag, const QString &group);
+    void emitBalloonHistoryRemove();
     struct Balloon {
         QString title;
         QString body;
@@ -523,6 +529,9 @@ private:
     bool m_balloonMayBeVisible = false;
     bool m_balloonIsCall = false;
     QList<Balloon> m_balloonQueue;
+    QString m_shownBalloonTag;
+    QString m_shownBalloonGroup;
+    QStringList m_balloonHistoryRemovals;
     bool m_trayShowsForTest = false;
     int m_droppedReplacements = 0;
     int m_trayAttempts = 0;
