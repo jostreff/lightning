@@ -248,14 +248,14 @@ class RoomInfoPerfQmlTest : public QObject
         }
         settle(4);
         const qint64 ms = timer.elapsed();
-        qInfo("PERF roominfo %-30s %lld ms", name, long long(ms));
+        qInfo("PERF roominfo %-30s %lld ms", name, static_cast<long long>(ms));
         return ms;
     }
     void answerMembers(const QVariantMap &snapshot)
     {
         m_controller->roomInfo()->refreshMembers();
         Q_EMIT m_roster->roomMembersReceived(m_roster->lastOp,
-                                             QStringLiteral(kRoom), snapshot);
+                                             QString::fromLatin1(kRoom), snapshot);
         settle();
     }
 
@@ -289,12 +289,12 @@ private Q_SLOTS:
         m_panel = m_window->property("panel").value<QQuickItem *>();
         QVERIFY(m_panel);
         QMetaObject::invokeMethod(m_panel, "openForRoom",
-                                  Q_ARG(QVariant, QStringLiteral(kRoom)));
+                                  Q_ARG(QVariant, QString::fromLatin1(kRoom)));
         settle();
 
         m_roster = std::make_unique<RosterClient>();
         m_controller->roomInfo()->setClient(m_roster.get());
-        m_controller->roomInfo()->setRoomId(QStringLiteral(kRoom));
+        m_controller->roomInfo()->setRoomId(QString::fromLatin1(kRoom));
         settle();
 
         m_mediaClient = std::make_unique<DeferredMediaClient>();
@@ -356,7 +356,7 @@ private Q_SLOTS:
             info->memberRoleRows(QString(), QStringLiteral("joined"), true);
         const qint64 withoutLevel = timer.elapsed();
         qInfo("PERF roominfo %-30s %lld ms", "role-rows-4000-nolevel-alpha",
-              long long(withoutLevel));
+              static_cast<long long>(withoutLevel));
         QVERIFY2(withoutLevel < 500,
                  qPrintable(QStringLiteral("4000 rows without powerLevel took %1 ms")
                                 .arg(withoutLevel)));
@@ -373,7 +373,7 @@ private Q_SLOTS:
         info->memberRoleRows(QString(), QStringLiteral("joined"), true);
         const qint64 withLevel = timer.elapsed();
         qInfo("PERF roominfo %-30s %lld ms", "role-rows-4000-withlevel-alpha",
-              long long(withLevel));
+              static_cast<long long>(withLevel));
         QVERIFY2(withLevel < 500,
                  qPrintable(QStringLiteral("4000 rows with powerLevel took %1 ms")
                                 .arg(withLevel)));
@@ -385,7 +385,7 @@ private Q_SLOTS:
 
         qint64 ms = timed("open+snapshot-500", [this] {
             QMetaObject::invokeMethod(m_panel, "openForRoom",
-                                      Q_ARG(QVariant, QStringLiteral(kRoom)));
+                                      Q_ARG(QVariant, QString::fromLatin1(kRoom)));
             answerMembers(makeSnapshot(500, true, QString()));
         }, [info] { return !info->loading(); });
         QVERIFY2(ms < 1000, qPrintable(QStringLiteral("open took %1 ms").arg(ms)));
@@ -406,7 +406,7 @@ private Q_SLOTS:
         QVERIFY2(firstMemberDelegate() == delegate,
                  "a loading-only refresh rebuilt the member delegates");
         qInfo("PERF roominfo %-30s %lld ms", "(delegate kept across loading emit)",
-              long long(ms));
+              static_cast<long long>(ms));
         answerMembers(makeSnapshot(500, true, QString()));
 
         const QVariantList filtered =
@@ -441,7 +441,7 @@ private Q_SLOTS:
         const int callsBefore = m_roster->memberCalls;
         ms = timed("reopen-same-room", [this] {
             QMetaObject::invokeMethod(m_panel, "openForRoom",
-                                      Q_ARG(QVariant, QStringLiteral(kRoom)));
+                                      Q_ARG(QVariant, QString::fromLatin1(kRoom)));
             answerMembers(makeSnapshot(500, true, QStringLiteral("v2")));
         }, [info] { return !info->loading(); });
         QVERIFY2(ms < 1000, qPrintable(QStringLiteral("reopen took %1 ms").arg(ms)));
@@ -494,7 +494,7 @@ private Q_SLOTS:
         timer.start();
         const QStringList senders = m_mediaModel->knownSenders();
         qInfo("PERF roominfo %-30s %lld ms", "media-knownsenders-3000",
-              long long(timer.elapsed()));
+              static_cast<long long>(timer.elapsed()));
         QVERIFY(!senders.isEmpty());
 
         QObject *dialog =
