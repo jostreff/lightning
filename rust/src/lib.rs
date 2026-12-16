@@ -34185,13 +34185,49 @@ mod labs_tests {
         labs::disable_for_test();
     }
 
-    fn serve_with_one_room() -> String {
+    struct SyncLatch {
+        released: Mutex<bool>,
+        changed: std::sync::Condvar,
+    }
+
+    impl SyncLatch {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                released: Mutex::new(false),
+                changed: std::sync::Condvar::new(),
+            })
+        }
+
+        fn release(&self) {
+            if let Ok(mut released) = self.released.lock() {
+                *released = true;
+            }
+            self.changed.notify_all();
+        }
+
+        fn wait(&self) {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut released = self.released.lock().expect("latch lock");
+            while !*released {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                let (guard, _) =
+                    self.changed.wait_timeout(released, remaining).expect("latch wait");
+                released = guard;
+            }
+        }
+    }
+
+    fn serve_with_one_room(latch: Arc<SyncLatch>) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
         let addr = listener.local_addr().expect("addr");
         std::thread::spawn(move || {
             static BATCH: AtomicUsize = AtomicUsize::new(0);
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { break };
+                let latch = Arc::clone(&latch);
                 std::thread::spawn(move || {
                     let mut buf = [0u8; 8192];
                     let read = stream.read(&mut buf).unwrap_or(0);
@@ -34213,9 +34249,9 @@ mod labs_tests {
                                 "summary":{},"unread_notifications":{}
                             }}}}"#.to_owned())
                         } else {
-                            // Slow empty answers: a foreground sync starting
-                            // now cannot supply the room itself for a while.
-                            std::thread::sleep(Duration::from_millis(1500));
+                            // Held empty answers: a foreground sync starting
+                            // now cannot supply the room itself until released.
+                            latch.wait();
                             ("200 OK", format!(r#"{{"next_batch":"b{n}"}}"#))
                         }
                     } else {
@@ -34238,7 +34274,8 @@ mod labs_tests {
     #[test]
     fn promotion_publishes_the_known_rooms_without_a_new_sync() {
         let _labs = labs_on();
-        let homeserver = serve_with_one_room();
+        let latch = SyncLatch::new();
+        let homeserver = serve_with_one_room(Arc::clone(&latch));
         let store = StoreDir::new("promote-rooms");
         unsafe {
             let foreground = super::mx_rust_create(store.c().as_ptr());
@@ -34297,6 +34334,7 @@ mod labs_tests {
                 },
             );
             assert_eq!(snapshot["type"], "room_list_reset");
+            latch.release();
             let report = retire(background);
             assert!(report.starts_with("store_closed=true "), "{report}");
         }
