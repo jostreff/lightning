@@ -566,6 +566,18 @@ void AttachmentQueueModel::classifyFromArtifact(Entry &entry)
     if (source.isEmpty())
         return;
     entry.mime = detectMime(source);
+    // Content sniffing calls a gzipped SVG application/gzip; its name still routes it to the screen.
+    if (!lightning::svgraster::isSvgMime(entry.mime)) {
+        const QString name = entry.fileName.isEmpty()
+            ? source : entry.fileName;
+        if (name.endsWith(QLatin1String(".svg"), Qt::CaseInsensitive)
+            || name.endsWith(QLatin1String(".svgz"), Qt::CaseInsensitive)) {
+            QFile head(source);
+            if (head.open(QIODevice::ReadOnly)
+                && lightning::svgraster::isGzip(head.read(2)))
+                entry.mime = QStringLiteral("image/svg+xml");
+        }
+    }
     qCDebug(lcAttach) << "attachment classified mime=" << entry.mime;
     entry.isImage = entry.mime.startsWith(QLatin1String("image/"));
     entry.animated = entry.mime == QLatin1String("image/gif");

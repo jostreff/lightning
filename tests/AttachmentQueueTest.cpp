@@ -3607,6 +3607,51 @@ private Q_SLOTS:
         QCOMPARE(client.byteSends, 0);
     }
 
+    void aGzippedSvgIsRefusedWithTheGzipReasonAndSendsNothing()
+    {
+        lightning::svgraster::hooks().inProcess = true;
+        const QByteArray gzipped =
+            QByteArray("\x1f\x8b", 2) + QByteArray(30, '\x08');
+        QCOMPARE(lightning::svgraster::screen(gzipped),
+                 QStringLiteral("compressed"));
+        for (const QString &name : {QStringLiteral("benign.svgz"),
+                                    QStringLiteral("renamed.svg")}) {
+            FakeClient client;
+            MessageComposer composer;
+            composer.setClient(&client);
+            composer.setRoomId(QStringLiteral("!room:example.org"));
+            AttachmentQueueModel *model = composer.attachments();
+            QTemporaryDir dir;
+            composer.addAttachment(QUrl::fromLocalFile(
+                writeFile(dir, name, gzipped)));
+            QCOMPARE(model->rowCount(), 1);
+            composer.send();
+            QTRY_COMPARE_WITH_TIMEOUT(
+                model->data(model->index(0, 0),
+                            AttachmentQueueModel::StateRole).toString(),
+                QStringLiteral("failed"), 10000);
+            QCOMPARE(model->data(model->index(0, 0),
+                                 AttachmentQueueModel::ErrorRole).toString(),
+                     lightning::svgraster::userMessage(
+                         QStringLiteral("compressed")));
+            QVERIFY2(!model->data(model->index(0, 0),
+                                  AttachmentQueueModel::RetryableRole).toBool(),
+                     qPrintable(name));
+            QCOMPARE(client.fileSends, 0);
+            QCOMPARE(client.imageThumbSends, 0);
+            QCOMPARE(client.byteSends, 0);
+        }
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        QTemporaryDir dir;
+        composer.addAttachment(QUrl::fromLocalFile(
+            writeFile(dir, QStringLiteral("archive.gz"), gzipped)));
+        composer.send();
+        QTRY_COMPARE_WITH_TIMEOUT(client.fileSends, 1, 10000);
+    }
+
     void aHostileEntitySvgFailsRetryableAndRetryRefusesAgain()
     {
         lightning::svgraster::hooks().inProcess = true;
