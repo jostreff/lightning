@@ -4785,7 +4785,13 @@ impl TimelineRegistry {
             if !self.lifecycle_current(lifecycle) {
                 continue;
             }
-            let items = timeline.items().await;
+            let mut items = timeline.items().await;
+            let mut attempts = 0;
+            while items.is_empty() && attempts < 20 {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                items = timeline.items().await;
+                attempts += 1;
+            }
             let ended = ended_call_ids_in_cache(&room).await;
             let emitted_remote = emit_late_call_invites(
                 &self.events, self, room_id, lifecycle, items.iter(), &ended,
@@ -5057,17 +5063,20 @@ fn emit_late_call_invites<'a>(
 #[cfg(test)]
 mod late_call_invite_tests {
     use super::{
-        emit_late_call_invites, lightning_event_filter, TimelineRegistry,
+        emit_late_call_invites, ended_call_ids_in_cache, lightning_event_filter,
+        TimelineRegistry,
     };
     use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
-    use matrix_sdk::ruma::events::AnySyncTimelineEvent;
-    use matrix_sdk::ruma::room_id;
+    use matrix_sdk::ruma::events::{AnyMessageLikeEventContent, AnySyncTimelineEvent};
+    use matrix_sdk::ruma::{room_id, RoomId};
     use matrix_sdk::ruma::serde::Raw;
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk::Client;
+    use matrix_sdk_base::crypto::olm::InboundGroupSession;
     use matrix_sdk_base::RequestedRequiredStates;
     use matrix_sdk_ui::timeline::{TimelineBuilder, TimelineFocus, TimelineItemContent};
-    use serde_json::json;
-    use std::collections::VecDeque;
+    use serde_json::{json, Value};
+    use std::collections::{HashSet, VecDeque};
     use std::sync::{atomic::AtomicBool, Arc, Mutex};
     use std::time::{Duration, Instant};
 
