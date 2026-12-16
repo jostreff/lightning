@@ -968,6 +968,13 @@ struct KeyLaneCall {
     {
         return client.keySends.constLast();
     }
+    void confirmKeySwitch(qsizetype sendsBefore)
+    {
+        QTRY_COMPARE_WITH_TIMEOUT(client.keySends.size(), sendsBefore + 1,
+                                  3000);
+        QCOMPARE(lastSend().index, newest());
+        client.answerKeySend(lastSend(), true);
+    }
     int newest() const { return call.newestKeyIndexForTest(); }
     int adopted() const { return call.adoptedKeyIndexForTest(); }
 };
@@ -3890,7 +3897,9 @@ private Q_SLOTS:
         c.sfuJoin(QStringLiteral("BDEV"), QStringLiteral("PA_B1"));
         const int second = c.newest();
         QVERIFY(second != first);
+        const qsizetype beforeConfirm = c.client.keySends.size();
         c.client.answerKeySend(c.lastSend(), true);
+        c.confirmKeySwitch(beforeConfirm);
         QTRY_COMPARE_WITH_TIMEOUT(c.adopted(), second, 3000);
         c.sfuLeave(QStringLiteral("BDEV"));
         QVERIFY(c.newest() != second);
@@ -3939,10 +3948,12 @@ private Q_SLOTS:
                  "our frames switched to the rotated key at once, before any "
                  "peer could hold it (DEFECT 9)");
         QVERIFY(c.call.pendingKeySwitchMsForTest() > 0);
+        const qsizetype beforeConfirm = c.client.keySends.size();
         c.client.answerKeySend(c.lastSend(), true);
+        c.confirmKeySwitch(beforeConfirm);
         QTRY_COMPARE_WITH_TIMEOUT(c.adopted(), second, 3000);
         QCOMPARE(c.call.pendingKeySwitchMsForTest(), -1);
-        QCOMPARE(c.client.keySends.size(), 2);
+        QCOMPARE(c.client.keySends.size(), 3);
     }
 
     void theDefaultUseKeyDelayCoversTheMeasuredDeliveryTime()
@@ -3960,6 +3971,109 @@ private Q_SLOTS:
         const int ms = c.call.pendingKeySwitchMsForTest();
         QVERIFY2(ms > 2000 && ms <= 5000,
                  qPrintable(QStringLiteral("switch in %1 ms").arg(ms)));
+    }
+
+    void aRejoinedDevicesQuickAnswerDoesNotStartTheUseDelay()
+    {
+        KeyLaneCall c({ QStringLiteral("ADEV"), QStringLiteral("BDEV") });
+        c.call.setKeyTimingForTest(100, 60000, 60000);
+        c.sfuJoin(QStringLiteral("ADEV"), QStringLiteral("PA_A1"));
+        c.sfuJoin(QStringLiteral("BDEV"), QStringLiteral("PA_B1"));
+        c.call.startKeyLaneForTest();
+        const int first = c.newest();
+        QCOMPARE(c.adopted(), first);
+
+        c.sfuLeave(QStringLiteral("BDEV"));
+        const int second = c.newest();
+        QVERIFY(second != first);
+        const KeyRecordingClient::KeySend rollout = c.lastSend();
+        QCOMPARE(rollout.devices, QStringList{ QStringLiteral("ADEV") });
+
+        c.sfuJoin(QStringLiteral("BDEV"), QStringLiteral("PA_B2"));
+        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("BDEV") });
+        QCOMPARE(c.lastSend().index, second);
+        c.client.answerKeySend(c.lastSend(), true);
+        QVERIFY2(c.call.pendingKeySwitchMsForTest() > 5000,
+                 qPrintable(QStringLiteral("the use-key delay is counting "
+                                            "at %1 ms although A's send for "
+                                            "the newest key is unanswered")
+                                .arg(c.call.pendingKeySwitchMsForTest())));
+        QTest::qWait(400);
+        QVERIFY2(c.adopted() == first,
+                 "switched on the rejoined device's quick answer while the "
+                 "rollout to A was still in flight");
+
+        const qsizetype beforeConfirm = c.client.keySends.size();
+        c.client.answerKeySend(rollout, true);
+        c.confirmKeySwitch(beforeConfirm);
+        QTRY_COMPARE_WITH_TIMEOUT(c.adopted(), second, 3000);
+    }
+
+    void theUseDelayResendsToAllTargetsBeforeAdopting()
+    {
+        KeyLaneCall c({ QStringLiteral("ADEV"), QStringLiteral("BDEV"),
+                        QStringLiteral("CDEV") });
+        c.call.setKeyTimingForTest(100, 60000, 60000);
+        c.sfuJoin(QStringLiteral("ADEV"), QStringLiteral("PA_A1"));
+        c.sfuJoin(QStringLiteral("BDEV"), QStringLiteral("PA_B1"));
+        c.sfuJoin(QStringLiteral("CDEV"), QStringLiteral("PA_C1"));
+        c.call.startKeyLaneForTest();
+        const int first = c.newest();
+        c.sfuLeave(QStringLiteral("CDEV"));
+        const int second = c.newest();
+        QVERIFY(second != first);
+        const KeyRecordingClient::KeySend rollout = c.lastSend();
+        const qsizetype before = c.client.keySends.size();
+
+        c.client.answerKeySend(rollout, true);
+        QTRY_COMPARE_WITH_TIMEOUT(c.client.keySends.size(), before + 1, 3000);
+        QCOMPARE(c.lastSend().index, second);
+        QCOMPARE(c.lastSend().devices,
+                 (QStringList{ QStringLiteral("ADEV"),
+                               QStringLiteral("BDEV") }));
+        QVERIFY(c.lastSend().key == rollout.key);
+        QVERIFY2(c.adopted() == first,
+                 "adopted before the resent key was answered");
+        c.client.answerKeySend(c.lastSend(), true);
+        QTRY_COMPARE_WITH_TIMEOUT(c.adopted(), second, 3000);
+    }
+
+    void aDeviceRejoiningDuringTheSecondGraceIsNotAdoptedOnItsQuickAnswer()
+    {
+        KeyLaneCall c({ QStringLiteral("ADEV"), QStringLiteral("BDEV") });
+        c.call.setKeyTimingForTest(300, 60000, 60000);
+        c.sfuJoin(QStringLiteral("ADEV"), QStringLiteral("PA_A1"));
+        c.sfuJoin(QStringLiteral("BDEV"), QStringLiteral("PA_B1"));
+        c.call.startKeyLaneForTest();
+        const int first = c.newest();
+        QCOMPARE(c.adopted(), first);
+
+        c.sfuLeave(QStringLiteral("BDEV"));
+        const int second = c.newest();
+        QVERIFY(second != first);
+        const KeyRecordingClient::KeySend rollout = c.lastSend();
+        QCOMPARE(rollout.devices, QStringList{ QStringLiteral("ADEV") });
+        const qsizetype beforeConfirm = c.client.keySends.size();
+        c.client.answerKeySend(rollout, true);
+        c.confirmKeySwitch(beforeConfirm);
+
+        c.sfuJoin(QStringLiteral("BDEV"), QStringLiteral("PA_B2"));
+        QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("BDEV") });
+        QCOMPARE(c.lastSend().index, second);
+        c.client.answerKeySend(c.lastSend(), true);
+        const qsizetype beforeFreshSend = c.client.keySends.size();
+
+        QTest::qWait(500);
+        QVERIFY2(c.adopted() == first,
+                 "adopted at the original second-grace expiry on the "
+                 "rejoined device's quick answer");
+        QCOMPARE(c.client.keySends.size(), beforeFreshSend + 1);
+        QCOMPARE(c.lastSend().index, second);
+        QCOMPARE(c.lastSend().devices,
+                 (QStringList{ QStringLiteral("ADEV"),
+                               QStringLiteral("BDEV") }));
+        c.client.answerKeySend(c.lastSend(), true);
+        QTRY_COMPARE_WITH_TIMEOUT(c.adopted(), second, 3000);
     }
 
     void aSwitchWaitsForTheSendToThePeersToBeAnswered()
@@ -3980,7 +4094,9 @@ private Q_SLOTS:
         QVERIFY2(c.adopted() == first,
                  "switched before the send was answered: the time the send "
                  "spends before its PUT comes out of the delay");
+        const qsizetype beforeConfirm = c.client.keySends.size();
         c.client.answerKeySend(rollout, true);
+        c.confirmKeySwitch(beforeConfirm);
         QTRY_COMPARE_WITH_TIMEOUT(c.adopted(), second, 3000);
     }
 
@@ -4006,7 +4122,9 @@ private Q_SLOTS:
         QVERIFY2(c.adopted() == first,
                  "a joiner's answer started the switch while the send to A "
                  "and B, who hold the key in use, was still in flight");
+        const qsizetype beforeConfirm = c.client.keySends.size();
         c.client.answerKeySend(rollout, true);
+        c.confirmKeySwitch(beforeConfirm);
         QTRY_COMPARE_WITH_TIMEOUT(c.adopted(), second, 3000);
     }
 
@@ -4028,7 +4146,9 @@ private Q_SLOTS:
         c.sfuJoin(QStringLiteral("BDEV"), QStringLiteral("PA_B1"));
         QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("BDEV") });
         QCOMPARE(c.lastSend().index, second);
+        const qsizetype beforeConfirm = c.client.keySends.size();
         c.client.answerKeySend(c.lastSend(), true);
+        c.confirmKeySwitch(beforeConfirm);
         QTRY_VERIFY2_WITH_TIMEOUT(c.adopted() == second,
                                   "a joiner waited out the fallback although "
                                   "no holder we can name was left to wait "
@@ -4062,7 +4182,9 @@ private Q_SLOTS:
         QVERIFY2(c.adopted() == second,
                  "the answer for the key in use started the switch to the "
                  "next one, whose own send was never answered");
+        const qsizetype beforeConfirm = c.client.keySends.size();
         c.client.answerKeySend(thirdSend, true);
+        c.confirmKeySwitch(beforeConfirm);
         QTRY_COMPARE_WITH_TIMEOUT(c.adopted(), third, 3000);
     }
 
@@ -4103,7 +4225,9 @@ private Q_SLOTS:
         QCOMPARE(c.lastSend().devices,
                  (QStringList{ QStringLiteral("ADEV"), QStringLiteral("BDEV") }));
         QCOMPARE(c.adopted(), first);
+        const qsizetype beforeConfirm = c.client.keySends.size();
         c.client.answerKeySend(c.lastSend(), true);
+        c.confirmKeySwitch(beforeConfirm);
         QTRY_COMPARE_WITH_TIMEOUT(c.adopted(), second, 3000);
     }
 
@@ -4219,7 +4343,9 @@ private Q_SLOTS:
         QCOMPARE(c.lastSend().index, second);
         QCOMPARE(c.lastSend().devices,
                  (QStringList{ QStringLiteral("ADEV"), QStringLiteral("BDEV") }));
+        const qsizetype beforeConfirm = c.client.keySends.size();
         c.client.answerKeySend(c.lastSend(), true);
+        c.confirmKeySwitch(beforeConfirm);
         QTRY_COMPARE_WITH_TIMEOUT(c.adopted(), second, 3000);
     }
 
@@ -4265,11 +4391,17 @@ private Q_SLOTS:
         QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("DDEV") });
 
         c.client.answerKeySend(rollout, true);
+        QVERIFY(c.newest() == second);
+        c.client.answerKeySend(c.lastSend(), true);
+        const qsizetype beforeConfirm = c.client.keySends.size();
+        c.confirmKeySwitch(beforeConfirm);
         QTRY_VERIFY_WITH_TIMEOUT(c.newest() != second, 3000);
         QCOMPARE(c.lastSend().index, c.newest());
         QCOMPARE(c.lastSend().devices,
                  (QStringList{ QStringLiteral("ADEV"), QStringLiteral("DDEV") }));
+        const qsizetype beforeThirdConfirm = c.client.keySends.size();
         c.client.answerKeySend(c.lastSend(), true);
+        c.confirmKeySwitch(beforeThirdConfirm);
         QTRY_COMPARE_WITH_TIMEOUT(c.adopted(), c.newest(), 3000);
     }
 
@@ -4463,9 +4595,14 @@ private Q_SLOTS:
         RtcParticipant peer = KeyLaneCall::participant(
             QStringLiteral("@peer:example.org"), QStringLiteral("PEER"),
             1000);
-        c.answerMembership(peer);
-        c.deliver(
-            { sfuParticipant(peer.rtcIdentity, QStringLiteral("PA_PEER"), {}) });
+        const RtcParticipant other = KeyLaneCall::participant(
+            QStringLiteral("@other:example.org"), QStringLiteral("OTHER"),
+            1000);
+        c.answerMembership({ peer, other });
+        c.deliver({
+            sfuParticipant(peer.rtcIdentity, QStringLiteral("PA_PEER"), {}),
+            sfuParticipant(other.rtcIdentity, QStringLiteral("PA_OTHER"), {}),
+        });
         c.call.startKeyLaneForTest();
         QCOMPARE(c.client.keySends.size(), 1);
         const KeyRecordingClient::KeySend oldSend = c.lastSend();
@@ -4473,15 +4610,16 @@ private Q_SLOTS:
 
         RtcParticipant replacement = peer;
         replacement.joinedAtMs = 2000;
-        c.answerMembership(replacement);
+        c.answerMembership({ replacement, other });
         QCOMPARE(c.client.keySends.size(), 2);
 
         c.call.setKeyTimingForTest(100, 0);
         replacement.joinedAtMs = 3000;
-        c.answerMembership(replacement);
+        c.answerMembership({ replacement, other });
         QCOMPARE(c.client.keySends.size(), 3);
         QVERIFY(c.call.pendingKeySwitchMsForTest() > 0);
         QCOMPARE(c.call.deliveredKeyIndexForTest(), -1);
+        c.sfuLeave(QStringLiteral("OTHER"));
 
         // The first instance's success must not report delivery for the key
         // the pending switch is waiting on.
@@ -4542,21 +4680,35 @@ private Q_SLOTS:
 
     void aRefusedReplacementResultCannotFeedThePendingKeySwitch()
     {
-        KeyLaneCall c({ QStringLiteral("ADEV") });
+        KeyLaneCall c({ QStringLiteral("ADEV"), QStringLiteral("BDEV") });
         c.call.setKeyTimingForTest(100, 0, 60000);
+        c.answerMembership({
+            KeyLaneCall::memberFor(QStringLiteral("ADEV"), 1000),
+            KeyLaneCall::memberFor(QStringLiteral("BDEV"), 1000),
+        });
         c.sfuJoin(QStringLiteral("ADEV"), QStringLiteral("PA_A1"));
+        c.sfuJoin(QStringLiteral("BDEV"), QStringLiteral("PA_B1"));
         c.call.startKeyLaneForTest();
         const int first = c.newest();
         QCOMPARE(c.client.keySends.size(), 1);
 
-        c.answerMembership(KeyLaneCall::memberFor(QStringLiteral("ADEV"), 2000));
+        c.answerMembership({
+            KeyLaneCall::memberFor(QStringLiteral("ADEV"), 2000),
+            KeyLaneCall::memberFor(QStringLiteral("BDEV"), 1000),
+        });
         QCOMPARE(c.client.keySends.size(), 2);
         const KeyRecordingClient::KeySend oldSend = c.lastSend();
-        QCOMPARE(oldSend.devices, QStringList{ QStringLiteral("ADEV") });
+        QCOMPARE(oldSend.devices,
+                 (QStringList{ QStringLiteral("ADEV"),
+                               QStringLiteral("BDEV") }));
         QVERIFY(c.call.pendingKeySwitchMsForTest() > 0);
+        c.sfuLeave(QStringLiteral("BDEV"));
 
         c.client.refuseSends = true;
-        c.answerMembership(KeyLaneCall::memberFor(QStringLiteral("ADEV"), 3000));
+        c.answerMembership({
+            KeyLaneCall::memberFor(QStringLiteral("ADEV"), 3000),
+            KeyLaneCall::memberFor(QStringLiteral("BDEV"), 1000),
+        });
         QCOMPARE(c.client.keySends.size(), 2);
         QCOMPARE(c.call.deliveredKeyIndexForTest(), -1);
 
@@ -4572,7 +4724,9 @@ private Q_SLOTS:
         QCOMPARE(c.client.keySends.size(), 3);
         QCOMPARE(c.lastSend().devices, QStringList{ QStringLiteral("ADEV") });
         QCOMPARE(c.lastSend().index, oldSend.index);
+        const qsizetype beforeConfirm = c.client.keySends.size();
         c.client.answerKeySend(c.lastSend(), true);
+        c.confirmKeySwitch(beforeConfirm);
         QTRY_COMPARE_WITH_TIMEOUT(c.adopted(), oldSend.index, 3000);
     }
 
@@ -4755,7 +4909,9 @@ private Q_SLOTS:
         c.sfuJoin(QStringLiteral("BDEV"), QStringLiteral("PA_B1"));
         c.call.startKeyLaneForTest();
         c.sfuLeave(QStringLiteral("BDEV"));
+        const qsizetype beforeConfirm = c.client.keySends.size();
         c.client.answerKeySend(c.lastSend(), true);
+        c.confirmKeySwitch(beforeConfirm);
         QTRY_COMPARE_WITH_TIMEOUT(c.adopted(), c.newest(), 3000);
         QSet<int> firstCall;
         for (const KeyRecordingClient::KeySend &send : c.client.keySends)
