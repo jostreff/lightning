@@ -870,7 +870,7 @@ private Q_SLOTS:
         QVERIFY(delegate.contains(QStringLiteral(
             "(!roomActivityVisible || suppressedAsThreadRoot"
             " || dividerSuppressed"
-            "\n         || deletedFollower || !threadSearchVisible) ? 0")));
+            "\n         || deletedFollower || !threadSearchVisible || ignoredCallRow) ? 0")));
         QVERIFY(settings.contains(QStringLiteral("Show room activity")));
         QVERIFY(settings.contains(QStringLiteral(
             "onToggled: app.settings.showRoomActivity = checked")));
