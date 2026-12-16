@@ -122,6 +122,7 @@ private:
         double size = 1.0;
         bool rendered = true;
         bool visible = false;
+        bool retained = false; // screen-hidden: timeline + backend view kept open
         bool atLatest = false;
         bool threadFailed = false;
         bool panelOwned = false;

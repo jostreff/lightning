@@ -59,6 +59,23 @@ public:
     }
 };
 
+class CancelCountingClient : public MockMatrixClient
+{
+public:
+    using MockMatrixClient::MockMatrixClient;
+
+    QStringList cancelledRooms;
+    QStringList cancelledTransactions;
+
+    bool supportsCancelSend() const override { return true; }
+
+    void cancelSend(const QString &roomId, const QString &transactionId) override
+    {
+        cancelledRooms.append(roomId);
+        cancelledTransactions.append(transactionId);
+    }
+};
+
 struct Harness {
     QStringList warnings;
     std::unique_ptr<QQmlApplicationEngine> engine;
@@ -129,6 +146,19 @@ QVariantMap failedEcho(AppController &app, const QString &category,
     fixture.insert(QStringLiteral("sendErrorCategory"), category);
     fixture.insert(QStringLiteral("sendErrorUsers"), users);
     return fixture;
+}
+
+TimelineEvent sendingEvent()
+{
+    TimelineEvent event;
+    event.roomId = kRoom;
+    event.eventId = QStringLiteral("");
+    event.itemId = QStringLiteral("sending-item");
+    event.sender = kOwnAccount;
+    event.body = QStringLiteral("hello");
+    event.status = TimelineEvent::Sending;
+    event.transactionId = QStringLiteral("txn-sending");
+    return event;
 }
 
 TimelineEvent failedEvent(const QString &category, const QStringList &users)
@@ -249,6 +279,7 @@ private Q_SLOTS:
     void anUnclassifiedFailureStillNamesTheFailure_data();
     void anUnclassifiedFailureStillNamesTheFailure();
     void anUnsupportedEncryptionFailureNamesItsCause();
+    void theCancelLinkCancelsTheSendingRow();
 
 private:
     QTemporaryDir m_configHome;
@@ -687,6 +718,33 @@ void SendPolicyFailureQmlTest::anUnsupportedEncryptionFailureNamesItsCause()
     QVERIFY2(!link || !link->isVisible(),
              "unsupported encryption is not a trust-policy action");
     QCOMPARE(client.retried, 0);
+}
+
+void SendPolicyFailureQmlTest::theCancelLinkCancelsTheSendingRow()
+{
+    AppController app(AppController::MockBackend, false, memoryKeyring);
+    CancelCountingClient client;
+    TimelineModel model;
+    model.setClient(&client);
+    client.resetTimelineForTest(kRoom, { sendingEvent() }, 0);
+    model.setRoomId(kRoom);
+    QVERIFY(model.canCancelSend(0));
+
+    QVariantMap fixture = failedEcho(app, QStringLiteral(""));
+    fixture.insert(QStringLiteral("status"), 1);
+    fixture.insert(QStringLiteral("sendErrorCategory"), QStringLiteral(""));
+    fixture.insert(QStringLiteral("eventId"), QStringLiteral(""));
+    Harness harness;
+    QVERIFY(load(app, model, fixture, harness));
+
+    auto *link = findVisual(harness.root, QStringLiteral("cancelSendLink"));
+    QVERIFY2(link && link->isVisible(),
+             "a sending row offers no Cancel link");
+    QVERIFY(link->width() > 0 && link->height() > 0);
+    click(harness.window.get(), link);
+    QCOMPARE(client.cancelledTransactions,
+             QStringList{ QStringLiteral("txn-sending") });
+    QCOMPARE(client.cancelledRooms, QStringList{ kRoom });
 }
 
 QTEST_MAIN(SendPolicyFailureQmlTest)
