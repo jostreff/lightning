@@ -2071,6 +2071,9 @@ function(_lightning_configure_qml_module target _scope)
         if(UNIX AND NOT APPLE)
             # Rust static libraries commonly need libdl/libpthread/libm.
             target_link_libraries(${target} ${_scope} dl pthread m)
+        elseif(WIN32)
+            # Rust 1.98 std imports NtCreateNamedPipeFile from ntdll.
+            target_link_libraries(${target} ${_scope} ntdll)
         endif()
 
         target_compile_definitions(${target} ${_scope} ENABLE_RUST_SDK_BACKEND=1)
