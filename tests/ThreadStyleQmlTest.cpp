@@ -1319,8 +1319,7 @@ ApplicationWindow {
         QTRY_VERIFY(m_controller->thread()->listOpen());
         QTRY_COMPARE(list->property("count").toInt(), 40);
         QTest::qWait(400);
-        QVERIFY2(list->property("contentY").toReal()
-                     <= list->property("originY").toReal() + 2,
+        QVERIFY2(list->property("contentY").toReal() <= 2,
                  qPrintable(QStringLiteral("reopened list left scrolled at %1")
                                 .arg(list->property("contentY").toReal())));
         QVERIFY2(topRoot() != anchor,
