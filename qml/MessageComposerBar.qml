@@ -1021,45 +1021,29 @@ Item {
     function checkEmojiAutoConvert(editor) {
         if (root.emojiAutoConverting || editor !== root.activeInput())
             return
-        var candidate = null
-        if (editor === richInput && editor.cursorPosition >= 4) {
-            var around = editor.getText(editor.cursorPosition - 2,
-                                          editor.cursorPosition)
-            if (around.charAt(0) === ':' && around.charAt(1) === ' ') {
-                var before = editor.getText(0, editor.length)
-                var closeColon = editor.cursorPosition - 2
-                var j = closeColon
-                while (j > 0 && /[A-Za-z0-9_+\-]/.test(before.charAt(j - 1)))
-                    j--
-                if (j > 0 && j < closeColon && before.charAt(j - 1) === ':'
-                        && (j - 1 === 0
-                            || /[\s(\[{]/.test(before.charAt(j - 2))))
-                    candidate = {
-                        start: j - 1,
-                        original: before.substring(j - 1,
-                                                     editor.cursorPosition - 1)
-                    }
+        if (editor === richInput) {
+            var text = editor.getText(0, editor.length)
+            var edit = pane.composer.shortcodeAutoConvertEdit(
+                text, editor.cursorPosition)
+            if (!edit || edit.start === undefined)
+                return
+            root.emojiAutoConverting = true
+            editor.remove(edit.start, edit.start + edit.length)
+            editor.insert(edit.start, edit.replacement)
+            editor.cursorPosition = edit.cursor
+            root.emojiAutoConverting = false
+            root.richEmojiUndo = {
+                start: edit.start, emoji: edit.replacement,
+                original: text.substr(edit.start, edit.length), cursor: edit.cursor
             }
+            return
         }
         root.emojiAutoConverting = true
         var pos = pane.composer.maybeAutoConvertShortcodeBeforeCursor(
             editor.cursorPosition)
-        if (pos >= 0 && editor !== richInput)
-            editor.cursorPosition = pos
         root.emojiAutoConverting = false
-        if (pos >= 0 && candidate && editor === richInput) {
-            var nowText = editor.getText(0, editor.length)
-            var spaceAt = nowText.indexOf(' ', candidate.start)
-            var emojiEnd = spaceAt >= 0 ? spaceAt : nowText.length
-            var emoji = nowText.substring(candidate.start, emojiEnd)
-            if (emoji.length > 0) {
-                editor.cursorPosition = emojiEnd + 1
-                root.richEmojiUndo = {
-                    start: candidate.start, emoji: emoji,
-                    original: candidate.original, cursor: editor.cursorPosition
-                }
-            }
-        }
+        if (pos >= 0)
+            editor.cursorPosition = pos
     }
     function _isUndoKey(event) {
         return event.matches(StandardKey.Undo)
@@ -3508,16 +3492,6 @@ Item {
                                 }
                                 if (root.undoRichEmojiAutoConvert(richInput, event))
                                     return
-                                if ((event.key === Qt.Key_Backspace
-                                     && event.modifiers === Qt.NoModifier)
-                                        || event.matches(StandardKey.Undo)) {
-                                    var undone = pane.composer.undoShortcodeAutoConvert(
-                                        richInput.cursorPosition)
-                                    if (undone >= 0) {
-                                        event.accepted = true
-                                        return
-                                    }
-                                }
                                 if (richAutocorrect.handleKey(event))
                                     return
                                 var timelineAction =
