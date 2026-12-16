@@ -8,11 +8,13 @@
 #include <QtTest/QtTest>
 
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQmlProperty>
 #include <QElapsedTimer>
 #include <QFile>
+#include <memory>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSettings>
@@ -64,35 +66,47 @@ QQuickItem *gridItemAt(QQuickItem *grid, int index)
 class PickerScene {
 public:
     QQmlApplicationEngine engine;
-    QQuickWindow window;
+    std::unique_ptr<QObject> root;
+    QQuickWindow *window = nullptr;
     QStringList warnings;
     QObject *picker = nullptr;
 
     bool load(QObject *app, const char *element)
     {
-        window.resize(900, 700);
         QObject::connect(&engine, &QQmlEngine::warnings,
                          [this](const QList<QQmlError> &errors) {
                              for (const auto &e : errors)
                                  warnings << e.toString();
                          });
         engine.rootContext()->setContextProperty("app", app);
-        QSignalSpy createdSpy(&engine, &QQmlApplicationEngine::objectCreated);
-        engine.loadFromModule(QStringLiteral("MatrixClient"),
-                              QString::fromLatin1(element));
-        if (createdSpy.isEmpty() && !createdSpy.wait(5000))
+        const QString scene = QStringLiteral(
+            "import QtQuick\n"
+            "import QtQuick.Controls\n"
+            "import MatrixClient\n"
+            "ApplicationWindow {\n"
+            "    width: 900; height: 700; visible: true\n"
+            "    Rectangle {\n"
+            "        id: bar\n"
+            "        objectName: \"composerBar\"\n"
+            "        anchors.left: parent.left; anchors.right: parent.right\n"
+            "        anchors.bottom: parent.bottom; anchors.margins: 12\n"
+            "        height: 60; color: \"#202030\"\n"
+            "    }\n"
+            "    %1 { objectName: \"picker\"; anchorItem: bar }\n"
+            "}\n")
+            .arg(QString::fromLatin1(element));
+        QQmlComponent component(&engine);
+        component.setData(scene.toUtf8(),
+                          QUrl(QStringLiteral("pickerscene.qml")));
+        root.reset(component.create());
+        if (!root || component.isError())
             return false;
-        picker = createdSpy.at(createdSpy.count() - 1).at(0).value<QObject *>();
-        if (!picker)
+        window = qobject_cast<QQuickWindow *>(root.get());
+        if (!window)
             return false;
-        if (auto *item = qobject_cast<QQuickItem *>(picker))
-            item->setParentItem(window.contentItem());
-        else if (auto *popupItem =
-                     picker->property("contentItem").value<QQuickItem *>())
-            popupItem->setParentItem(window.contentItem());
-        window.show();
-        QCoreApplication::processEvents();
-        return true;
+        picker = root->findChild<QObject *>(QStringLiteral("picker"));
+        QTest::qWaitForWindowExposed(window, 5000);
+        return picker != nullptr;
     }
 
     bool noBindingLoops() const
@@ -554,7 +568,7 @@ private Q_SLOTS:
         QCoreApplication::processEvents();
         timer.start();
         for (const QChar c : QStringLiteral("smi"))
-            QTest::keyClick(&scene.window, c.toLatin1());
+            QTest::keyClick(scene.window, c.toLatin1());
         settled = settleUntil([&] {
             return catalog->searchText() == QStringLiteral("smi")
                 && gridItemAt(grid, 0) != nullptr;
@@ -613,7 +627,7 @@ private Q_SLOTS:
         QCoreApplication::processEvents();
         timer.start();
         for (const QChar c : QStringLiteral("img1"))
-            QTest::keyClick(&scene.window, c.toLatin1());
+            QTest::keyClick(scene.window, c.toLatin1());
         settled = settleUntil([&] {
             return controller.stickers()->filter()
                     == QStringLiteral("img1");
