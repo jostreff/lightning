@@ -807,7 +807,7 @@ fn a_decrypted_thread_reply_missing_from_the_open_thread_enters_it() {
         api::client::sync::sync_events::msc4186 as v5, device_id,
         events::AnySyncTimelineEvent, serde::Raw, UserId,
     };
-    use matrix_sdk_base::crypto::olm::{EncryptionSettings, OlmMachine};
+    use matrix_sdk_base::crypto::{olm::EncryptionSettings, OlmMachine};
     use matrix_sdk_base::RequestedRequiredStates;
     use matrix_sdk_ui::timeline::TimelineFocus;
     use serde_json::json;
