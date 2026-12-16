@@ -1305,9 +1305,33 @@ void MessageSearchController::onLocalSearchFinished(
     }
     pruneRedacted();
 
-    beginResetModel();
-    m_rows = std::move(rows);
-    endResetModel();
+    // A grown local page is a superset of the last one, re-asked with a
+    // bigger limit: when the prefix still matches, only the tail is new.
+    const bool appends = m_pendingIsNextPage && !m_rows.isEmpty()
+        && rows.size() >= m_rows.size()
+        && std::equal(m_rows.cbegin(), m_rows.cend(), rows.cbegin(),
+                      [](const QVariantMap &a, const QVariantMap &b) {
+                          return a.value(QStringLiteral("eventId"))
+                              == b.value(QStringLiteral("eventId"));
+                      });
+    if (appends) {
+        for (int i = 0; i < m_rows.size(); ++i) {
+            if (m_rows.at(i) != rows.at(i)) {
+                m_rows[i] = rows.at(i);
+                Q_EMIT dataChanged(index(i), index(i));
+            }
+        }
+        if (rows.size() > m_rows.size()) {
+            const int first = m_rows.size();
+            beginInsertRows({}, first, int(rows.size()) - 1);
+            m_rows.append(rows.mid(first));
+            endInsertRows();
+        }
+    } else {
+        beginResetModel();
+        m_rows = std::move(rows);
+        endResetModel();
+    }
     m_totalCount = static_cast<quint64>(m_rows.size());
     // No cursor: more exists only if the page came back full, where full means
     // the limit this request asked for (not kLocalPage), otherwise canLoadMore

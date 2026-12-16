@@ -13057,12 +13057,18 @@ pub unsafe extern "C" fn mx_rust_local_search(
             eprintln!("local search: index unavailable: {err}");
             return Err(err);
         }
-        let guard = admit_correlated_read(bridge, opoutcome::Family::Search, op_id)?;
-        let lifecycle = guard.lifecycle();
+        let index = Arc::clone(&bridge.search_index);
+        let terminal = Arc::clone(&bridge.command_events);
+        let timelines = Arc::clone(&bridge.timelines);
+        let lifecycle = timelines.lifecycle();
         if !bridge.timelines.lifecycle_current(lifecycle) {
             return Ok(String::new());
         }
-
+        // The query runs on a worker: its cost grows with the index, the caller's thread is the GUI's.
+        if !bridge.spawn_correlated_action_emitting(
+            opoutcome::Family::Search,
+            op_id,
+            async move {
         let result = if !localsearch::query_is_long_enough(&query) {
             json!({
                 "type": "local_search_result", "op_id": op_id,
@@ -13073,7 +13079,7 @@ pub unsafe extern "C" fn mx_rust_local_search(
             })
         } else {
             let searched = (|| -> Result<Vec<localsearch::Hit>, String> {
-                let guard = bridge.search_index.lock()
+                let guard = index.lock()
                     .map_err(|_| "search index unavailable".to_owned())?;
                 let index = guard.as_ref()
                     .ok_or_else(|| "search index unavailable".to_owned())?;
@@ -13107,11 +13113,14 @@ pub unsafe extern "C" fn mx_rust_local_search(
                 }
             }
         };
-        if !bridge.timelines.lifecycle_current(lifecycle) {
-            return Ok(String::new());
+        if !timelines.lifecycle_current(lifecycle) {
+            return;
         }
-        enqueue_terminal_routed(&bridge.command_events, None, None, result);
-        drop(guard);
+        enqueue_terminal_routed(&terminal, None, None, result);
+            },
+        ) {
+            return Err("the operation queue is busy".to_owned());
+        }
         Ok(String::new())
     })
 }
