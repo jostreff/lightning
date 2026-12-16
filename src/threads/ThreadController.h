@@ -247,6 +247,7 @@ private Q_SLOTS:
                                    bool ok, const QString &category);
 
 private:
+    void closeInternal(bool clearModelNow);
     void traceState(const char *reason) const;
     void setState(State state, const QString &failureCategory = QString());
     void onEventRedacted(const QString &roomId, const QString &eventId);

@@ -217,7 +217,7 @@ void ThreadController::setClient(MatrixClient *client)
     if (m_client)
         m_client->disconnect(this);
     ++m_dropGeneration;
-    close();
+    closeInternal(true);
     closeListSubscription();
     discardAllAttachments();
     m_pendingThreadReads.clear();
@@ -433,7 +433,7 @@ void ThreadController::setClient(MatrixClient *client)
                 [this] {
                     m_pendingThreadReads.clear();
                     m_threadReadThroughMs.clear();
-                    close();
+                    closeInternal(true);
                     closeListSubscription();
                     discardAllAttachments();
                 });
@@ -535,6 +535,11 @@ void ThreadController::reopen()
 
 void ThreadController::close()
 {
+    closeInternal(false);
+}
+
+void ThreadController::closeInternal(bool clearModelNow)
+{
     m_draftDebounce.stop();
     saveDraftNow();
     parkAttachments();
@@ -548,13 +553,17 @@ void ThreadController::close()
     m_slashJoinOp = 0;
     m_rootEventId.clear();
     m_failureCategory.clear();
-    // Clearing the model destroys every reply delegate; the panel is
-    // already hidden by the Closed state, so let the next turn do it.
-    const QString modelId = m_model.roomId();
-    QTimer::singleShot(0, this, [this, modelId] {
-        if (m_state == Closed && m_model.roomId() == modelId)
-            m_model.setRoomId(QString{});
-    });
+    if (clearModelNow) {
+        m_model.setRoomId(QString{});
+    } else {
+        // Clearing the model destroys every reply delegate; the panel is
+        // already hidden by the Closed state, so let the next turn do it.
+        const QString modelId = m_model.roomId();
+        QTimer::singleShot(0, this, [this, modelId] {
+            if (m_state == Closed && m_model.roomId() == modelId)
+                m_model.setRoomId(QString{});
+        });
+    }
     cancelReply();
     clearComposerText();
     clearNavigation(true);
@@ -1451,7 +1460,7 @@ void ThreadController::handleCurrentRoomChanged(const QString &currentRoomId)
     if (m_state == Closed)
         return;
     if (currentRoomId != m_roomId)
-        close();
+        closeInternal(true);
 }
 
 void ThreadController::resetFollowState()
