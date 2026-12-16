@@ -774,14 +774,17 @@ bool MediaHistoryModel::matches(const Entry &e) const
 
 void MediaHistoryModel::rebuild()
 {
-    beginResetModel();
-    m_shown.clear();
-    m_shown.reserve(m_all.size());
+    QVector<int> shown;
+    shown.reserve(m_all.size());
     for (int i = 0; i < m_all.size(); ++i) {
         if (matches(m_all.at(i)))
-            m_shown.append(i);
+            shown.append(i);
     }
-    endResetModel();
+    if (shown != m_shown) {
+        beginResetModel();
+        m_shown = shown;
+        endResetModel();
+    }
     Q_EMIT countsChanged();
 }
 

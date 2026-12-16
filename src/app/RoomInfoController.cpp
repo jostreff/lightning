@@ -68,7 +68,11 @@ void RoomInfoController::setClient(MatrixClient *client)
         m_client->disconnect(this);
     m_client = client;
     clearMutualSummaries();
+    m_joinedSpacesCache.clear();
+    m_joinedSpacesDirty = true;
     if (m_client) {
+        connect(m_client, &MatrixClient::roomsChanged, this,
+                [this] { m_joinedSpacesDirty = true; });
         connect(m_client, &MatrixClient::roomProfileResult, this,
                 [this, clientGeneration](quint64 opId, const QString &roomId, const QString &,
                        bool ok, const QString &error) {
@@ -361,7 +365,15 @@ void RoomInfoController::clearSnapshot()
     m_canonicalSpaceParent.clear();
     m_powerLevels.clear();
     m_roomVersion.clear();
+    m_rowByUser.clear();
+    m_levelByUser.clear();
+    m_userIds.clear();
+    m_nameLower.clear();
+    m_userLower.clear();
+    m_sortKeys.clear();
+    m_memberships.clear();
     Q_EMIT membersChanged();
+    Q_EMIT memberRowsReplaced();
 }
 
 void RoomInfoController::clearPermissions()
@@ -448,6 +460,7 @@ void RoomInfoController::onRoomMembersReceived(quint64 opId,
             m_ownMembership = own;
             clearPermissions();
             m_canPublishCallMembership = false;
+            Q_EMIT memberRowsReplaced();
         }
         Q_EMIT membersChanged();
         return;
@@ -536,7 +549,59 @@ void RoomInfoController::onRoomMembersReceived(quint64 opId,
     m_canPublishCallMembership =
         !snapshot.contains(QStringLiteral("canPublishCallMembership"))
         || snapshot.value(QStringLiteral("canPublishCallMembership")).toBool();
+    rebuildMemberIndexes();
+    Q_EMIT memberRowsReplaced();
     Q_EMIT membersChanged();
+}
+
+void RoomInfoController::rebuildMemberIndexes()
+{
+    const int n = m_members.size();
+    m_rowByUser.clear();
+    m_levelByUser.clear();
+    m_userIds.clear();
+    m_nameLower.clear();
+    m_userLower.clear();
+    m_sortKeys.clear();
+    m_memberships.clear();
+    m_userIds.reserve(n);
+    m_nameLower.reserve(n);
+    m_userLower.reserve(n);
+    m_sortKeys.reserve(n);
+    m_memberships.reserve(n);
+    m_rowByUser.reserve(n);
+    m_levelByUser.reserve(n);
+    for (int i = 0; i < n; ++i) {
+        const QVariantMap row = m_members.at(i).toMap();
+        const QString userId = row.value(QStringLiteral("userId")).toString();
+        const QString displayName =
+            row.value(QStringLiteral("displayName")).toString();
+        m_userIds.append(userId);
+        m_nameLower.append(displayName.toLower());
+        m_userLower.append(userId.toLower());
+        m_sortKeys.append(displayName.isEmpty() ? userId : displayName);
+        m_memberships.append(row.value(QStringLiteral("membership")).toString());
+        if (!m_rowByUser.contains(userId)) {
+            m_rowByUser.insert(userId, i);
+            // Only explicit levels are cached; a missing key falls back to
+            // the live users-default at lookup, never a snapshot-time one.
+            if (row.contains(QStringLiteral("powerLevel")))
+                m_levelByUser.insert(
+                    userId, row.value(QStringLiteral("powerLevel")).toLongLong());
+        }
+    }
+}
+
+int RoomInfoController::memberRowIndex(const QString &userId) const
+{
+    if (memberIndexesReady())
+        return m_rowByUser.value(userId, -1);
+    for (int i = 0; i < m_members.size(); ++i) {
+        if (m_members.at(i).toMap().value(QStringLiteral("userId")).toString()
+            == userId)
+            return i;
+    }
+    return -1;
 }
 
 void RoomInfoController::onMembersChanged(const QString &roomId)
@@ -733,24 +798,23 @@ bool RoomInfoController::canModerate(const QString &userId,
     // The target must be a loaded snapshot row; absence is "unknown" and
     // fails closed. Levels may be negative (Element's "Restricted" is -1), so
     // no sentinel can mean unknown.
-    for (const QVariant &value : m_members) {
-        const QVariantMap row = value.toMap();
-        if (row.value(QStringLiteral("userId")).toString() != userId)
-            continue;
-        if (row.value(QStringLiteral("isOwn")).toBool())
-            return false;
-        if (!row.contains(QStringLiteral("powerLevel")))
-            return false;
-        const bool banned = row.value(QStringLiteral("membership"))
-                                .toString() == QLatin1String("banned");
-        if (isUnban != banned)
-            return false;
-        // Strictly below the viewer's own level (Element semantics; the
-        // server enforces regardless).
-        return row.value(QStringLiteral("powerLevel")).toLongLong()
-               < m_ownPowerLevel;
-    }
-    return false;
+    const int idx = memberRowIndex(userId);
+    if (idx < 0)
+        return false;
+    const QVariantMap row = m_members.at(idx).toMap();
+    if (row.value(QStringLiteral("isOwn")).toBool())
+        return false;
+    if (!row.contains(QStringLiteral("powerLevel")))
+        return false;
+    const bool banned =
+        row.value(QStringLiteral("membership")).toString()
+        == QLatin1String("banned");
+    if (isUnban != banned)
+        return false;
+    // Strictly below the viewer's own level (Element semantics; the
+    // server enforces regardless).
+    return row.value(QStringLiteral("powerLevel")).toLongLong()
+           < m_ownPowerLevel;
 }
 
 void RoomInfoController::kickMember(const QString &userId,
@@ -862,6 +926,8 @@ void RoomInfoController::onModerationFinished(quint64 opId,
 
 qlonglong RoomInfoController::powerLevelFor(const QString &userId) const
 {
+    if (memberIndexesReady())
+        return m_levelByUser.value(userId, m_usersDefaultPowerLevel);
     for (const QVariant &value : m_members) {
         const QVariantMap row = value.toMap();
         if (row.value(QStringLiteral("userId")).toString() != userId)
@@ -901,22 +967,20 @@ bool RoomInfoController::canSetPowerLevel(const QString &userId,
         return false;
     if (level > m_ownPowerLevel)
         return false;
-    for (const QVariant &value : m_members) {
-        const QVariantMap row = value.toMap();
-        if (row.value(QStringLiteral("userId")).toString() != userId)
-            continue;
-        if (!row.contains(QStringLiteral("powerLevel")))
-            return false;
-        const qlonglong current =
-            row.value(QStringLiteral("powerLevel")).toLongLong();
-        if (current == level)
-            return false;
-        if (row.value(QStringLiteral("isOwn")).toBool()) {
-            return level < current && current < kCreatorPowerLevel;
-        }
-        return current < m_ownPowerLevel;
+    const int idx = memberRowIndex(userId);
+    if (idx < 0)
+        return false;
+    const QVariantMap row = m_members.at(idx).toMap();
+    if (!row.contains(QStringLiteral("powerLevel")))
+        return false;
+    const qlonglong current =
+        row.value(QStringLiteral("powerLevel")).toLongLong();
+    if (current == level)
+        return false;
+    if (row.value(QStringLiteral("isOwn")).toBool()) {
+        return level < current && current < kCreatorPowerLevel;
     }
-    return false;
+    return current < m_ownPowerLevel;
 }
 
 void RoomInfoController::setMemberPowerLevel(const QString &userId,
@@ -1129,19 +1193,23 @@ void RoomInfoController::setAltAliases(const QStringList &aliases)
 
 QVariantList RoomInfoController::joinedSpaces() const
 {
+    if (!m_joinedSpacesDirty)
+        return m_joinedSpacesCache;
     QVariantList out;
-    if (!m_client)
-        return out;
-    const QList<RoomInfo> rooms = m_client->rooms();
-    for (const RoomInfo &room : rooms) {
-        if (!room.isSpace || room.membership != RoomInfo::Joined)
-            continue;
-        out.append(QVariantMap{
-            { QStringLiteral("roomId"), room.id },
-            { QStringLiteral("name"),
-              room.name.isEmpty() ? room.id : room.name },
-        });
+    if (m_client) {
+        const QList<RoomInfo> rooms = m_client->rooms();
+        for (const RoomInfo &room : rooms) {
+            if (!room.isSpace || room.membership != RoomInfo::Joined)
+                continue;
+            out.append(QVariantMap{
+                { QStringLiteral("roomId"), room.id },
+                { QStringLiteral("name"),
+                  room.name.isEmpty() ? room.id : room.name },
+            });
+        }
     }
+    m_joinedSpacesCache = out;
+    m_joinedSpacesDirty = false;
     return out;
 }
 
@@ -1401,11 +1469,9 @@ QVariantMap RoomInfoController::memberFor(const QString &userId,
         return {};
 
     if (!roomId.isEmpty() && roomId == m_roomId) {
-        for (const QVariant &value : m_members) {
-            const QVariantMap row = value.toMap();
-            if (row.value(QStringLiteral("userId")).toString() == userId)
-                return row;
-        }
+        const int idx = memberRowIndex(userId);
+        if (idx >= 0)
+            return m_members.at(idx).toMap();
     }
 
     if (!m_client || roomId.isEmpty())
@@ -1442,41 +1508,52 @@ QVariantList RoomInfoController::visibleMembers(const QString &needle,
 {
     const QString lc = needle.trimmed().toLower();
     const QString facet = membership.trimmed();
-    QVariantList out;
-    out.reserve(m_members.size());
-    for (const QVariant &value : m_members) {
-        const QVariantMap row = value.toMap();
+    const bool ready = memberIndexesReady();
+    const int n = m_members.size();
+    auto fieldOf = [this, ready](int i, const QStringList &cache,
+                                 const char *key) -> QString {
+        return ready ? cache.at(i)
+                     : m_members.at(i).toMap().value(QLatin1String(key)).toString();
+    };
+    QList<int> kept;
+    kept.reserve(n);
+    for (int i = 0; i < n; ++i) {
         if (!facet.isEmpty()
-            && row.value(QStringLiteral("membership")).toString() != facet) {
+            && fieldOf(i, m_memberships, "membership") != facet)
             continue;
+        if (!lc.isEmpty()) {
+            const QString nameKey =
+                ready ? m_nameLower.at(i)
+                      : fieldOf(i, m_nameLower, "displayName").toLower();
+            const QString userKey =
+                ready ? m_userLower.at(i)
+                      : fieldOf(i, m_userLower, "userId").toLower();
+            if (!nameKey.contains(lc) && !userKey.contains(lc))
+                continue;
         }
-        if (!lc.isEmpty()
-            && !row.value(QStringLiteral("displayName")).toString().toLower().contains(lc)
-            && !row.value(QStringLiteral("userId")).toString().toLower().contains(lc)) {
-            continue;
-        }
-        out.append(row);
+        kept.append(i);
     }
     if (alphabetical) {
-        std::sort(out.begin(), out.end(),
-                  [](const QVariant &lhs, const QVariant &rhs) {
-                      const QVariantMap a = lhs.toMap();
-                      const QVariantMap b = rhs.toMap();
-                      const QString an =
-                          a.value(QStringLiteral("displayName")).toString().isEmpty()
-                              ? a.value(QStringLiteral("userId")).toString()
-                              : a.value(QStringLiteral("displayName")).toString();
-                      const QString bn =
-                          b.value(QStringLiteral("displayName")).toString().isEmpty()
-                              ? b.value(QStringLiteral("userId")).toString()
-                              : b.value(QStringLiteral("displayName")).toString();
-                      const int cmp = an.compare(bn, Qt::CaseInsensitive);
-                      if (cmp != 0)
-                          return cmp < 0;
-                      return a.value(QStringLiteral("userId")).toString()
-                             < b.value(QStringLiteral("userId")).toString();
-                  });
+        std::sort(kept.begin(), kept.end(), [&](int lhs, int rhs) {
+            const QString an =
+                ready ? m_sortKeys.at(lhs) : fieldOf(lhs, m_sortKeys, "displayName").isEmpty()
+                            ? fieldOf(lhs, m_sortKeys, "userId")
+                            : fieldOf(lhs, m_sortKeys, "displayName");
+            const QString bn =
+                ready ? m_sortKeys.at(rhs) : fieldOf(rhs, m_sortKeys, "displayName").isEmpty()
+                            ? fieldOf(rhs, m_sortKeys, "userId")
+                            : fieldOf(rhs, m_sortKeys, "displayName");
+            const int cmp = an.compare(bn, Qt::CaseInsensitive);
+            if (cmp != 0)
+                return cmp < 0;
+            return fieldOf(lhs, m_userIds, "userId")
+                   < fieldOf(rhs, m_userIds, "userId");
+        });
     }
+    QVariantList out;
+    out.reserve(kept.size());
+    for (const int i : kept)
+        out.append(m_members.at(i));
     return out;
 }
 
@@ -1489,11 +1566,10 @@ QVariantList RoomInfoController::memberRoleGroups(const QString &needle,
     QHash<qlonglong, QVariantList> buckets;
     for (const QVariant &value : rows) {
         const QVariantMap row = value.toMap();
-        const QString userId = row.value(QStringLiteral("userId")).toString();
         const qlonglong level =
             row.contains(QStringLiteral("powerLevel"))
                 ? row.value(QStringLiteral("powerLevel")).toLongLong()
-                : powerLevelFor(userId);
+                : m_usersDefaultPowerLevel;
         if (!buckets.contains(level))
             order.append(level);
         buckets[level].append(row);
