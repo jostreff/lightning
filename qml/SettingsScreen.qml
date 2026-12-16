@@ -78,7 +78,6 @@ Item {
     onVisibleChanged: {
         if (!visible) {
             root.forgetTransientBackupState()
-            root.keptSections = []
             root.anchorCache = ({})
             if (settingsSearchField)
                 settingsSearchField.text = ""
@@ -1999,7 +1998,9 @@ Item {
     }
 
     property string section: "appearance"
-    property var keptSections: []
+    // All sections built at creation (the warm load runs off the GUI thread), so a switch only toggles visibility.
+    property var keptSections: ["appearance", "layout", "chat", "shortcuts",
+        "privacy", "notifications", "sound", "account", "sessions", "labs", "about"]
     function sectionLive(key) {
         return root.section === key || root.keptSections.indexOf(key) >= 0
     }

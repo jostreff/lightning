@@ -376,6 +376,51 @@ private slots:
         delete m_controller;
     }
 
+    void everySectionIsBuiltBeforeItIsFirstVisited()
+    {
+        m_controller->showMain();
+        QCoreApplication::processEvents();
+        if (auto *loader = m_window->findChild<QQuickItem *>(
+                QStringLiteral("settingsViewLoader"))) {
+            loader->setProperty("warm", true);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(
+            findItem(m_window->contentItem(),
+                     QStringLiteral("settingsScreenRoot")) != nullptr,
+            5000);
+        auto *screen = findItem(m_window->contentItem(),
+                                QStringLiteral("settingsScreenRoot"));
+        QVERIFY(screen);
+        screen->setProperty("section", QStringLiteral("appearance"));
+        m_controller->showSettings();
+        m_controller->showSettingsSection(QStringLiteral("appearance"));
+        QCoreApplication::processEvents();
+        m_controller->showMain();
+        QCoreApplication::processEvents();
+
+        auto *comboBefore = findItem(m_window->contentItem(),
+                                     QStringLiteral("presenceDisplayCombo"));
+        QVERIFY2(comboBefore,
+                 "the Privacy page was not built before Privacy was visited");
+
+        m_controller->showSettings();
+        m_controller->showSettingsSection(QStringLiteral("privacy"));
+        QCoreApplication::processEvents();
+        QCOMPARE(screen->property("section").toString(),
+                 QStringLiteral("privacy"));
+        auto *comboAfter = findItem(m_window->contentItem(),
+                                    QStringLiteral("presenceDisplayCombo"));
+        QCOMPARE(comboAfter, comboBefore);
+
+        m_controller->showSettingsSection(QStringLiteral("appearance"));
+        QCoreApplication::processEvents();
+        m_controller->showMain();
+        QCoreApplication::processEvents();
+        QCOMPARE(findItem(m_window->contentItem(),
+                          QStringLiteral("presenceDisplayCombo")),
+                 comboBefore);
+    }
+
     void gifSettingsCombosDisplayPersistedValuesOnFirstOpen()
     {
         m_controller->settings()->setGifAutoplay(2);
