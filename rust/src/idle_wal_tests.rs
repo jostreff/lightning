@@ -21,8 +21,19 @@ use matrix_sdk_base::{
     StateChanges, StateStore, StateStoreDataKey, StateStoreDataValue,
     crypto::store::{CryptoStore, types::Changes},
     event_cache::store::EventCacheStore,
+    linked_chunk::ChunkContent,
 };
 use serde_json::json;
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use matrix_sdk::{
+    ruma::api::client::sync::sync_events::msc4186 as v5,
+    test_utils::mocks::MatrixMockServer,
+};
+use matrix_sdk_base::RequestedRequiredStates;
+use matrix_sdk_ui::timeline::{TimelineBuilder, TimelineFocus};
 
 fn store_dir(tag: &str) -> PathBuf {
     let dir =
@@ -114,11 +125,11 @@ async fn crypto_store_identical_next_batch_token_save_does_not_grow_wal() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-fn wal_event(body: &str) -> TimelineEvent {
+fn wal_event(id: &str, body: &str) -> TimelineEvent {
     let raw = Raw::<AnySyncTimelineEvent>::from_json_string(
         json!({
             "type": "m.room.message",
-            "event_id": "$wal-event:localhost",
+            "event_id": id,
             "sender": "@alice:localhost",
             "origin_server_ts": 1_700_000_000_000u64,
             "content": { "msgtype": "m.text", "body": body }
@@ -141,7 +152,7 @@ async fn event_cache_identical_replace_does_not_grow_wal() {
     let store =
         SqliteEventCacheStore::open(&dir, None).await.expect("event cache store opens");
     let room = room_id!("!wal-room:localhost").to_owned();
-    let event = wal_event("hello");
+    let event = wal_event("$wal-event:localhost", "hello");
 
     store
         .handle_linked_chunk_updates(
@@ -181,7 +192,7 @@ async fn event_cache_identical_replace_does_not_grow_wal() {
         "replacing the stored row with itself appended to the WAL",
     );
 
-    let edited = wal_event("edited body");
+    let edited = wal_event("$wal-event:localhost", "edited body");
     store
         .handle_linked_chunk_updates(
             LinkedChunkId::Room(&room),
@@ -217,7 +228,7 @@ async fn event_cache_identical_save_event_does_not_grow_wal() {
     let store =
         SqliteEventCacheStore::open(&dir, None).await.expect("event cache store opens");
     let room = room_id!("!wal-room:localhost").to_owned();
-    let event = wal_event("hello");
+    let event = wal_event("$wal-event:localhost", "hello");
 
     store.save_event(&room, event.clone()).await.unwrap();
     let before = ev_wal_len(&dir);
@@ -232,7 +243,7 @@ async fn event_cache_identical_save_event_does_not_grow_wal() {
         "re-saving the unchanged event appended to the WAL",
     );
 
-    store.save_event(&room, wal_event("edited body")).await.unwrap();
+    store.save_event(&room, wal_event("$wal-event:localhost", "edited body")).await.unwrap();
     let stored = store
         .find_event(&room, event_id!("$wal-event:localhost"))
         .await
@@ -247,5 +258,328 @@ async fn event_cache_identical_save_event_does_not_grow_wal() {
 
     store.close().await.unwrap();
     drop(store);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+async fn chunk_event_ids(
+    store: &SqliteEventCacheStore,
+    room: &matrix_sdk::ruma::OwnedRoomId,
+) -> Vec<String> {
+    let mut ids = Vec::new();
+    for chunk in store.load_all_chunks(LinkedChunkId::Room(room)).await.unwrap() {
+        if let ChunkContent::Items(events) = chunk.content {
+            ids.extend(events.iter().filter_map(|event| event.event_id().map(|id| id.to_string())));
+        }
+    }
+    ids
+}
+
+/// An event saved out of band (pinned) and then pushed into a chunk inserts
+/// only its chunk row; the stored event row is not rewritten.
+#[tokio::test]
+async fn event_cache_push_of_stored_event_only_inserts_the_chunk_row() {
+    let dir = store_dir("eventcache-push-stored");
+    let store =
+        SqliteEventCacheStore::open(&dir, None).await.expect("event cache store opens");
+    let room = room_id!("!wal-room:localhost").to_owned();
+    let stored = wal_event("$wal-pinned:localhost", "hello");
+
+    store.save_event(&room, stored.clone()).await.unwrap();
+    let after_save = ev_wal_len(&dir);
+
+    store
+        .handle_linked_chunk_updates(
+            LinkedChunkId::Room(&room),
+            vec![
+                Update::NewItemsChunk {
+                    previous: None,
+                    new: ChunkIdentifier::new(0),
+                    next: None,
+                },
+                Update::PushItems {
+                    at: Position::new(ChunkIdentifier::new(0), 0),
+                    items: vec![stored.clone()],
+                },
+            ],
+        )
+        .await
+        .unwrap();
+    let identical_growth = ev_wal_len(&dir) - after_save;
+    assert_eq!(
+        chunk_event_ids(&store, &room).await,
+        vec!["$wal-pinned:localhost".to_owned()],
+        "the pushed stored event is not loadable from its chunk",
+    );
+
+    let before_fresh = ev_wal_len(&dir);
+    store
+        .handle_linked_chunk_updates(
+            LinkedChunkId::Room(&room),
+            vec![Update::PushItems {
+                at: Position::new(ChunkIdentifier::new(0), 1),
+                items: vec![wal_event("$wal-fresh:localhost", "fresh")],
+            }],
+        )
+        .await
+        .unwrap();
+    let fresh_growth = ev_wal_len(&dir) - before_fresh;
+    assert!(
+        identical_growth < fresh_growth,
+        "pushing the stored event rewrote its row: identical growth \
+         {identical_growth} bytes >= fresh-event growth {fresh_growth} bytes",
+    );
+
+    store.close().await.unwrap();
+    drop(store);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Replacing a chunk item with a different, already-stored event repoints
+/// the chunk row without rewriting that event's row.
+#[tokio::test]
+async fn event_cache_replace_with_other_event_repoints_the_chunk() {
+    let dir = store_dir("eventcache-repoint");
+    let store =
+        SqliteEventCacheStore::open(&dir, None).await.expect("event cache store opens");
+    let room = room_id!("!wal-room:localhost").to_owned();
+
+    store
+        .handle_linked_chunk_updates(
+            LinkedChunkId::Room(&room),
+            vec![
+                Update::NewItemsChunk {
+                    previous: None,
+                    new: ChunkIdentifier::new(0),
+                    next: None,
+                },
+                Update::PushItems {
+                    at: Position::new(ChunkIdentifier::new(0), 0),
+                    items: vec![wal_event("$wal-first:localhost", "first")],
+                },
+            ],
+        )
+        .await
+        .unwrap();
+    let stored = wal_event("$wal-second:localhost", "second");
+    store.save_event(&room, stored.clone()).await.unwrap();
+
+    let before_fresh = ev_wal_len(&dir);
+    store
+        .handle_linked_chunk_updates(
+            LinkedChunkId::Room(&room),
+            vec![Update::ReplaceItem {
+                at: Position::new(ChunkIdentifier::new(0), 0),
+                item: wal_event("$wal-third:localhost", "third"),
+            }],
+        )
+        .await
+        .unwrap();
+    let fresh_growth = ev_wal_len(&dir) - before_fresh;
+    assert_eq!(
+        chunk_event_ids(&store, &room).await,
+        vec!["$wal-third:localhost".to_owned()],
+        "replacing with a fresh event did not repoint the chunk",
+    );
+
+    let before_stored = ev_wal_len(&dir);
+    store
+        .handle_linked_chunk_updates(
+            LinkedChunkId::Room(&room),
+            vec![Update::ReplaceItem {
+                at: Position::new(ChunkIdentifier::new(0), 0),
+                item: stored,
+            }],
+        )
+        .await
+        .unwrap();
+    let stored_growth = ev_wal_len(&dir) - before_stored;
+    assert_eq!(
+        chunk_event_ids(&store, &room).await,
+        vec!["$wal-second:localhost".to_owned()],
+        "replacing with the stored event did not repoint the chunk",
+    );
+    assert!(
+        stored_growth < fresh_growth,
+        "repointing to the stored event rewrote its row: stored-event growth \
+         {stored_growth} bytes >= fresh-event growth {fresh_growth} bytes",
+    );
+
+    store.close().await.unwrap();
+    drop(store);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn store_sizes(dir: &Path) -> BTreeMap<String, u64> {
+    let mut sizes = BTreeMap::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&d) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let Some(db) = name.strip_suffix(".sqlite3") else { continue };
+            let wal = fs::metadata(path.with_file_name(format!("{db}.sqlite3-wal")))
+                .map(|meta| meta.len())
+                .unwrap_or(0);
+            sizes.insert(
+                db.to_owned(),
+                fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0) + wal,
+            );
+        }
+    }
+    sizes
+}
+
+async fn settled_sizes(dir: &Path) -> BTreeMap<String, u64> {
+    let mut prev = store_sizes(dir);
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let now = store_sizes(dir);
+        if now == prev {
+            return now;
+        }
+        prev = now;
+    }
+    prev
+}
+
+fn size_growth(before: &BTreeMap<String, u64>, after: &BTreeMap<String, u64>) -> BTreeMap<String, u64> {
+    after
+        .iter()
+        .map(|(name, size)| {
+            (name.clone(), size.saturating_sub(before.get(name).copied().unwrap_or(0)))
+        })
+        .collect()
+}
+
+/// The send queue stores a sent event, then its sync echo (same id and body,
+/// server timestamp, `unsigned.age`) meets it as an own-only duplicate:
+/// that echo must not rewrite the stores.
+#[tokio::test]
+async fn an_own_send_echo_does_not_rewrite_the_stores() {
+    let dir = store_dir("echo-wal");
+    let server = MatrixMockServer::new().await;
+    let client = server
+        .client_builder()
+        .on_builder(|builder| {
+            builder.sqlite_store(&dir, None).with_threading_support(
+                matrix_sdk::ThreadingSupport::Enabled { with_subscriptions: false },
+            )
+        })
+        .build()
+        .await;
+    let room_id = room_id!("!wal-echo:localhost").to_owned();
+    let room = server.sync_joined_room(&client, &room_id).await;
+
+    let mut response = v5::Response::new("s1".to_owned());
+    let mut sync_room = v5::response::Room::default();
+    sync_room.timeline = vec![Raw::<AnySyncTimelineEvent>::from_json_string(
+        json!({
+            "type": "m.room.message",
+            "event_id": "$history:localhost",
+            "sender": "@alice:localhost",
+            "origin_server_ts": 1_000u64,
+            "content": { "msgtype": "m.text", "body": "history" }
+        })
+        .to_string(),
+    )
+    .unwrap()];
+    response.rooms.insert(room_id.clone(), sync_room);
+    client
+        .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+        .await
+        .unwrap();
+
+    let (cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
+    let history_id = event_id!("$history:localhost");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while cache.find_event(history_id).await.unwrap().is_none() {
+        assert!(Instant::now() < deadline, "the history never reached the cache");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let baseline = settled_sizes(&dir).await;
+    let timeline = TimelineBuilder::new(&room)
+        .event_filter(crate::timeline::lightning_event_filter)
+        .with_focus(TimelineFocus::Live { hide_threaded_events: true })
+        .build()
+        .await
+        .unwrap();
+    server
+        .mock_room_send()
+        .ok(event_id!("$sent:localhost"))
+        .mount()
+        .await;
+    timeline.room().send_queue().set_enabled(true);
+    timeline
+        .send(matrix_sdk::ruma::ruma_events::AnyMessageLikeEventContent::RoomMessage(
+            matrix_sdk::ruma::events::room::message::RoomMessageEventContent::text_plain(
+                "t300send-echo",
+            ),
+        ))
+        .await
+        .expect("the send is accepted");
+    let sent_id = event_id!("$sent:localhost");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while cache.find_event(sent_id).await.unwrap().is_none() {
+        assert!(Instant::now() < deadline, "the sent event never reached the cache");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let after_send = settled_sizes(&dir).await;
+    let send_growth = size_growth(&baseline, &after_send);
+
+    let own = client.user_id().expect("logged in").to_string();
+    let mut response = v5::Response::new("echo-after-send".to_owned());
+    let mut sync_room = v5::response::Room::default();
+    sync_room.timeline = vec![Raw::<AnySyncTimelineEvent>::from_json_string(
+        json!({
+            "type": "m.room.message",
+            "event_id": "$sent:localhost",
+            "sender": own,
+            "origin_server_ts": 9_000_000u64,
+            "content": { "msgtype": "m.text", "body": "t300send-echo" },
+            "unsigned": { "age": 42 }
+        })
+        .to_string(),
+    )
+    .unwrap()];
+    response.rooms.insert(room_id.clone(), sync_room);
+    client
+        .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+        .await
+        .unwrap();
+
+    let after_echo = settled_sizes(&dir).await;
+    let echo_growth = size_growth(&after_send, &after_echo);
+    let echo_event_growth = echo_growth
+        .iter()
+        .filter(|(name, _)| name.contains("event-cache"))
+        .map(|(_, growth)| *growth)
+        .sum::<u64>();
+    let echo_total_growth: u64 = echo_growth.values().sum();
+    eprintln!(
+        "own-send echo WAL growth: send phase {send_growth:?}; echo phase {echo_growth:?}"
+    );
+    assert!(
+        echo_event_growth < 8 * 1024,
+        "the own echo rewrote the event cache: per-store echo growth {echo_growth:?} \
+         (send phase {send_growth:?})",
+    );
+    assert!(
+        echo_total_growth < 96 * 1024,
+        "the own echo rewrote the stores: per-store echo growth {echo_growth:?} \
+         (send phase {send_growth:?})",
+    );
+    assert!(
+        cache.find_event(sent_id).await.unwrap().is_some(),
+        "the sent event left the cache after its echo",
+    );
+
+    drop(timeline);
+    drop(client);
     let _ = fs::remove_dir_all(&dir);
 }
