@@ -111,6 +111,7 @@ Rectangle {
         animate && hasImage && _motionMode !== 2
         && size >= 20 && motionMaskable
     property bool _hovered: false
+    readonly property bool hovered: avatarHover.hovered
     readonly property bool _windowShown:
         root.Window.visibility !== Window.Minimized
         && root.Window.visibility !== Window.Hidden
@@ -390,8 +391,7 @@ Rectangle {
     }
 
     HoverHandler {
-        enabled: root._motionAllowed
-                 || root.hoverCursorShape !== Qt.ArrowCursor
+        id: avatarHover
         cursorShape: root.hoverCursorShape
         onHoveredChanged: {
             if (hovered) {

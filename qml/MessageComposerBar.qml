@@ -3070,6 +3070,7 @@ Item {
                                                   : AppTheme.spacing8 + 2
 
                     Avatar {
+                        id: accountCue
                         objectName: "composerAccountCue"
                         Layout.alignment: root.composerExpanded
                                           ? Qt.AlignBottom : Qt.AlignVCenter
@@ -3083,8 +3084,7 @@ Item {
                         Accessible.role: Accessible.StaticText
                         Accessible.name: qsTr("Sending as %1")
                                              .arg(root.accountCueLabel)
-                        HoverHandler { id: accountCueHover }
-                        ToolTip.visible: accountCueHover.hovered
+                        ToolTip.visible: accountCue.hovered
                         ToolTip.delay: 500
                         ToolTip.text: Accessible.name
                     }
