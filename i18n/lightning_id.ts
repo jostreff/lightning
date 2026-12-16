@@ -2665,7 +2665,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
 <context>
     <name>AppMenuItem</name>
     <message>
-        <location filename="../qml/AppMenuItem.qml" line="+39"/>
+        <location filename="../qml/AppMenuItem.qml" line="+43"/>
         <source>Selected</source>
         <translation>Dipilih</translation>
     </message>
@@ -3458,7 +3458,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Berkas itu sudah dilampirkan.</translation>
     </message>
     <message>
-        <location line="+603"/>
+        <location line="+615"/>
         <source>The converted picture couldn&apos;t be saved.</source>
         <translation>Gambar hasil konversi tidak dapat disimpan.</translation>
     </message>
@@ -5132,7 +5132,7 @@ Orientasi EXIF: %4</translation>
         <translation>Gunakan hanya mikrofon ini untuk sesi ini</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+14"/>
         <source>Waiting for your chosen microphone. Choose another input to speak.</source>
         <translation>Menunggu mikrofon pilihan Anda. Pilih masukan lain untuk berbicara.</translation>
     </message>
@@ -27950,7 +27950,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+371"/>
+        <location line="+378"/>
         <source>You do not have permission to change that.</source>
         <translation>Anda tidak memiliki izin untuk mengubah itu.</translation>
     </message>
@@ -27975,7 +27975,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
     </message>
     <message>
         <location filename="../src/app/OpenRoomPermissions.cpp" line="+77"/>
-        <location filename="../src/app/RoomInfoController.cpp" line="-304"/>
+        <location filename="../src/app/RoomInfoController.cpp" line="-310"/>
         <source>You are not in this room.</source>
         <translation>Anda tidak berada di ruang ini.</translation>
     </message>
@@ -27986,7 +27986,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Anda tidak memiliki izin untuk mengirim pesan di ruang ini.</translation>
     </message>
     <message>
-        <location filename="../src/app/RoomInfoController.cpp" line="+388"/>
+        <location filename="../src/app/RoomInfoController.cpp" line="+398"/>
         <source>The action could not be sent.</source>
         <translation>Tindakan tidak dapat dikirim.</translation>
     </message>
@@ -28007,12 +28007,12 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
     </message>
     <message>
         <location line="+10"/>
-        <location line="+425"/>
+        <location line="+421"/>
         <source>The invite could not be sent.</source>
         <translation>Undangan tidak dapat dikirim.</translation>
     </message>
     <message>
-        <location line="-394"/>
+        <location line="-392"/>
         <source>Creator</source>
         <translation>Pembuat</translation>
     </message>
@@ -28038,7 +28038,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Kustom (%1)</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+37"/>
         <location line="+295"/>
         <source>The change could not be sent. Check your connection and retry.</source>
         <translation>Perubahan tidak dapat dikirim. Periksa koneksi Anda dan coba lagi.</translation>
@@ -39774,12 +39774,12 @@ Escape dan beberapa tombol yang dipakai Lightning sendiri dicadangkan. Tombol ya
         <translation>Izin kamera ditolak. Periksa pengaturan privasi kamera desktop Anda, lalu nyalakan kamera lagi.</translation>
     </message>
     <message>
-        <location line="+551"/>
+        <location line="+554"/>
         <source>Calling isn&apos;t available on this homeserver.</source>
         <translation>Panggilan tidak tersedia di server rumah ini.</translation>
     </message>
     <message>
-        <location line="-639"/>
+        <location line="-642"/>
         <source>Too many attempts. Try again in a moment.</source>
         <translation>Terlalu banyak upaya. Coba lagi sebentar lagi.</translation>
     </message>
@@ -39895,13 +39895,13 @@ Escape dan beberapa tombol yang dipakai Lightning sendiri dicadangkan. Tombol ya
     </message>
     <message>
         <location line="+8"/>
-        <location line="+596"/>
+        <location line="+599"/>
         <location line="+371"/>
         <source>Couldn&apos;t connect to the call.</source>
         <translation>Tidak dapat tersambung ke panggilan.</translation>
     </message>
     <message>
-        <location line="-965"/>
+        <location line="-968"/>
         <source>The calling service is having trouble.</source>
         <translation>Layanan panggilan mengalami masalah.</translation>
     </message>
@@ -39972,12 +39972,12 @@ Escape dan beberapa tombol yang dipakai Lightning sendiri dicadangkan. Tombol ya
     </message>
     <message>
         <location line="+6"/>
-        <location line="+107"/>
+        <location line="+110"/>
         <source>This build can&apos;t join Matrix calls.</source>
         <translation>Build ini tidak dapat bergabung dengan panggilan Matrix.</translation>
     </message>
     <message>
-        <location line="-105"/>
+        <location line="-108"/>
         <source>Still checking whether calling is available here. Try again in a moment.</source>
         <translation>Masih memeriksa apakah panggilan tersedia di sini. Coba lagi sebentar lagi.</translation>
     </message>
@@ -39998,13 +39998,13 @@ Escape dan beberapa tombol yang dipakai Lightning sendiri dicadangkan. Tombol ya
     </message>
     <message>
         <location line="+2"/>
-        <location line="+99"/>
+        <location line="+102"/>
         <location line="+5"/>
         <source>This build has no calling media support.</source>
         <translation>Bangunan ini tidak memiliki dukungan media panggilan.</translation>
     </message>
     <message>
-        <location line="-102"/>
+        <location line="-105"/>
         <source>Calls aren&apos;t available while this account uses a proxy.</source>
         <translation>Panggilan tidak tersedia selama akun ini menggunakan proxy.</translation>
     </message>
@@ -40024,7 +40024,7 @@ Escape dan beberapa tombol yang dipakai Lightning sendiri dicadangkan. Tombol ya
         <translation>Panggilan ini tidak dapat diikuti sekarang.</translation>
     </message>
     <message>
-        <location line="+98"/>
+        <location line="+101"/>
         <source>Calling isn&apos;t ready yet.</source>
         <translation>Panggilan belum siap.</translation>
     </message>
@@ -40039,7 +40039,7 @@ Escape dan beberapa tombol yang dipakai Lightning sendiri dicadangkan. Tombol ya
         <translation>Suara panggilan berhenti: keluaran suara komputer ini terputus. Suara berlanjut saat keluaran tersedia lagi; jika tidak, keluar lalu bergabung kembali ke panggilan.</translation>
     </message>
     <message>
-        <location line="+3705"/>
+        <location line="+3754"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>Suara berbagi layar dinonaktifkan: paket ini tidak memiliki plugin penangkapan audio yang diperlukan.</translation>
     </message>
@@ -40310,12 +40310,12 @@ Escape dan beberapa tombol yang dipakai Lightning sendiri dicadangkan. Tombol ya
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7998"/>
+        <location line="-8050"/>
         <source>This room is encrypted, and encrypted calls aren&apos;t available yet on this build.</source>
         <translation>Ruangan ini dienkripsi, dan panggilan terenkripsi belum tersedia di build ini.</translation>
     </message>
     <message>
-        <location line="+294"/>
+        <location line="+297"/>
         <source>Couldn&apos;t announce you in the call.</source>
         <translation>Tidak dapat mengumumkan Anda dalam panggilan.</translation>
     </message>
@@ -48226,7 +48226,7 @@ Audiens yang diusulkan
 <context>
     <name>TimelinePane</name>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="+1070"/>
+        <location filename="../qml/TimelinePane.qml" line="+1071"/>
         <source>Seen by 1 person</source>
         <translation>Dilihat oleh 1 orang</translation>
     </message>
@@ -48250,8 +48250,8 @@ Audiens yang diusulkan
         <translation>Space</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7208"/>
-        <location line="+988"/>
+        <location filename="../qml/TimelinePane.qml" line="-7209"/>
+        <location line="+989"/>
         <source>Home</source>
         <translation>Beranda</translation>
     </message>
@@ -49070,9 +49070,9 @@ Audiens yang diusulkan
     </message>
     <message>
         <location line="+308"/>
-        <location filename="../qml/TimelinePane.qml" line="-7706"/>
+        <location filename="../qml/TimelinePane.qml" line="-7707"/>
         <location line="+5"/>
-        <location line="+7878"/>
+        <location line="+7879"/>
         <source>Room</source>
         <translation>Ruang</translation>
     </message>

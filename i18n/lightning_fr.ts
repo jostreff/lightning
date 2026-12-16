@@ -2678,7 +2678,7 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
 <context>
     <name>AppMenuItem</name>
     <message>
-        <location filename="../qml/AppMenuItem.qml" line="+39"/>
+        <location filename="../qml/AppMenuItem.qml" line="+43"/>
         <source>Selected</source>
         <translation>Sélectionné</translation>
     </message>
@@ -3471,7 +3471,7 @@ Elle ne touche ni à vos clés de chiffrement, ni à votre connexion, ni aux mes
         <translation>Ce fichier est déjà joint.</translation>
     </message>
     <message>
-        <location line="+603"/>
+        <location line="+615"/>
         <source>The converted picture couldn&apos;t be saved.</source>
         <translation>L&apos;image convertie n&apos;a pas pu être enregistrée.</translation>
     </message>
@@ -5155,7 +5155,7 @@ Orientation EXIF : %4</translation>
         <translation>Utiliser uniquement ce microphone pour cette session</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+14"/>
         <source>Waiting for your chosen microphone. Choose another input to speak.</source>
         <translation>En attente du microphone choisi. Choisissez une autre entrée pour parler.</translation>
     </message>
@@ -28066,7 +28066,7 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+371"/>
+        <location line="+378"/>
         <source>You do not have permission to change that.</source>
         <translation>Vous n&apos;avez pas la permission de modifier cela.</translation>
     </message>
@@ -28091,7 +28091,7 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
     </message>
     <message>
         <location filename="../src/app/OpenRoomPermissions.cpp" line="+77"/>
-        <location filename="../src/app/RoomInfoController.cpp" line="-304"/>
+        <location filename="../src/app/RoomInfoController.cpp" line="-310"/>
         <source>You are not in this room.</source>
         <translation>Vous n&apos;êtes pas dans ce salon.</translation>
     </message>
@@ -28102,7 +28102,7 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation>Vous n&apos;avez pas la permission d&apos;écrire dans ce salon.</translation>
     </message>
     <message>
-        <location filename="../src/app/RoomInfoController.cpp" line="+388"/>
+        <location filename="../src/app/RoomInfoController.cpp" line="+398"/>
         <source>The action could not be sent.</source>
         <translation>L&apos;action n&apos;a pas pu être envoyée.</translation>
     </message>
@@ -28123,12 +28123,12 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
     </message>
     <message>
         <location line="+10"/>
-        <location line="+425"/>
+        <location line="+421"/>
         <source>The invite could not be sent.</source>
         <translation>L&apos;invitation n&apos;a pas pu être envoyée.</translation>
     </message>
     <message>
-        <location line="-394"/>
+        <location line="-392"/>
         <source>Creator</source>
         <translation>Créateur</translation>
     </message>
@@ -28154,7 +28154,7 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation>Personnalisé (%1)</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+37"/>
         <location line="+295"/>
         <source>The change could not be sent. Check your connection and retry.</source>
         <translation>La modification n&apos;a pas pu être envoyée. Vérifiez votre connexion et réessayez.</translation>
@@ -39936,12 +39936,12 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
         <translation>L’autorisation caméra a été refusée. Vérifiez les paramètres de confidentialité de la caméra de votre bureau, puis réactivez la caméra.</translation>
     </message>
     <message>
-        <location line="+551"/>
+        <location line="+554"/>
         <source>Calling isn&apos;t available on this homeserver.</source>
         <translation>Les appels ne sont pas disponibles sur ce serveur domestique.</translation>
     </message>
     <message>
-        <location line="-639"/>
+        <location line="-642"/>
         <source>Too many attempts. Try again in a moment.</source>
         <translation>Trop de tentatives. Réessayez dans un instant.</translation>
     </message>
@@ -40057,13 +40057,13 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
     </message>
     <message>
         <location line="+8"/>
-        <location line="+596"/>
+        <location line="+599"/>
         <location line="+371"/>
         <source>Couldn&apos;t connect to the call.</source>
         <translation>Impossible de se connecter à l&apos;appel.</translation>
     </message>
     <message>
-        <location line="-965"/>
+        <location line="-968"/>
         <source>The calling service is having trouble.</source>
         <translation>Le service appelant rencontre des problèmes.</translation>
     </message>
@@ -40134,12 +40134,12 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
     </message>
     <message>
         <location line="+6"/>
-        <location line="+107"/>
+        <location line="+110"/>
         <source>This build can&apos;t join Matrix calls.</source>
         <translation>Cette version ne peut pas rejoindre les appels Matrix.</translation>
     </message>
     <message>
-        <location line="-105"/>
+        <location line="-108"/>
         <source>Still checking whether calling is available here. Try again in a moment.</source>
         <translation>Vérification en cours de la disponibilité des appels ici. Réessayez dans un instant.</translation>
     </message>
@@ -40160,13 +40160,13 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
     </message>
     <message>
         <location line="+2"/>
-        <location line="+99"/>
+        <location line="+102"/>
         <location line="+5"/>
         <source>This build has no calling media support.</source>
         <translation>Cette version n&apos;a pas de support multimédia d&apos;appel.</translation>
     </message>
     <message>
-        <location line="-102"/>
+        <location line="-105"/>
         <source>Calls aren&apos;t available while this account uses a proxy.</source>
         <translation>Les appels ne sont pas disponibles tant que ce compte utilise un proxy.</translation>
     </message>
@@ -40186,7 +40186,7 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
         <translation>Cet appel ne peut pas être rejoint pour le moment.</translation>
     </message>
     <message>
-        <location line="+98"/>
+        <location line="+101"/>
         <source>Calling isn&apos;t ready yet.</source>
         <translation>L&apos;appel n&apos;est pas encore prêt.</translation>
     </message>
@@ -40201,7 +40201,7 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
         <translation>Le son de l&apos;appel s&apos;est arrêté : la sortie audio de cet ordinateur s&apos;est déconnectée. Il reprend lorsqu&apos;une sortie est à nouveau disponible ; sinon, quittez l&apos;appel et rejoignez-le.</translation>
     </message>
     <message>
-        <location line="+3705"/>
+        <location line="+3754"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>Le son du partage d&apos;écran est désactivé : les modules de capture audio nécessaires sont absents de ce paquet.</translation>
     </message>
@@ -40472,12 +40472,12 @@ Les touches de mise en forme des messages ne s&apos;appliquent que lorsque la zo
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7998"/>
+        <location line="-8050"/>
         <source>This room is encrypted, and encrypted calls aren&apos;t available yet on this build.</source>
         <translation>Cette salle est cryptée et les appels cryptés ne sont pas encore disponibles sur cette version.</translation>
     </message>
     <message>
-        <location line="+294"/>
+        <location line="+297"/>
         <source>Couldn&apos;t announce you in the call.</source>
         <translation>Je n&apos;ai pas pu vous annoncer lors de l&apos;appel.</translation>
     </message>
@@ -48448,7 +48448,7 @@ Audience proposée
 <context>
     <name>TimelinePane</name>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="+1070"/>
+        <location filename="../qml/TimelinePane.qml" line="+1071"/>
         <source>Seen by 1 person</source>
         <translation>Vu par 1 personne</translation>
     </message>
@@ -48473,8 +48473,8 @@ Audience proposée
         <translation>Espace</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7208"/>
-        <location line="+988"/>
+        <location filename="../qml/TimelinePane.qml" line="-7209"/>
+        <location line="+989"/>
         <source>Home</source>
         <translation>Accueil</translation>
     </message>
@@ -49298,9 +49298,9 @@ Audience proposée
     </message>
     <message>
         <location line="+308"/>
-        <location filename="../qml/TimelinePane.qml" line="-7706"/>
+        <location filename="../qml/TimelinePane.qml" line="-7707"/>
         <location line="+5"/>
-        <location line="+7878"/>
+        <location line="+7879"/>
         <source>Room</source>
         <translation>Salon</translation>
     </message>

@@ -2678,7 +2678,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
 <context>
     <name>AppMenuItem</name>
     <message>
-        <location filename="../qml/AppMenuItem.qml" line="+39"/>
+        <location filename="../qml/AppMenuItem.qml" line="+43"/>
         <source>Selected</source>
         <translation>Seleccionado</translation>
     </message>
@@ -3471,7 +3471,7 @@ No toca tus claves de cifrado, tu inicio de sesión ni ningún mensaje del servi
         <translation>Ese archivo ya está adjunto.</translation>
     </message>
     <message>
-        <location line="+603"/>
+        <location line="+615"/>
         <source>The converted picture couldn&apos;t be saved.</source>
         <translation>No se pudo guardar la imagen convertida.</translation>
     </message>
@@ -5155,7 +5155,7 @@ Orientación EXIF: %4</translation>
         <translation>Usar solo este micrófono en esta sesión</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+14"/>
         <source>Waiting for your chosen microphone. Choose another input to speak.</source>
         <translation>Esperando el micrófono que elegiste. Elige otra entrada para hablar.</translation>
     </message>
@@ -28066,7 +28066,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+371"/>
+        <location line="+378"/>
         <source>You do not have permission to change that.</source>
         <translation>No tienes permiso para cambiar eso.</translation>
     </message>
@@ -28091,7 +28091,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
     </message>
     <message>
         <location filename="../src/app/OpenRoomPermissions.cpp" line="+77"/>
-        <location filename="../src/app/RoomInfoController.cpp" line="-304"/>
+        <location filename="../src/app/RoomInfoController.cpp" line="-310"/>
         <source>You are not in this room.</source>
         <translation>No estás en esta sala.</translation>
     </message>
@@ -28102,7 +28102,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>No tienes permiso para escribir en esta sala.</translation>
     </message>
     <message>
-        <location filename="../src/app/RoomInfoController.cpp" line="+388"/>
+        <location filename="../src/app/RoomInfoController.cpp" line="+398"/>
         <source>The action could not be sent.</source>
         <translation>No se pudo enviar la acción.</translation>
     </message>
@@ -28123,12 +28123,12 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
     </message>
     <message>
         <location line="+10"/>
-        <location line="+425"/>
+        <location line="+421"/>
         <source>The invite could not be sent.</source>
         <translation>No se pudo enviar la invitación.</translation>
     </message>
     <message>
-        <location line="-394"/>
+        <location line="-392"/>
         <source>Creator</source>
         <translation>Creador</translation>
     </message>
@@ -28154,7 +28154,7 @@ La única solución es cerrar sesión y volver a iniciarla.</translation>
         <translation>Personalizado (%1)</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+37"/>
         <location line="+295"/>
         <source>The change could not be sent. Check your connection and retry.</source>
         <translation>No se pudo enviar el cambio. Comprueba tu conexión y vuelve a intentarlo.</translation>
@@ -39936,12 +39936,12 @@ Escape y algunas teclas que usa el propio Lightning están reservadas. Una tecla
         <translation>Se denegó el permiso de cámara. Revisa la configuración de privacidad de cámara de tu escritorio y vuelve a encender la cámara.</translation>
     </message>
     <message>
-        <location line="+551"/>
+        <location line="+554"/>
         <source>Calling isn&apos;t available on this homeserver.</source>
         <translation>Las llamadas no están disponibles en este servidor doméstico.</translation>
     </message>
     <message>
-        <location line="-639"/>
+        <location line="-642"/>
         <source>Too many attempts. Try again in a moment.</source>
         <translation>Demasiados intentos. Inténtalo de nuevo en un momento.</translation>
     </message>
@@ -40057,13 +40057,13 @@ Escape y algunas teclas que usa el propio Lightning están reservadas. Una tecla
     </message>
     <message>
         <location line="+8"/>
-        <location line="+596"/>
+        <location line="+599"/>
         <location line="+371"/>
         <source>Couldn&apos;t connect to the call.</source>
         <translation>No se pudo conectar con la llamada.</translation>
     </message>
     <message>
-        <location line="-965"/>
+        <location line="-968"/>
         <source>The calling service is having trouble.</source>
         <translation>El servicio de llamadas está teniendo problemas.</translation>
     </message>
@@ -40134,12 +40134,12 @@ Escape y algunas teclas que usa el propio Lightning están reservadas. Una tecla
     </message>
     <message>
         <location line="+6"/>
-        <location line="+107"/>
+        <location line="+110"/>
         <source>This build can&apos;t join Matrix calls.</source>
         <translation>Esta compilación no puede unirse a llamadas de Matrix.</translation>
     </message>
     <message>
-        <location line="-105"/>
+        <location line="-108"/>
         <source>Still checking whether calling is available here. Try again in a moment.</source>
         <translation>Todavía se comprueba si las llamadas están disponibles aquí. Inténtalo de nuevo en un momento.</translation>
     </message>
@@ -40160,13 +40160,13 @@ Escape y algunas teclas que usa el propio Lightning están reservadas. Una tecla
     </message>
     <message>
         <location line="+2"/>
-        <location line="+99"/>
+        <location line="+102"/>
         <location line="+5"/>
         <source>This build has no calling media support.</source>
         <translation>Esta compilación no tiene soporte para llamar a los medios.</translation>
     </message>
     <message>
-        <location line="-102"/>
+        <location line="-105"/>
         <source>Calls aren&apos;t available while this account uses a proxy.</source>
         <translation>Las llamadas no están disponibles mientras esta cuenta usa un proxy.</translation>
     </message>
@@ -40186,7 +40186,7 @@ Escape y algunas teclas que usa el propio Lightning están reservadas. Una tecla
         <translation>Ahora mismo no se puede unir a esta llamada.</translation>
     </message>
     <message>
-        <location line="+98"/>
+        <location line="+101"/>
         <source>Calling isn&apos;t ready yet.</source>
         <translation>La llamada aún no está lista.</translation>
     </message>
@@ -40201,7 +40201,7 @@ Escape y algunas teclas que usa el propio Lightning están reservadas. Una tecla
         <translation>El audio de la llamada se detuvo: la salida de sonido de este equipo se desconectó. Se reanuda cuando haya una salida disponible; si no lo hace, sal de la llamada y vuelve a entrar.</translation>
     </message>
     <message>
-        <location line="+3705"/>
+        <location line="+3754"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>El sonido de la pantalla compartida está desactivado: a este paquete le faltan los complementos de captura de audio necesarios.</translation>
     </message>
@@ -40472,12 +40472,12 @@ Escape y algunas teclas que usa el propio Lightning están reservadas. Una tecla
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7998"/>
+        <location line="-8050"/>
         <source>This room is encrypted, and encrypted calls aren&apos;t available yet on this build.</source>
         <translation>Esta sala está cifrada y las llamadas cifradas aún no están disponibles en esta compilación.</translation>
     </message>
     <message>
-        <location line="+294"/>
+        <location line="+297"/>
         <source>Couldn&apos;t announce you in the call.</source>
         <translation>No pude anunciarte en la llamada.</translation>
     </message>
@@ -48448,7 +48448,7 @@ Audiencia propuesta
 <context>
     <name>TimelinePane</name>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="+1070"/>
+        <location filename="../qml/TimelinePane.qml" line="+1071"/>
         <source>Seen by 1 person</source>
         <translation>Visto por 1 persona</translation>
     </message>
@@ -48473,8 +48473,8 @@ Audiencia propuesta
         <translation>Espacio</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7208"/>
-        <location line="+988"/>
+        <location filename="../qml/TimelinePane.qml" line="-7209"/>
+        <location line="+989"/>
         <source>Home</source>
         <translation>Inicio</translation>
     </message>
@@ -49298,9 +49298,9 @@ Audiencia propuesta
     </message>
     <message>
         <location line="+308"/>
-        <location filename="../qml/TimelinePane.qml" line="-7706"/>
+        <location filename="../qml/TimelinePane.qml" line="-7707"/>
         <location line="+5"/>
-        <location line="+7878"/>
+        <location line="+7879"/>
         <source>Room</source>
         <translation>Sala</translation>
     </message>

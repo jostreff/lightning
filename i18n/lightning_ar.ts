@@ -2730,7 +2730,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
 <context>
     <name>AppMenuItem</name>
     <message>
-        <location filename="../qml/AppMenuItem.qml" line="+39"/>
+        <location filename="../qml/AppMenuItem.qml" line="+43"/>
         <source>Selected</source>
         <translation>محدد</translation>
     </message>
@@ -3523,7 +3523,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>ذلك الملف مرفق بالفعل.</translation>
     </message>
     <message>
-        <location line="+603"/>
+        <location line="+615"/>
         <source>The converted picture couldn&apos;t be saved.</source>
         <translation>تعذّر حفظ الصورة المحوَّلة.</translation>
     </message>
@@ -5247,7 +5247,7 @@ EXIF orientation: %4</source>
         <translation>استخدام هذا الميكروفون فقط في هذه الجلسة</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+14"/>
         <source>Waiting for your chosen microphone. Choose another input to speak.</source>
         <translation>في انتظار الميكروفون الذي اخترته. اختر إدخالًا آخر للتحدث.</translation>
     </message>
@@ -28530,7 +28530,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+371"/>
+        <location line="+378"/>
         <source>You do not have permission to change that.</source>
         <translation>ليس لديك إذن لتغيير ذلك.</translation>
     </message>
@@ -28555,7 +28555,7 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location filename="../src/app/OpenRoomPermissions.cpp" line="+77"/>
-        <location filename="../src/app/RoomInfoController.cpp" line="-304"/>
+        <location filename="../src/app/RoomInfoController.cpp" line="-310"/>
         <source>You are not in this room.</source>
         <translation>أنت لست في هذه الغرفة.</translation>
     </message>
@@ -28566,7 +28566,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>ليس لديك إذن بالنشر في هذه الغرفة.</translation>
     </message>
     <message>
-        <location filename="../src/app/RoomInfoController.cpp" line="+388"/>
+        <location filename="../src/app/RoomInfoController.cpp" line="+398"/>
         <source>The action could not be sent.</source>
         <translation>تعذّر إرسال الإجراء.</translation>
     </message>
@@ -28587,12 +28587,12 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+10"/>
-        <location line="+425"/>
+        <location line="+421"/>
         <source>The invite could not be sent.</source>
         <translation>تعذّر إرسال الدعوة.</translation>
     </message>
     <message>
-        <location line="-394"/>
+        <location line="-392"/>
         <source>Creator</source>
         <translation>المنشئ</translation>
     </message>
@@ -28618,7 +28618,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>مخصص (%1)</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+37"/>
         <location line="+295"/>
         <source>The change could not be sent. Check your connection and retry.</source>
         <translation>تعذّر إرسال التغيير. تحقّق من اتصالك وأعد المحاولة.</translation>
@@ -40584,12 +40584,12 @@ Escape وبعض المفاتيح التي يستخدمها Lightning بنفسه 
         <translation>رُفض إذن الكاميرا. تحقق من إعدادات خصوصية الكاميرا في سطح المكتب، ثم شغّل الكاميرا مرة أخرى.</translation>
     </message>
     <message>
-        <location line="+551"/>
+        <location line="+554"/>
         <source>Calling isn&apos;t available on this homeserver.</source>
         <translation>الاتصال غير متاح على هذا الخادم المنزلي.</translation>
     </message>
     <message>
-        <location line="-639"/>
+        <location line="-642"/>
         <source>Too many attempts. Try again in a moment.</source>
         <translation>محاولات كثيرة جدًا. حاول مرة أخرى بعد قليل.</translation>
     </message>
@@ -40705,13 +40705,13 @@ Escape وبعض المفاتيح التي يستخدمها Lightning بنفسه 
     </message>
     <message>
         <location line="+8"/>
-        <location line="+596"/>
+        <location line="+599"/>
         <location line="+371"/>
         <source>Couldn&apos;t connect to the call.</source>
         <translation>تعذر الاتصال بالمكالمة.</translation>
     </message>
     <message>
-        <location line="-965"/>
+        <location line="-968"/>
         <source>The calling service is having trouble.</source>
         <translation>تواجه خدمة الاتصال مشكلة.</translation>
     </message>
@@ -40782,12 +40782,12 @@ Escape وبعض المفاتيح التي يستخدمها Lightning بنفسه 
     </message>
     <message>
         <location line="+6"/>
-        <location line="+107"/>
+        <location line="+110"/>
         <source>This build can&apos;t join Matrix calls.</source>
         <translation>لا يمكن لهذا الإصدار الانضمام إلى مكالمات Matrix.</translation>
     </message>
     <message>
-        <location line="-105"/>
+        <location line="-108"/>
         <source>Still checking whether calling is available here. Try again in a moment.</source>
         <translation>لا يزال التحقق جاريًا من توفر الاتصال هنا. حاول مجددًا بعد قليل.</translation>
     </message>
@@ -40808,13 +40808,13 @@ Escape وبعض المفاتيح التي يستخدمها Lightning بنفسه 
     </message>
     <message>
         <location line="+2"/>
-        <location line="+99"/>
+        <location line="+102"/>
         <location line="+5"/>
         <source>This build has no calling media support.</source>
         <translation>لا يحتوي هذا الإصدار على دعم وسائط الاتصال.</translation>
     </message>
     <message>
-        <location line="-102"/>
+        <location line="-105"/>
         <source>Calls aren&apos;t available while this account uses a proxy.</source>
         <translation>المكالمات غير متاحة ما دام هذا الحساب يستخدم وكيلًا.</translation>
     </message>
@@ -40834,7 +40834,7 @@ Escape وبعض المفاتيح التي يستخدمها Lightning بنفسه 
         <translation>لا يمكن الانضمام إلى هذه المكالمة الآن.</translation>
     </message>
     <message>
-        <location line="+98"/>
+        <location line="+101"/>
         <source>Calling isn&apos;t ready yet.</source>
         <translation>المكالمة ليست جاهزة بعد.</translation>
     </message>
@@ -40849,7 +40849,7 @@ Escape وبعض المفاتيح التي يستخدمها Lightning بنفسه 
         <translation>توقف صوت المكالمة: انقطع جهاز إخراج الصوت في هذا الحاسوب. يُستأنف عندما يتوفر جهاز إخراج مجددًا؛ وإن لم يحدث ذلك، فغادر المكالمة وانضم إليها من جديد.</translation>
     </message>
     <message>
-        <location line="+3705"/>
+        <location line="+3754"/>
         <source>Screen-share sound is off: this package lacks the audio capture plugins it needs.</source>
         <translation>صوت مشاركة الشاشة معطّل: تفتقر هذه الحزمة إلى إضافات التقاط الصوت المطلوبة.</translation>
     </message>
@@ -41120,12 +41120,12 @@ Escape وبعض المفاتيح التي يستخدمها Lightning بنفسه 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7998"/>
+        <location line="-8050"/>
         <source>This room is encrypted, and encrypted calls aren&apos;t available yet on this build.</source>
         <translation>هذه الغرفة مشفرة، والمكالمات المشفرة غير متاحة بعد في هذا الإصدار.</translation>
     </message>
     <message>
-        <location line="+294"/>
+        <location line="+297"/>
         <source>Couldn&apos;t announce you in the call.</source>
         <translation>تعذر الإعلان عنك في المكالمة.</translation>
     </message>
@@ -49336,7 +49336,7 @@ Proposed audience
 <context>
     <name>TimelinePane</name>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="+1070"/>
+        <location filename="../qml/TimelinePane.qml" line="+1071"/>
         <source>Seen by 1 person</source>
         <translation>قرأها شخص واحد</translation>
     </message>
@@ -49365,8 +49365,8 @@ Proposed audience
         <translation>فضاء</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7208"/>
-        <location line="+988"/>
+        <location filename="../qml/TimelinePane.qml" line="-7209"/>
+        <location line="+989"/>
         <source>Home</source>
         <translation>الرئيسية</translation>
     </message>
@@ -50210,9 +50210,9 @@ Proposed audience
     </message>
     <message>
         <location line="+308"/>
-        <location filename="../qml/TimelinePane.qml" line="-7706"/>
+        <location filename="../qml/TimelinePane.qml" line="-7707"/>
         <location line="+5"/>
-        <location line="+7878"/>
+        <location line="+7879"/>
         <source>Room</source>
         <translation>غرفة</translation>
     </message>
