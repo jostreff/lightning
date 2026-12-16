@@ -3377,8 +3377,10 @@ Rectangle {
                         return
                     restoreHoldsGate = false
                     restoreHoldGuard.stop()
-                    if (!presentationReady)
+                    if (!presentationReady) {
                         presentationGuard.restart()
+                        presentationGraceTimer.restart()
+                    }
                     recomputePresentationReady()
                 }
                 Timer {
@@ -3393,6 +3395,7 @@ Rectangle {
                     if (pane.roomId === "") {
                         presentationReady = true
                         presentationGuard.stop()
+                        presentationGraceTimer.stop()
                         return
                     }
                     var fillsViewport = count > 0 && height > 0
@@ -3401,7 +3404,25 @@ Rectangle {
                     if (fillsViewport || pane.pagination.initialContentSettled) {
                         presentationReady = true
                         presentationGuard.stop()
+                        presentationGraceTimer.stop()
                         if (stickToBottom)
+                            scrollToEndTimer.restart()
+                    }
+                }
+                // Show the rows already here instead of holding the gate for a whole fill.
+                Timer {
+                    id: presentationGraceTimer
+                    interval: 150
+                    onTriggered: {
+                        if (timeline.presentationReady || timeline.restoreHoldsGate
+                                || timeline.presentationResetPending
+                                || timeline.navigationPendingRow >= 0
+                                || (pane.pagination && pane.pagination.navigating)
+                                || timeline.count === 0)
+                            return
+                        timeline.presentationReady = true
+                        presentationGuard.stop()
+                        if (timeline.stickToBottom)
                             scrollToEndTimer.restart()
                     }
                 }
@@ -5971,8 +5992,10 @@ Rectangle {
                         scrollToEndTimer.restart()
                     presentationComponentReady = true
                     maybeFillViewport()
-                    if (pane.roomId !== "" && count > 0)
+                    if (pane.roomId !== "" && count > 0) {
                         presentationGuard.restart()
+                        presentationGraceTimer.restart()
+                    }
                     recomputePresentationReady()
                 }
                 // Timers die with the pane; a queued callLater fires into a dead context.
@@ -6043,6 +6066,7 @@ Rectangle {
                         timeline.presentationGeometryStale =
                                 timeline.presentationResetHadRows
                         presentationGuard.restart()
+                        presentationGraceTimer.restart()
                         timeline.restoreHoldsGate =
                                 pane.pagination.hasHistoricalReturn(
                                     pane.roomId,

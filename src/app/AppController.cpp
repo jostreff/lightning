@@ -10735,6 +10735,28 @@ void AppController::cancelVerification()
 #ifdef ENABLE_RUST_SDK_BACKEND
     if (m_backend != RustBackend || !m_client)
         return;
+    const bool terminal = m_verificationState == QLatin1String("done")
+        || m_verificationState == QLatin1String("cancelled")
+        || m_verificationState.startsWith(QLatin1String("failed"));
+    if (!terminal && !m_verificationState.isEmpty()
+        && !m_verificationFlowId.isEmpty()) {
+        const QString flowId = m_verificationFlowId;
+        if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get()))
+            rust->cancelVerification(flowId);
+        // The SDK may answer synchronously; keep its terminal state.
+        if (m_verificationFlowId != flowId
+            || m_verificationState == QLatin1String("done")
+            || m_verificationState == QLatin1String("cancelled")
+            || m_verificationState.startsWith(QLatin1String("failed")))
+            return;
+        m_verificationCancelReason = QStringLiteral("cancelled_local");
+        m_verificationFailureCategory.clear();
+        m_verificationStartAttempt = 0;
+        m_verificationState = QStringLiteral("cancelled");
+        clearVerificationQr();
+        Q_EMIT verificationStateChanged();
+        return;
+    }
     if (!m_verificationFlowId.isEmpty() || m_verificationStartAttempt != 0) {
         if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get()))
             rust->cancelVerification(m_verificationFlowId);

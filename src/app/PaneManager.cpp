@@ -284,7 +284,7 @@ void PaneManager::syncThread(Entry &entry)
     entry.pane->advanceThreadComposerGeneration();
 }
 
-void PaneManager::hideEntry(Entry &entry)
+void PaneManager::hideEntry(Entry &entry, bool keepTimeline)
 {
     if (!entry.pane)
         return;
@@ -301,6 +301,12 @@ void PaneManager::hideEntry(Entry &entry)
         entry.pane->thread()->close();
         entry.pane->advanceThreadComposerGeneration();
     }
+    if (keepTimeline) {
+        // Settings cover must not rehydrate the room on return.
+        entry.timelineHeld = true;
+        return;
+    }
+    entry.timelineHeld = false;
     entry.pane->timeline()->setRoomId(QString());
 }
 
@@ -310,11 +316,14 @@ void PaneManager::showEntry(Entry &entry)
         || entry.pane->availability() != ConversationPane::Available)
         return;
     entry.visible = true;
+    const bool held = (entry.retained || entry.timelineHeld)
+        && entry.pane->timeline()->roomId() == entry.pane->roomId();
     entry.retained = false;
     entry.pane->timeline()->setRoomId(entry.pane->roomId());
+    entry.timelineHeld = true;
     entry.pane->setVisible(true);
     // Only the timeline's presentation gate can make it read-visible.
-    if (entry.pane->pagination()) {
+    if (!held && entry.pane->pagination()) {
         const int mode = m_returnMode ? m_returnMode() : 0;
         entry.pane->pagination()->restoreConversation(entry.pane->roomId(), mode);
     }
@@ -325,6 +334,7 @@ void PaneManager::coverEntry(Entry &entry)
 {
     if (!entry.pane)
         return;
+    entry.timelineHeld = true;
     entry.pane->setVisible(false);
     if (entry.pane->readReceipts()) {
         if (entry.atLatest && !entry.pane->roomId().isEmpty())
@@ -480,6 +490,7 @@ void PaneManager::rebuildVisibility()
                 // backend view stay open until the main screen returns.
                 entry.visible = false;
                 entry.retained = true;
+                entry.timelineHeld = true;
                 entry.pane->setVisible(false);
                 if (entry.pane->readReceipts()) {
                     entry.pane->readReceipts()->flushFullyReadMarker();
@@ -494,10 +505,14 @@ void PaneManager::rebuildVisibility()
         }
         else if (!wanted && !entry.retained && entry.pane
                  && !entry.pane->roomId().isEmpty()) {
-            entry.retained = false;
             entry.pane->setVisible(false);
             entry.pane->readReceipts()->setTimelineVisible(false);
-            entry.pane->timeline()->setRoomId(QString());
+            if (!m_settingsCovered) {
+                entry.timelineHeld = false;
+                entry.pane->timeline()->setRoomId(QString());
+            } else {
+                entry.timelineHeld = true;
+            }
         }
         if (entry.visible && entry.pane) {
             if (m_settingsCovered && entry.pane->isVisible())
@@ -518,8 +533,11 @@ void PaneManager::rebuildBackendViews()
     QHash<QString, int> desired;
     QString soleRoom;
     for (const Entry &entry : m_entries) {
-        if ((!entry.visible && !entry.retained) || !entry.pane
-            || entry.pane->roomId().isEmpty())
+        const bool open = entry.visible || entry.retained
+            || (m_settingsCovered && entry.timelineHeld
+                && entry.pane && entry.pane->timeline()
+                && entry.pane->timeline()->roomId() == entry.pane->roomId());
+        if (!open || !entry.pane || entry.pane->roomId().isEmpty())
             continue;
         ++desired[entry.pane->roomId()];
         soleRoom = entry.pane->roomId();
@@ -838,6 +856,7 @@ void PaneManager::applyWorkspace(const WorkspaceSet::Workspace &workspace)
             entry.membershipLoss.clear();
         entry.pane->setTarget(record.room, nextThread);
         if (!entry.visible && !entry.retained) {
+            entry.timelineHeld = false;
             entry.pane->timeline()->setRoomId(QString());
         } else if (entry.visible) {
             const bool changed =
@@ -848,6 +867,7 @@ void PaneManager::applyWorkspace(const WorkspaceSet::Workspace &workspace)
                 if (entry.pane->roomId().isEmpty()) {
                     hideEntry(entry);
                 } else {
+                    entry.timelineHeld = true;
                     entry.pane->timeline()->setRoomId(entry.pane->roomId());
                     syncThread(entry);
                     if (entry.pane->pagination()) {
