@@ -381,6 +381,21 @@ while IFS= read -r macho; do
             *) continue ;;
         esac
 
+        # Record the origin formula for the licence sweeps; the rewrite
+        # below erases the path it came from.
+        case "$dep" in
+            "$BREW_PREFIX"/opt/*)
+                origin_rest="${dep#"$BREW_PREFIX"/opt/}"
+                printf '%s\n' "${origin_rest%%/*}" \
+                    >>"$REPORT_DIR/brew-licence-formulae.txt"
+                ;;
+            "$BREW_PREFIX"/Cellar/*)
+                origin_rest="${dep#"$BREW_PREFIX"/Cellar/}"
+                printf '%s\n' "${origin_rest%%/*}" \
+                    >>"$REPORT_DIR/brew-licence-formulae.txt"
+                ;;
+        esac
+
         # .../SomeFramework.framework/Versions/A/SomeFramework  or  .../libfoo.1.dylib
         if [[ "$dep" == *.framework/* ]]; then
             fw="${dep##*/}"
@@ -520,15 +535,19 @@ stage_licences_from "$BREW_PREFIX/share/qt" "$BREW_PREFIX/share" brew-share
 brew_qt_license_files="$swept_licence_files"
 stage_licences_from "$OPENSSL_PREFIX/share" "$OPENSSL_PREFIX" openssl-prefix
 openssl_license_files="$swept_licence_files"
-# Qt's and GStreamer's brew dependencies, bundled by macdeployqt from the
-# Cellar; a formula not installed here sweeps nothing.
+# Brew dependencies macdeployqt bundled, recorded by origin formula in the
+# repair pass above; Qt and OpenSSL are swept/vendored separately.
 brew_dep_license_files=0
-for dep in freetype harfbuzz hunspell icu4c glib libpng jpeg-turbo \
-           libtiff sqlite pcre2 webp zstd expat gettext; do
-    stage_licences_from "$BREW_PREFIX/opt/$dep/share" \
-        "$BREW_PREFIX/opt/$dep" "brew-$dep"
-    brew_dep_license_files=$((brew_dep_license_files + swept_licence_files))
-done
+if [[ -f "$REPORT_DIR/brew-licence-formulae.txt" ]]; then
+    while IFS= read -r formula; do
+        case "$formula" in
+            qt|openssl|openssl@3|"") continue ;;
+        esac
+        stage_licences_from "$BREW_PREFIX/opt/$formula/share" \
+            "$BREW_PREFIX/opt/$formula" "brew-$formula"
+        brew_dep_license_files=$((brew_dep_license_files + swept_licence_files))
+    done < <(sort -u "$REPORT_DIR/brew-licence-formulae.txt")
+fi
 printf 'licences: staged Lightning GPL-3, vendored gst-plugins-good, Qt LGPL-3 and OpenSSL, and swept %s GStreamer-framework, %s Qt-prefix, %s brew-share-qt, %s OpenSSL-prefix and %s brew-dependency file(s)\n' \
     "$gst_license_files" "$qt_license_files" "$brew_qt_license_files" \
     "$openssl_license_files" "$brew_dep_license_files"

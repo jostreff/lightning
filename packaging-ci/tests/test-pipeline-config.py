@@ -1182,8 +1182,16 @@ check("licenses/qt/LGPL-3.0.txt" in _macos_validator,
       "the macOS validator asserts the Qt LGPL-3.0 text is in the BUNDLE")
 check("GNU LESSER GENERAL PUBLIC LICENSE" in _macos_validator,
       "the macOS validator checks the staged Qt text is the LGPL, not just a file")
-check("licence_count" in _macos_validator and "-ge 7" in _macos_validator,
+check("licence_count" in _macos_validator and "-ge 8" in _macos_validator,
       "the macOS validator asserts a staged licence-file COUNT")
+check("swept_licence_count" in _macos_validator,
+      "the macOS validator asserts the swept third-party licence COUNT")
+check("brew-licence-formulae.txt" in _macos_build,
+      "the macOS build records each bundled dylib's origin formula during "
+      "the load-command repair pass, before the rewrite erases its path")
+check('"$BREW_PREFIX/opt/$formula/share"' in _macos_build,
+      "the macOS build sweeps licence-shaped files from the brew prefixes "
+      "of the formulae the bundled dylibs actually came from")
 _openssl_license = os.path.join(HERE, "..", "packaging", "common", "licenses",
                                 "openssl", "LICENSE.txt")
 check(os.path.isfile(_openssl_license),
@@ -1198,9 +1206,9 @@ check("openssl/LICENSE.txt" in _macos_build,
       "the macOS build stages the vendored OpenSSL licence (statically linked)")
 check('"$OPENSSL_PREFIX/share"' in _macos_build,
       "the macOS build sweeps licence-shaped files from $OPENSSL_PREFIX/share")
-check('"$BREW_PREFIX/opt/$dep/share"' in _macos_build,
-      "the macOS build sweeps licence-shaped files from the brew dependency "
-      "prefixes macdeployqt bundles from (freetype, harfbuzz, ICU, …)")
+check('"$BREW_PREFIX"/Cellar/' in _macos_build,
+      "the macOS build derives origin formulae from Cellar paths too, not "
+      "only from opt/ links")
 check("licenses/openssl/LICENSE.txt" in _macos_validator,
       "the macOS validator asserts the OpenSSL licence is in the BUNDLE")
 check("Apache License" in _macos_validator,

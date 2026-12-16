@@ -443,15 +443,24 @@ check "OpenSSL's Apache-2.0 text is in the bundle" \
 check "the staged OpenSSL text is the Apache-2.0" \
     grep -q "Apache License" \
         "$APP_DIR/Contents/Resources/licenses/openssl/LICENSE.txt"
-# Per-destination swept counts, printed as the runner listing; the floor
-# below is only what the vendored texts guarantee on every runner.
+# Swept destinations: counts printed per destination, and asserted in
+# combination (7 vendored below + swept >= 1); per-destination hard asserts
+# wait for a runner listing confirming each root ships licence-shaped files.
+swept_licence_count=0
 for subdir in "$APP_DIR/Contents/Resources/licenses"/*/; do
+    dest_name="$(basename "$subdir")"
     swept="$(find "$subdir" -type f 2>/dev/null | wc -l | tr -d ' ')"
-    printf '  licences/%s: %s file(s)\n' "$(basename "$subdir")" "$swept"
+    printf '  licences/%s: %s file(s)\n' "$dest_name" "$swept"
+    case "$dest_name" in
+        qt|openssl|lightning-gstreamer) ;;
+        *) swept_licence_count=$((swept_licence_count + swept)) ;;
+    esac
 done
+check "swept third-party licence files are staged" \
+    test "$swept_licence_count" -ge 1
 licence_count="$(find "$APP_DIR/Contents/Resources/licenses" -type f 2>/dev/null | wc -l | tr -d ' ')"
 printf '  staged licence files: %s\n' "$licence_count"
-check "at least seven licence files are staged" test "$licence_count" -ge 7
+check "at least eight licence files are staged" test "$licence_count" -ge 8
 
 # --- signature ---------------------------------------------------------------
 # An invalid ad-hoc signature will not run on Apple Silicon at all.
