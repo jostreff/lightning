@@ -10,15 +10,14 @@ Rectangle {
     property int dragFrom: -1
     property int dragTarget: -1
 
-    function dragTargetIndex(from, sceneX) {
-        var x = tabList.contentItem.mapFromScene(Qt.point(sceneX, 0)).x
+    function dragTargetIndex(from, contentX) {
         var insertion = 0
         var children = tabList.contentItem.childItems
         for (var i = 0; i < children.length; ++i) {
             var child = children[i]
             if (typeof child.index !== "number" || child.width <= 0)
                 continue
-            if (x > child.x + child.width / 2)
+            if (contentX > child.x + child.width / 2)
                 insertion = Math.max(insertion, child.index + 1)
         }
         return insertion > from ? insertion - 1 : insertion
@@ -68,6 +67,7 @@ Rectangle {
             readonly property bool dragging: tabDrag.active
             property real dragShift: 0
             property real dragStartSceneX: 0
+            property real dragStartContentX: 0
 
             objectName: "roomTab_" + index
             width: Math.max(AppTheme.scaled(150),
@@ -177,6 +177,7 @@ Rectangle {
                         root.dragTarget = tabItem.index
                         tabItem.dragShift = 0
                         tabItem.dragStartSceneX = centroid.scenePosition.x
+                        tabItem.dragStartContentX = tabItem.x + centroid.position.x
                         tabItem.forceActiveFocus(Qt.MouseFocusReason)
                     } else {
                         root.focusedTabIndex = root.dragTarget
@@ -193,8 +194,9 @@ Rectangle {
                         return
                     tabItem.dragShift = centroid.scenePosition.x
                                        - tabItem.dragStartSceneX
-                    root.dragTarget = root.dragTargetIndex(tabItem.index,
-                                                           centroid.scenePosition.x)
+                    root.dragTarget = root.dragTargetIndex(
+                        tabItem.index,
+                        tabItem.dragStartContentX + tabItem.dragShift)
                 }
             }
 
