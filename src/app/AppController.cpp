@@ -9624,6 +9624,7 @@ bool AppController::focusBelongsToMainWindow(const QWindow *main,
 
 void AppController::refreshMainWindowState()
 {
+    refreshAnimationsSuspended();
     if (!primaryPane()->readReceipts())
         return;
     QQuickWindow *window = mainWindow();

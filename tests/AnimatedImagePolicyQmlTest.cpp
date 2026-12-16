@@ -665,6 +665,249 @@ QtObject {
         QCOMPARE(h.warnings, QStringList{});
     }
 
+    void stickerHoverPlayAndActivationFunnelRefill()
+    {
+        FakeClient bridgeClient;
+        AppController controller(AppController::MockBackend);
+        controller.mediaBridge()->setClient(&bridgeClient);
+        QVERIFY(controller.mediaBridge()->supported());
+        controller.settings()->setGifAutoplay(1);
+        const QString key = QStringLiteral("$sticker-hover");
+        QVariantMap fixture = baseFixture(controller);
+        fixture.insert(QStringLiteral("isSticker"), true);
+        fixture.insert(QStringLiteral("body"), QStringLiteral("party"));
+        fixture.insert(QStringLiteral("mediaFilename"),
+                       QStringLiteral("party.gif"));
+        fixture.insert(QStringLiteral("mediaMimetype"),
+                       QStringLiteral("image/gif"));
+        fixture.insert(QStringLiteral("mediaWidth"), 64);
+        fixture.insert(QStringLiteral("mediaHeight"), 64);
+        fixture.insert(QStringLiteral("mediaSourceAvailable"), true);
+        fixture.insert(QStringLiteral("mediaKey"), key);
+        Delegate d;
+        QVERIFY(createDelegate(controller, fixture, d));
+        QQmlComponent viewComponent(d.engine.get());
+        viewComponent.setData(
+            "import QtQml\nQtObject {\n"
+            "  property int mediaRetainFirstRow: 0\n"
+            "  property int mediaRetainLastRow: 9999\n"
+            "  property real contentY: 0\n"
+            "  property real height: 900\n"
+            "  property bool userScrollActive: false\n}",
+            QUrl());
+        QObject *view = viewComponent.create();
+        QVERIFY2(view, qPrintable(viewComponent.errorString()));
+        view->setParent(d.root);
+        QVERIFY(d.root->setProperty("timelineView", QVariant::fromValue(view)));
+        QTRY_VERIFY_WITH_TIMEOUT(d.root->property("rowOnScreen").toBool(),
+                                 kTimeoutMs);
+        auto *movie = d.root->findChild<QQuickItem *>(
+            QStringLiteral("stickerAnimatedMedia"));
+        QVERIFY(movie);
+        const QByteArray gif = solidFramesGif(64, kFrames);
+        QSet<quint64> served;
+        const auto servePending = [&] {
+            for (const auto &f : bridgeClient.mediaFetches) {
+                if (f.key == key && !served.contains(f.opId)) {
+                    served.insert(f.opId);
+                    bridgeClient.succeed(f.opId, gif);
+                }
+            }
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (servePending(), movie->property("status").toInt() == 1),
+            kTimeoutMs);
+        QCOMPARE(movie->property("playing").toBool(), false);
+        QCOMPARE(framesOver(movie, 300).size(), 1);
+
+        const QPointF centre = movie->mapToScene(
+            QPointF(movie->width() / 2, movie->height() / 2));
+        QTest::mouseMove(d.window.get(), centre.toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(movie->property("playing").toBool(),
+                                 kTimeoutMs);
+        QVERIFY(framesOver(movie, 600).size() >= 2);
+        QTest::mouseMove(d.window.get(), QPoint(2, 2));
+        QTRY_VERIFY_WITH_TIMEOUT(!movie->property("playing").toBool(),
+                                 kTimeoutMs);
+
+        controller.settings()->setGifAutoplay(0);
+        QTRY_VERIFY_WITH_TIMEOUT(movie->property("playing").toBool(),
+                                 kTimeoutMs);
+        controller.settings()->setGifAutoplay(1);
+        QTRY_VERIFY_WITH_TIMEOUT(!movie->property("playing").toBool(),
+                                 kTimeoutMs);
+        QTest::mouseMove(d.window.get(), centre.toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(movie->property("playing").toBool(),
+                                 kTimeoutMs);
+        QVERIFY(framesOver(movie, 600).size() >= 2);
+        QTest::mouseMove(d.window.get(), QPoint(2, 2));
+        QTRY_VERIFY_WITH_TIMEOUT(!movie->property("playing").toBool(),
+                                 kTimeoutMs);
+
+#ifdef LIGHTNING_HAVE_APP_STATE_SEAM
+        // The activation funnel must refresh suspension too.
+        controller.settings()->setGifAutoplay(1);
+        QTRY_VERIFY_WITH_TIMEOUT(!movie->property("playing").toBool(),
+                                 kTimeoutMs);
+        setAppState(Qt::ApplicationActive);
+        controller.registerMainWindow(d.window.get());
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.animationsSuspended(),
+                                 kTimeoutMs);
+        QTest::qWait(250);
+        setAppState(Qt::ApplicationInactive);
+        QTRY_VERIFY_WITH_TIMEOUT(controller.animationsSuspended(), kTimeoutMs);
+        QGuiApplicationPrivate::setApplicationState(Qt::ApplicationActive,
+                                                     false);
+        const QMetaObject *signalMeta = nullptr;
+        int activeSignal = -1;
+        for (const QMetaObject *mo = d.window->metaObject(); mo && !signalMeta;
+             mo = mo->superClass()) {
+            for (int i = mo->methodOffset(); i < mo->methodCount(); ++i) {
+                const QMetaMethod method = mo->method(i);
+                if (method.methodType() == QMetaMethod::Signal
+                    && method.name() == QLatin1String("activeChanged")) {
+                    signalMeta = mo;
+                    activeSignal = i;
+                    break;
+                }
+            }
+        }
+        QVERIFY(signalMeta);
+        const QMetaMethod activeMethod = signalMeta->method(activeSignal);
+        QSignalSpy activeSpy(d.window.get(), activeMethod);
+        QVERIFY(activeSpy.isValid());
+        bool activeArg = true;
+        QVERIFY(activeMethod.invoke(d.window.get(), Qt::DirectConnection,
+                                     QGenericReturnArgument(),
+                                     QGenericArgument("bool", &activeArg)));
+        QCOMPARE(activeSpy.count(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.animationsSuspended(),
+                                 kTimeoutMs);
+        setAppState(Qt::ApplicationActive);
+        QTest::mouseMove(d.window.get(), centre.toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(movie->property("playing").toBool(),
+                                 kTimeoutMs);
+        QTest::mouseMove(d.window.get(), QPoint(2, 2));
+        QTRY_VERIFY_WITH_TIMEOUT(!movie->property("playing").toBool(),
+                                 kTimeoutMs);
+#endif
+        controller.settings()->setGifAutoplay(2);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            movie->property("source").toUrl().isEmpty(), kTimeoutMs);
+        QCOMPARE(movie->property("playing").toBool(), false);
+        QCOMPARE(d.warnings, QStringList{});
+        controller.mediaBridge()->setClient(nullptr);
+    }
+
+    void playOnHoverPlaysAGifImageOnlyUnderThePointer()
+    {
+        FakeClient bridgeClient;
+        AppController controller(AppController::MockBackend);
+        controller.mediaBridge()->setClient(&bridgeClient);
+        QVERIFY(controller.mediaBridge()->supported());
+        controller.settings()->setGifAutoplay(1);
+        const QString key = QStringLiteral("$gif-hover");
+        QVariantMap fixture = baseFixture(controller);
+        fixture.insert(QStringLiteral("isImage"), true);
+        fixture.insert(QStringLiteral("body"), QStringLiteral("dance.gif"));
+        fixture.insert(QStringLiteral("mediaFilename"),
+                       QStringLiteral("dance.gif"));
+        fixture.insert(QStringLiteral("mediaMimetype"),
+                       QStringLiteral("image/gif"));
+        fixture.insert(QStringLiteral("mediaWidth"), 64);
+        fixture.insert(QStringLiteral("mediaHeight"), 64);
+        fixture.insert(QStringLiteral("mediaSourceAvailable"), true);
+        fixture.insert(QStringLiteral("mediaKey"), key);
+        Delegate d;
+        QVERIFY(createDelegate(controller, fixture, d));
+        QQmlComponent viewComponent(d.engine.get());
+        viewComponent.setData(
+            "import QtQml\nQtObject {\n"
+            "  property int mediaRetainFirstRow: 0\n"
+            "  property int mediaRetainLastRow: 9999\n"
+            "  property real contentY: 0\n"
+            "  property real height: 900\n"
+            "  property bool userScrollActive: false\n}",
+            QUrl());
+        QObject *view = viewComponent.create();
+        QVERIFY2(view, qPrintable(viewComponent.errorString()));
+        view->setParent(d.root);
+        QVERIFY(d.root->setProperty("timelineView", QVariant::fromValue(view)));
+        QTRY_VERIFY_WITH_TIMEOUT(d.root->property("rowOnScreen").toBool(),
+                                 kTimeoutMs);
+        auto *imageBox = d.root->findChild<QQuickItem *>(
+            QStringLiteral("imageMedia"));
+        QVERIFY(imageBox);
+        QQuickItem *starButton = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (starButton = d.root->findChild<QQuickItem *>(
+                 QStringLiteral("gifHoverStarButton"))) != nullptr,
+            kTimeoutMs);
+        QQuickItem *movie = nullptr;
+        for (QQuickItem *item : imageBox->findChildren<QQuickItem *>()) {
+            if (QString::fromLatin1(item->metaObject()->className())
+                    .contains(QStringLiteral("AnimatedImage"))) {
+                movie = item;
+                break;
+            }
+        }
+        QVERIFY2(movie, "the GIF row has no AnimatedImage");
+        QVERIFY(!movie->isVisible());
+        const QByteArray gif = solidFramesGif(64, kFrames);
+        QSet<quint64> served;
+        const auto servePending = [&] {
+            for (const auto &f : bridgeClient.mediaFetches) {
+                if (f.key == key && !served.contains(f.opId)) {
+                    served.insert(f.opId);
+                    bridgeClient.succeed(f.opId, gif);
+                }
+            }
+        };
+        auto *still = imageBox->findChild<QQuickItem *>(
+            QStringLiteral("messageStillImage"));
+        QVERIFY(still);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (servePending(),
+             !imageBox->property("animatedSource").toString().isEmpty()),
+            kTimeoutMs);
+        const QPointF centre = movie->mapToScene(
+            QPointF(movie->width() / 2, movie->height() / 2));
+        QTest::mouseMove(d.window.get(), centre.toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (servePending(),
+             movie->isVisible() && movie->property("status").toInt() == 1),
+            kTimeoutMs);
+        QTRY_VERIFY_WITH_TIMEOUT(movie->property("playing").toBool(),
+                                 kTimeoutMs);
+        QTRY_VERIFY_WITH_TIMEOUT(starButton->property("revealed").toBool(),
+                                 kTimeoutMs);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            qAbs(starButton->property("opacity").toDouble() - 1.0) < 0.01,
+            kTimeoutMs);
+        QVERIFY(framesOver(movie, 600).size() >= 2);
+        QTest::mouseMove(d.window.get(), QPoint(2, 2));
+        QTRY_VERIFY_WITH_TIMEOUT(!movie->isVisible(), kTimeoutMs);
+
+        controller.settings()->setGifAutoplay(0);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            movie->isVisible() && movie->property("playing").toBool(),
+            kTimeoutMs);
+        controller.settings()->setGifAutoplay(1);
+        QTRY_VERIFY_WITH_TIMEOUT(!movie->isVisible() && still->isVisible(),
+                                 kTimeoutMs);
+        QTest::mouseMove(d.window.get(), centre.toPoint());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            movie->isVisible() && movie->property("playing").toBool(),
+            kTimeoutMs);
+        QTest::mouseMove(d.window.get(), QPoint(2, 2));
+        QTRY_VERIFY_WITH_TIMEOUT(!movie->isVisible(), kTimeoutMs);
+
+        controller.settings()->setGifAutoplay(2);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            movie->property("source").toUrl().isEmpty(), kTimeoutMs);
+        QCOMPARE(d.warnings, QStringList{});
+        controller.mediaBridge()->setClient(nullptr);
+    }
     void aLinkPreviewGifFollowsThePolicy()
     {
         AppController controller(AppController::MockBackend);

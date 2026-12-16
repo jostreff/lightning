@@ -738,7 +738,15 @@ private Q_SLOTS:
         const QString picker = read(QStringLiteral("GifPicker.qml"));
         const QString settings = read(QStringLiteral("SettingsScreen.qml"));
         QVERIFY(delegate.contains(QStringLiteral("gifMode: MotionPolicy.mode")));
-        QVERIFY(delegate.contains(QStringLiteral("MotionPolicy.plays(gifHovered)")));
+        QVERIFY(delegate.contains(
+            QStringLiteral("MotionPolicy.plays(imageGifHover.hovered)")));
+        QVERIFY(delegate.contains(
+            QStringLiteral("MotionPolicy.plays(stickerHover.hovered)")));
+        const qsizetype gifLoader = delegate.indexOf(
+            QStringLiteral("id: gifStarLoader"));
+        const qsizetype gifHover = delegate.indexOf(
+            QStringLiteral("id: imageGifHover"));
+        QVERIFY(gifLoader > 0 && gifHover > gifLoader);
         QVERIFY(!delegate.contains(QStringLiteral("app.settings.gifAutoplay")));
         QVERIFY(delegate.contains(QStringLiteral("app.settings.videoPrefetchEnabled")));
         QVERIFY(delegate.contains(QStringLiteral("app.settings.videoPrefetchMaxMb")));
