@@ -4281,15 +4281,10 @@ private slots:
             return nullptr;
         auto *loader = item("themeEditorLoader");
         loader->setProperty("active", true);
-        QObject *dialog = nullptr;
-        if (!QTest::qWaitFor(
-                [this, &dialog] {
-                    dialog = popup("themeEditorDialog");
-                    return dialog != nullptr;
-                },
-                5000))
-            return nullptr;
         QTest::qWait(50);
+        QObject *dialog = popup("themeEditorDialog");
+        if (!dialog)
+            return nullptr;
         if (!QTest::qWaitFor([dialog] { return dialog->property("opened").toBool(); },
                              5000))
             return nullptr;

@@ -31,7 +31,10 @@ ColumnLayout {
         return !Window.window || Window.window.visible
     }
     onEffectivelyVisibleChanged: if (!effectivelyVisible && !root.running)
-        root.clearSelection()
+        Qt.callLater(function() {
+            if (!root.effectivelyVisible && !root.running)
+                root.clearSelection()
+        })
 
     Label {
         font.pixelSize: AppTheme.textBody

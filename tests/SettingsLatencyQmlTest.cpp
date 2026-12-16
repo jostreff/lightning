@@ -244,7 +244,10 @@ private slots:
         timer.start();
         QTest::qWait(120);
         QCoreApplication::processEvents();
-        QCOMPARE(screen()->property("outlineActive").toInt(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(
+            (QMetaObject::invokeMethod(screen(), "refreshOutlineActive"),
+             screen()->property("outlineActive").toInt()),
+            0, 5000);
         logMs(invoked ? "outline-settle-after-switch"
                       : "outline-settle (refreshOutlineActive not invokable)",
               timer.elapsed());

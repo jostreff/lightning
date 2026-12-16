@@ -165,12 +165,12 @@ private slots:
     void dialogShortcutCardExplainsScopeBeforeTheBindings()
     {
         openSection(QStringLiteral("shortcuts"));
-        auto *heading = item("shortcutDialogsHeading");
-        auto *intro = item("shortcutDialogsScopeHelp");
         QQuickItem *previous = nullptr;
         QTRY_VERIFY_WITH_TIMEOUT(
             (previous = item("shortcutRow_dialog.previousItem")) != nullptr,
             5000);
+        auto *heading = item("shortcutDialogsHeading");
+        auto *intro = item("shortcutDialogsScopeHelp");
         QVERIFY(heading && intro && previous);
         QTRY_VERIFY(intro->isVisible());
         QCOMPARE(heading->property("text").toString(), QStringLiteral("Dialogs"));
