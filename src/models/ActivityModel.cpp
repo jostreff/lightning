@@ -576,25 +576,27 @@ void ActivityModel::markRoomReadUpTo(const QString &rawRoomId, qint64 timestampM
     if (roomId.isEmpty() || timestampMs <= 0)
         return;
     const qint64 readAtMs = now();
-    bool changed = false;
-    for (Entry &e : m_entries) {
+    QList<int> flipped;
+    for (int i = 0; i < m_entries.size(); ++i) {
+        Entry &e = m_entries[i];
         if (e.roomId != roomId)
             continue;
         if (e.kind == QLatin1String("invite")) {
             if (!e.seenMark)
                 qCDebug(lcActivity) << "row unseen room=" << redactedRoom(roomId)
-                                    << "kind=invite guard=invite";
+                                     << "kind=invite guard=invite";
             continue;
         }
         if (!threadRootId.isEmpty() && e.threadRootId != threadRootId) {
             if (!e.readMark)
                 qCDebug(lcActivity) << "row unseen room=" << redactedRoom(roomId)
-                                    << "kind=" << e.kind << "guard=thread_mismatch";
+                                     << "kind=" << e.kind << "guard=thread_mismatch";
             continue;
         }
         if (e.kind == QLatin1String("reaction") && threadRootId.isEmpty()
             && e.arrivedMs > 0 && e.arrivedMs < readAtMs) {
-            changed = !e.readMark || !e.seenMark || changed;
+            if (!e.readMark || !e.seenMark)
+                flipped.append(i);
             e.readMark = true;
             e.seenMark = true;
             continue;
@@ -608,7 +610,8 @@ void ActivityModel::markRoomReadUpTo(const QString &rawRoomId, qint64 timestampM
                                                            : "after_receipt");
             continue;
         }
-        changed = !e.readMark || !e.seenMark || changed;
+        if (!e.readMark || !e.seenMark)
+            flipped.append(i);
         e.readMark = true;
         e.seenMark = true;
     }
@@ -616,12 +619,30 @@ void ActivityModel::markRoomReadUpTo(const QString &rawRoomId, qint64 timestampM
         return p.roomId == roomId && p.timestampMs <= timestampMs
             && (threadRootId.isEmpty() || p.threadRootId == threadRootId);
     });
-    if (!changed) {
+    if (flipped.isEmpty()) {
         if (polls > 0)
             bumpThreadActivity();
         return;
     }
-    rebuildVisible();
+    if (m_unseenOnly) {
+        rebuildVisible();
+    } else {
+        // Seen flags move no row in or out without unseen-only, so signal
+        // the flipped rows instead of resetting the whole model.
+        int first = -1;
+        int last = -1;
+        for (const int at : flipped) {
+            const int row = m_visible.indexOf(at);
+            if (row < 0)
+                continue;
+            first = first < 0 ? row : std::min(first, row);
+            last = std::max(last, row);
+        }
+        if (first >= 0)
+            Q_EMIT dataChanged(index(first), index(last), { SeenRole });
+        ++m_threadActivityRevision;
+        Q_EMIT threadActivityChanged();
+    }
     Q_EMIT unseenCountChanged();
 }
 
@@ -821,9 +842,45 @@ void ActivityModel::open(const QString &id)
 
 QVariantList ActivityModel::threadActivity(const QString &scope) const
 {
+    // Only the roots shown below need a preview, and each room's timeline
+    // is read once: previewing every loaded event per call is the stall.
+    QHash<QString, QSet<QString>> neededRoots;
+    for (const Entry &e : m_entries) {
+        if (e.threadRootId.isEmpty() || e.eventId.isEmpty()
+            || isMutedRoom(e) || e.kind == QLatin1String("reaction")
+            || !passesFavourites(e))
+            continue;
+        neededRoots[e.roomId].insert(e.threadRootId);
+    }
+    const QList<PersonalThread> personalThreads =
+        m_personalThreads ? m_personalThreads() : QList<PersonalThread>();
+    for (const PersonalThread &p : personalThreads) {
+        if (!p.roomId.startsWith(QLatin1Char('!')) || !p.rootId.startsWith(QLatin1Char('$'))
+            || MatrixClient::isThreadTimelineId(p.roomId))
+            continue;
+        Entry probe;
+        probe.roomId = p.roomId;
+        if (isMutedRoom(probe) || !passesFavourites(probe))
+            continue;
+        neededRoots[p.roomId].insert(p.rootId);
+    }
+    QHash<QString, QHash<QString, QString>> loadedRoots;
+    const auto previewsFor = [&](const QString &roomId) -> const QHash<QString, QString> & {
+        const auto cached = loadedRoots.constFind(roomId);
+        if (cached != loadedRoots.constEnd())
+            return cached.value();
+        QHash<QString, QString> previews;
+        if (m_client) {
+            const QSet<QString> need = neededRoots.value(roomId);
+            for (const TimelineEvent &item : m_client->timeline(roomId))
+                if (need.contains(item.eventId))
+                    previews.insert(item.eventId, previewOf(item));
+        }
+        return loadedRoots.insert(roomId, std::move(previews)).value();
+    };
+
     QVariantList rows;
     QHash<QString, int> positions;
-    QHash<QString, QHash<QString, QString>> loadedRoots;
     for (const Entry &e : m_entries) {
         if (e.threadRootId.isEmpty() || e.eventId.isEmpty()
             || isMutedRoom(e) || e.kind == QLatin1String("reaction")
@@ -832,13 +889,6 @@ QVariantList ActivityModel::threadActivity(const QString &scope) const
         const QString key = e.roomId + QChar(0x1f) + e.threadRootId;
         int pos = positions.value(key, -1);
         if (pos < 0) {
-            if (m_client && !loadedRoots.contains(e.roomId)) {
-                QHash<QString, QString> previews;
-                for (const TimelineEvent &item : m_client->timeline(e.roomId))
-                    if (!item.eventId.isEmpty())
-                        previews.insert(item.eventId, previewOf(item));
-                loadedRoots.insert(e.roomId, previews);
-            }
             pos = rows.size();
             positions.insert(key, pos);
             rows.append(QVariantMap{
@@ -849,7 +899,7 @@ QVariantList ActivityModel::threadActivity(const QString &scope) const
                 { QStringLiteral("senderName"), e.senderName },
                 { QStringLiteral("preview"), e.preview },
                 { QStringLiteral("rootPreview"),
-                  loadedRoots.value(e.roomId).value(e.threadRootId) },
+                  previewsFor(e.roomId).value(e.threadRootId) },
                 { QStringLiteral("encrypted"), e.encrypted },
                 { QStringLiteral("timestampMs"), e.timestampMs },
                 { QStringLiteral("unread"), false },
@@ -878,9 +928,7 @@ QVariantList ActivityModel::threadActivity(const QString &scope) const
                        || e.kind == QLatin1String("reply"));
         rows[pos] = row;
     }
-    const QList<PersonalThread> personal =
-        m_personalThreads ? m_personalThreads() : QList<PersonalThread>();
-    for (const PersonalThread &p : personal) {
+    for (const PersonalThread &p : personalThreads) {
         if (!p.roomId.startsWith(QLatin1Char('!')) || !p.rootId.startsWith(QLatin1Char('$'))
             || MatrixClient::isThreadTimelineId(p.roomId))
             continue;
@@ -892,12 +940,7 @@ QVariantList ActivityModel::threadActivity(const QString &scope) const
         int pos = positions.value(key, -1);
         if (pos < 0) {
             const RoomInfo info = m_client ? m_client->roomInfo(p.roomId) : RoomInfo();
-            QString rootPreview;
-            if (m_client) {
-                for (const TimelineEvent &item : m_client->timeline(p.roomId))
-                    if (item.eventId == p.rootId)
-                        rootPreview = previewOf(item);
-            }
+            const QString rootPreview = previewsFor(p.roomId).value(p.rootId);
             pos = rows.size();
             positions.insert(key, pos);
             rows.append(QVariantMap{
@@ -967,18 +1010,57 @@ void ActivityModel::refreshThreadFollowing()
 {
     if (!m_client)
         return;
+    if (!m_searchQuery.trimmed().isEmpty()) {
+        // The searched rows are the asked set, as before this optimisation.
+        int asked = 0;
+        for (const QVariant &v : threadActivity(QStringLiteral("all"))) {
+            const QVariantMap row = v.toMap();
+            const QString roomId = row.value(QStringLiteral("roomId")).toString();
+            const QString rootId = row.value(QStringLiteral("rootEventId")).toString();
+            const QString key = roomId + QChar(0x1f) + rootId;
+            if (m_threadFollowing.contains(key))
+                continue;
+            m_threadFollowing.insert(key, -1);
+            m_client->queryThreadSubscription(roomId, rootId);
+            if (++asked >= 50)
+                break;
+        }
+        return;
+    }
+    // Asking needs only the (room, root) pairs: building thread rows for
+    // this scanned every room timeline and previewed every loaded event.
     int asked = 0;
-    for (const QVariant &v : threadActivity(QStringLiteral("all"))) {
-        const QVariantMap row = v.toMap();
-        const QString roomId = row.value(QStringLiteral("roomId")).toString();
-        const QString rootId = row.value(QStringLiteral("rootEventId")).toString();
+    const auto ask = [&](const QString &roomId, const QString &rootId) {
+        if (asked >= 50)
+            return;
         const QString key = roomId + QChar(0x1f) + rootId;
         if (m_threadFollowing.contains(key))
-            continue;
+            return;
         m_threadFollowing.insert(key, -1);
         m_client->queryThreadSubscription(roomId, rootId);
-        if (++asked >= 50)
-            break;
+        ++asked;
+    };
+    for (const Entry &e : m_entries) {
+        if (e.threadRootId.isEmpty() || e.eventId.isEmpty() || isMutedRoom(e)
+            || e.kind == QLatin1String("reaction") || !passesFavourites(e))
+            continue;
+        ask(e.roomId, e.threadRootId);
+        if (asked >= 50)
+            return;
+    }
+    const QList<PersonalThread> personal =
+        m_personalThreads ? m_personalThreads() : QList<PersonalThread>();
+    for (const PersonalThread &p : personal) {
+        if (!p.roomId.startsWith(QLatin1Char('!')) || !p.rootId.startsWith(QLatin1Char('$'))
+            || MatrixClient::isThreadTimelineId(p.roomId))
+            continue;
+        Entry probe;
+        probe.roomId = p.roomId;
+        if (isMutedRoom(probe) || !passesFavourites(probe))
+            continue;
+        ask(p.roomId, p.rootId);
+        if (asked >= 50)
+            return;
     }
 }
 
@@ -1115,10 +1197,21 @@ QVariantMap ActivityModel::catchUp() const
             { QStringLiteral("count"), 1 },
         });
     }
-    std::stable_sort(items.begin(), items.end(), [](const QVariant &a, const QVariant &b) {
-        return a.toMap().value(QStringLiteral("timestampMs")).toLongLong()
-            > b.toMap().value(QStringLiteral("timestampMs")).toLongLong();
+    QList<qint64> stamps;
+    stamps.reserve(items.size());
+    for (const QVariant &v : items)
+        stamps.append(v.toMap().value(QStringLiteral("timestampMs")).toLongLong());
+    QList<int> order(items.size());
+    for (int i = 0; i < order.size(); ++i)
+        order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&stamps](int a, int b) {
+        return stamps.at(a) > stamps.at(b);
     });
+    QVariantList sorted;
+    sorted.reserve(items.size());
+    for (const int at : order)
+        sorted.append(items.at(at));
+    items = std::move(sorted);
     const int total = int(items.size());
     if (items.size() > kMaxDigestItems)
         items.resize(kMaxDigestItems);
