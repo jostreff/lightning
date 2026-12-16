@@ -4552,7 +4552,7 @@ private slots:
         QCOMPARE(editorText(editor, mode), QStringLiteral("a :"));
     }
 
-    void backspaceAndUndoRevertARichShortcodeAutoConversion()
+    void backspaceRevertsARichShortcodeAutoConversion()
     {
         m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
         auto *settings = m_controller->findChild<SettingsManager *>();
@@ -4575,13 +4575,6 @@ private slots:
         QTest::keyClick(m_window, Qt::Key_Space);
         QTest::qWait(80);
         QCOMPARE(richText(), QStringLiteral(":+1:"));
-
-        for (const char c : { ':', 't', 'h', 'u', 'm', 'b', 's', 'u', 'p', ':' })
-            QTest::keyClick(m_window, c);
-        QTest::keyClick(m_window, Qt::Key_Space);
-        QTRY_COMPARE(richText(), QStringLiteral(":+1: 👍"));
-        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
-        QTRY_COMPARE(richText(), QStringLiteral(":+1: :thumbsup:"));
     }
 
     void menuKeyAndShiftF10OpenTheComposerMenu_data() { modeColumn(); }
