@@ -87,6 +87,7 @@
 #include <QMap>
 #include <QMediaDevices>
 #include <QThread>
+#include <QThreadPool>
 #include <QVersionNumber>
 #include <QDir>
 #include <QRegularExpression>
@@ -2989,22 +2990,28 @@ int main(int argc, char *argv[])
         scrollMemoryTimer.start();
     }
 
-    // Deferred past window creation so a process spawn / recursive delete cannot delay the first frame.
-    QTimer::singleShot(0, &app, [] {
+    // Off the GUI thread: a process spawn / recursive delete must not delay the first frame.
+    QThreadPool::globalInstance()->start([] {
         const int swept = lightning::portable::cleanStaleTempDirs();
-        if (swept > 0) {
-            QTextStream(stderr)
-                << "removed " << swept
-                << " stale media scratch director"
-                << (swept == 1 ? "y" : "ies") << "\n";
-        }
         const LauncherEntryReport entry = publishAppImageLauncherEntry();
-        if (entry.appImageRun)
-            qInfo("lightning: AppImage launcher entry: %s (%d icon file(s) "
-                  "copied, %d kept (edited by the user)); matrix: link "
-                  "handler: %s",
-                  qUtf8Printable(entry.outcome), entry.iconsCopied,
-                  entry.iconsKept, qUtf8Printable(entry.schemeDefault));
+        QMetaObject::invokeMethod(
+            QCoreApplication::instance(),
+            [swept, appImageRun = entry.appImageRun, outcome = entry.outcome,
+             iconsCopied = entry.iconsCopied, iconsKept = entry.iconsKept,
+             schemeDefault = entry.schemeDefault] {
+                if (swept > 0) {
+                    QTextStream(stderr)
+                        << "removed " << swept
+                        << " stale media scratch director"
+                        << (swept == 1 ? "y" : "ies") << "\n";
+                }
+                if (appImageRun)
+                    qInfo("lightning: AppImage launcher entry: %s (%d icon file(s) "
+                          "copied, %d kept (edited by the user)); matrix: link "
+                          "handler: %s",
+                          qUtf8Printable(outcome), iconsCopied, iconsKept,
+                          qUtf8Printable(schemeDefault));
+            });
     });
 
     const int status = app.exec();

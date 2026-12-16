@@ -661,6 +661,8 @@ ApplicationWindow {
         function onLoaded() {
             window.voicePane = null
             window.refreshVoicePane()
+            if (app.currentScreen === 1)
+                app.redriveStartupComposerFocus()
         }
     }
     VoicePlayerBar {

@@ -90,6 +90,32 @@ QQuickWindow *loadMainWindow(QQmlApplicationEngine &engine, AppController &app)
     return qobject_cast<QQuickWindow *>(createdSpy.at(0).at(0).value<QObject *>());
 }
 
+QQuickItem *findItem(QQuickItem *parent, const QString &name)
+{
+    if (!parent)
+        return nullptr;
+    if (parent->objectName() == name)
+        return parent;
+    for (QQuickItem *child : parent->childItems()) {
+        if (QQuickItem *hit = findItem(child, name))
+            return hit;
+    }
+    return nullptr;
+}
+
+bool composerHasFocus(QQuickWindow *window)
+{
+    QQuickItem *composer = findItem(window->contentItem(),
+                                    QStringLiteral("messageComposer"));
+    if (!composer)
+        return false;
+    for (QQuickItem *it = window->activeFocusItem(); it; it = it->parentItem()) {
+        if (it == composer)
+            return true;
+    }
+    return false;
+}
+
 // Pumps the event loop until the window is exposed and visible, or timeout.
 qint64 waitSettled(QQuickWindow *window, int timeoutMs)
 {
@@ -220,9 +246,9 @@ private Q_SLOTS:
         QVERIFY(!window->isVisible());
         QElapsedTimer trayTimer;
         trayTimer.start();
-        QMetaObject::invokeMethod(&app, "trayShowRequested");
-        QMetaObject::invokeMethod(window, "raiseIntoView");
+        QVERIFY(QMetaObject::invokeMethod(&app, "trayShowRequested"));
         QTRY_VERIFY_WITH_TIMEOUT(window->isVisible(), 5000);
+        QVERIFY(QMetaObject::invokeMethod(window, "raiseIntoView"));
         const qint64 trayMs = trayTimer.elapsed() + waitSettled(window, 10000);
         qInfo("STARTUP-PERF tray_restore_settled_ms=%lld",
               static_cast<long long>(trayMs));
@@ -236,9 +262,9 @@ private Q_SLOTS:
         QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
         QElapsedTimer unminTimer;
         unminTimer.start();
-        QMetaObject::invokeMethod(&app, "trayShowRequested");
-        QMetaObject::invokeMethod(window, "raiseIntoView");
+        QVERIFY(QMetaObject::invokeMethod(&app, "trayShowRequested"));
         QTRY_VERIFY_WITH_TIMEOUT(window->visibility() != QWindow::Minimized, 5000);
+        QVERIFY(QMetaObject::invokeMethod(window, "raiseIntoView"));
         const qint64 unminMs = unminTimer.elapsed() + waitSettled(window, 10000);
         qInfo("STARTUP-PERF unminimise_settled_ms=%lld",
               static_cast<long long>(unminMs));
@@ -251,6 +277,37 @@ private Q_SLOTS:
                  qPrintable(bindingLoops.join(QStringLiteral("; "))));
         if (pageLoader)
             disconnect(pageLoader.data(), nullptr, this, nullptr);
+        window->close();
+    }
+
+    // The launch-focus emission fires before any window exists (async page
+    // still incubating / not yet created); loading Main afterwards must
+    // re-drive it so the restored room's composer still gains focus.
+    void restoredRoomComposerFocusSurvivesLateWindow()
+    {
+        const QString room = QStringLiteral("!general:mock.local");
+        SharedKeyring keyring;
+        seedAccount(&keyring, QStringLiteral("@alice:mock.local"));
+        {
+            SettingsManager settings;
+            settings.setLastOpenedRoom(QStringLiteral("@alice:mock.local"), room);
+        }
+        qputenv("LIGHTNING_MOCK_RESTORE_DELAY_MS", "400");
+        AppController app(AppController::MockBackend, false, sharedFactory(&keyring));
+        qunsetenv("LIGHTNING_MOCK_RESTORE_DELAY_MS");
+        QCOMPARE(app.currentScreen(), AppController::BootScreen);
+
+        QTRY_COMPARE_WITH_TIMEOUT(app.currentScreen(),
+                                  AppController::MainScreen, 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(app.currentRoomId(), room, 10000);
+        QTest::qWait(100);
+
+        QQmlApplicationEngine engine;
+        QQuickWindow *window = loadMainWindow(engine, app);
+        QVERIFY(window != nullptr);
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTRY_VERIFY_WITH_TIMEOUT(composerHasFocus(window), 10000);
         window->close();
     }
 
@@ -279,6 +336,12 @@ private Q_SLOTS:
               static_cast<long long>(ctorMs), int(app.currentScreen()),
               int(app.liveAccountsActive()));
         QVERIFY2(ctorMs < 10000, "ctor3 guard");
+        QVERIFY(app.liveAccountsActive());
+        for (const QString &uid : { QStringLiteral("@bob:mock.local"),
+                                    QStringLiteral("@carol:mock.local"),
+                                    QStringLiteral("@alice:mock.local") })
+            QVERIFY2(app.settings()->hasSavedAccount(uid),
+                     qPrintable(QStringLiteral("missing saved account %1").arg(uid)));
 
         QElapsedTimer restoreTimer;
         restoreTimer.start();

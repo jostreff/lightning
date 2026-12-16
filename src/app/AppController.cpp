@@ -10419,18 +10419,20 @@ void AppController::consumeStartupComposerFocus(const QString &roomId)
         m_startupComposerFocusRoom.clear();
 }
 
+void AppController::redriveStartupComposerFocus()
+{
+    if (m_startupComposerFocusRoom.isEmpty()
+            || m_currentScreen != MainScreen
+            || m_currentRoomId != m_startupComposerFocusRoom)
+        return;
+    Q_EMIT startupComposerFocusRequested(m_startupComposerFocusRoom);
+}
+
 void AppController::scheduleStartupComposerFocus()
 {
     if (m_startupComposerFocusRoom.isEmpty())
         return;
-    const QString roomId = m_startupComposerFocusRoom;
-    QTimer::singleShot(0, this, [this, roomId] {
-        if (m_startupComposerFocusRoom != roomId
-                || m_currentScreen != MainScreen
-                || m_currentRoomId != roomId)
-            return;
-        Q_EMIT startupComposerFocusRequested(roomId);
-    });
+    QTimer::singleShot(0, this, [this] { redriveStartupComposerFocus(); });
 }
 
 bool AppController::trimHistoryAndJumpToLive()
