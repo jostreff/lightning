@@ -882,7 +882,7 @@ struct RustClient {
     document_events: document_events::DocumentEvents<document_events::WorkerSink>,
     events: Arc<Mutex<VecDeque<String>>>,
     sync_task: Mutex<Option<SyncTask>>,
-    sync_start_generation: Arc<std::sync::atomic::AtomicU64>,
+    adopted_reset_generation: Arc<AtomicU64>,
     sync_mode: Arc<Mutex<SyncMode>>,
     runtime: Arc<tokio::runtime::Runtime>,
     timelines: Arc<timeline::TimelineRegistry>,
@@ -1033,7 +1033,7 @@ impl RustClient {
             document_events: Default::default(),
             events: Arc::clone(&events),
             sync_task: Mutex::new(None),
-            sync_start_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            adopted_reset_generation: Arc::new(AtomicU64::new(0)),
             sync_mode: Arc::new(Mutex::new(SyncMode::Stopped)),
             runtime: Arc::new(runtime),
             timelines: Arc::new(timeline::TimelineRegistry::new(events)),
@@ -3446,7 +3446,6 @@ pub unsafe extern "C" fn mx_rust_start_sync(ptr: *mut c_void) {
             return;
         };
 
-        bridge.sync_start_generation.fetch_add(1, Ordering::SeqCst);
         bridge.reap_finished_sync();
         let mut task_slot = match bridge.sync_task.lock() {
             Ok(g) => g,
@@ -15980,6 +15979,44 @@ pub unsafe extern "C" fn mx_rust_bg_set_send_queue_enabled(
     })
 }
 
+fn adopted_snapshot_registry()
+-> &'static std::sync::RwLock<HashMap<usize, std::sync::Weak<AtomicU64>>> {
+    static REGISTRY: std::sync::OnceLock<
+        std::sync::RwLock<HashMap<usize, std::sync::Weak<AtomicU64>>>,
+    > = std::sync::OnceLock::new();
+    REGISTRY.get_or_init(|| std::sync::RwLock::new(HashMap::new()))
+}
+
+fn register_adopted_snapshot(
+    events: &Arc<Mutex<VecDeque<String>>>,
+    generation: &Arc<AtomicU64>,
+) {
+    if let Ok(mut map) = adopted_snapshot_registry().write() {
+        map.retain(|_, gen| gen.upgrade().is_some());
+        map.insert(Arc::as_ptr(events) as usize, Arc::downgrade(generation));
+    }
+}
+
+// Bumps under the events lock so the snapshot's check-and-push, also under
+// that lock, either lands before this or sees the bump and drops.
+fn invalidate_adopted_snapshot(events: &Arc<Mutex<VecDeque<String>>>) {
+    if bgsession::for_queue(events).is_some() {
+        return;
+    }
+    let generation = adopted_snapshot_registry()
+        .read()
+        .ok()
+        .and_then(|map| {
+            map.get(&(Arc::as_ptr(events) as usize))
+                .and_then(|gen| gen.upgrade())
+        });
+    if let Some(generation) = generation {
+        if let Ok(_guard) = events.lock() {
+            generation.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_bg_promote(ptr: *mut c_void) -> *mut c_char {
     ffi_string(|| {
@@ -16050,20 +16087,25 @@ pub unsafe extern "C" fn mx_rust_bg_promote(ptr: *mut c_void) -> *mut c_char {
         // The adopted handle already knows its rooms; publish them now so the
         // foreground need not wait for a fresh sync to open one.
         let snapshot_generation =
-            bridge.sync_start_generation.load(Ordering::SeqCst);
+            bridge.adopted_reset_generation.load(Ordering::SeqCst);
+        register_adopted_snapshot(&bridge.events, &bridge.adopted_reset_generation);
         if !snapshot_rooms.is_empty() {
             let events = Arc::clone(&bridge.events);
-            let sync_starts = Arc::clone(&bridge.sync_start_generation);
+            let resets = Arc::clone(&bridge.adopted_reset_generation);
             bridge.spawn_room_action(async move {
                 let mut rooms = Vec::with_capacity(snapshot_rooms.len());
                 for room in &snapshot_rooms {
                     rooms.push(room_payload(room).await);
                 }
                 if let Ok(serialized) = serde_json::to_string(
-                    &json!({ "type": "room_list_reset", "rooms": rooms }),
+                    &json!({
+                        "type": "room_list_reset",
+                        "rooms": rooms,
+                        "adopted_snapshot": true,
+                    }),
                 ) {
                     if let Ok(mut queue) = events.lock() {
-                        if sync_starts.load(Ordering::SeqCst) == snapshot_generation {
+                        if resets.load(Ordering::SeqCst) == snapshot_generation {
                             queue.push_back(serialized);
                         }
                     }
@@ -19343,8 +19385,10 @@ async fn forward_room_list_diffs(
     }
 
     for diff in batches {
+        let mut invalidates_snapshot = false;
         let value = match diff {
             VectorDiff::Reset { values } => {
+                invalidates_snapshot = true;
                 let trace_started = switchtrace::first_reset_serialize_start();
                 let mut rooms = Vec::with_capacity(values.len());
                 order.clear();
@@ -19437,6 +19481,9 @@ async fn forward_room_list_diffs(
                 json!({ "type": "room_list_clear" })
             }
         };
+        if invalidates_snapshot {
+            invalidate_adopted_snapshot(events);
+        }
         enqueue(events, value);
     }
 }
@@ -20515,6 +20562,7 @@ async fn enqueue_rooms_stamped(
             out.push(payload);
         }
     }
+    invalidate_adopted_snapshot(events);
     enqueue(events, json!({ "type": "room_snapshot", "rooms": out }));
 }
 
@@ -34158,6 +34206,9 @@ mod labs_tests {
                                 "summary":{},"unread_notifications":{}
                             }}}}"#.to_owned())
                         } else {
+                            // Slow empty answers: a foreground sync starting
+                            // now cannot supply the room itself for a while.
+                            std::thread::sleep(Duration::from_millis(1500));
                             ("200 OK", format!(r#"{{"next_batch":"b{n}"}}"#))
                         }
                     } else {
@@ -34222,6 +34273,9 @@ mod labs_tests {
             }
 
             assert_eq!(take(super::mx_rust_bg_promote(background)), "");
+            // Production starts the foreground sync on login_ok, before the
+            // snapshot payloads are built; the snapshot must still land.
+            super::mx_rust_start_sync(background);
             let mut promoted = Vec::new();
             let snapshot = wait_for(
                 background,
@@ -34229,6 +34283,7 @@ mod labs_tests {
                 "promoted room_list_reset",
                 |v| {
                     v["type"] == "room_list_reset"
+                        && v["adopted_snapshot"] == true
                         && v["rooms"].as_array().is_some_and(|rooms| {
                             rooms.iter().any(|room| room["id"] == "!warm:localhost")
                         })

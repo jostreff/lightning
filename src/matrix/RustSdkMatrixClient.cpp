@@ -8512,7 +8512,8 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
 
     if (type == QLatin1String("rooms") || type == QLatin1String("room_list_reset")) {
         const QJsonArray rooms = event.value(QStringLiteral("rooms")).toArray();
-        if (!lightning::switchtrace::active()) {
+        if (!lightning::switchtrace::active()
+            || event.value(QStringLiteral("adopted_snapshot")).toBool()) {
             handleRoomsEvent(rooms);
             return;
         }
