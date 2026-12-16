@@ -88,6 +88,7 @@ pub struct LoginBuilder {
     device_id: Option<String>,
     initial_device_display_name: Option<String>,
     request_refresh_token: bool,
+    request_config: Option<RequestConfig>,
 }
 
 impl LoginBuilder {
@@ -98,6 +99,7 @@ impl LoginBuilder {
             device_id: None,
             initial_device_display_name: None,
             request_refresh_token: false,
+            request_config: None,
         }
     }
 
@@ -116,6 +118,11 @@ impl LoginBuilder {
     ) -> serde_json::Result<Self> {
         let login_info = login::v3::LoginInfo::new(login_type, data)?;
         Ok(Self::new(auth, LoginMethod::Custom(login_info)))
+    }
+
+    pub fn request_config(mut self, config: RequestConfig) -> Self {
+        self.request_config = Some(config);
+        self
     }
 
     /// Set the device ID.
@@ -186,8 +193,10 @@ impl LoginBuilder {
             refresh_token: self.request_refresh_token,
         });
 
-        let response =
-            client.send(request).with_request_config(RequestConfig::short_retry()).await?;
+        let response = client
+            .send(request)
+            .with_request_config(self.request_config.unwrap_or_else(RequestConfig::short_retry))
+            .await?;
         self.auth
             .receive_login_response(
                 &response,

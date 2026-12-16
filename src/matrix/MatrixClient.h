@@ -166,6 +166,7 @@ public:
     virtual void beginOAuthLogin(const QString &homeserver) { Q_UNUSED(homeserver); }
     virtual void beginOAuthSignUp(const QString &homeserver) { Q_UNUSED(homeserver); }
     virtual void cancelOAuthLogin() {}
+    virtual void cancelPasswordLogin() {}
 
     virtual bool supportsSsoLogin() const { return false; }
     virtual void requestSsoProviders(const QString &homeserver) { Q_UNUSED(homeserver); }
@@ -1990,6 +1991,7 @@ Q_SIGNALS:
                                 const QVariantMap &result);
     void loginSucceeded(const QString &userId);
     void loginFailed(const QString &reason);
+    void loginRateLimited(qint64 retryAfterMs);
     void loggedOut();
     void authMethodsDiscovered(const QString &homeserver,
                                bool password,

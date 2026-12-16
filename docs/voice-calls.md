@@ -658,7 +658,11 @@ Decisions worth keeping:
   unresolvable participant is a blank tile whose inbound frames land in a
   ring nobody keyed. **It logs now, from 2026-09-06** — once per identity
   per session, as `call diagnosis: the SFU participant <id> could NOT be
-  resolved to a Matrix user and device`. Previously nothing logged the empty
+  resolved to a Matrix user and device`. It is said only for an identity
+  that has never resolved in this call and is still unresolved past the
+  grace and a fresh server membership read; an identity resolved earlier
+  whose membership lapses is a gap the key lane re-reads, and its frames
+  keep decrypting through the cached binding. Previously nothing logged the empty
   lookup itself and the only number that exposed it was `unresolved=` on the
   `media key distributed` line, which is
   `sfuPeers - targets`. Note the symmetry, because it is the sharpest test

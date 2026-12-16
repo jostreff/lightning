@@ -376,6 +376,26 @@ private slots:
         delete m_controller;
     }
 
+    void settingsOpensOnAccountWithOutlineCollapsed()
+    {
+        m_controller->showSettings();
+        QCoreApplication::processEvents();
+        QQuickItem *screen = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((screen = item("settingsScreenRoot")) != nullptr,
+                                 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(screen->property("section").toString(),
+                                  QStringLiteral("account"), 3000);
+        QVERIFY2(screen->property("expandedOutlines").toMap().isEmpty(),
+                 "a fresh Settings screen expands a nav outline");
+        QVERIFY(!callScreen("outlineExpanded", QStringLiteral("account")).toBool());
+        m_controller->showSettingsSection(QStringLiteral("privacy"));
+        QCoreApplication::processEvents();
+        QTRY_COMPARE_WITH_TIMEOUT(screen->property("section").toString(),
+                                  QStringLiteral("privacy"), 3000);
+        m_controller->showMain();
+        QCoreApplication::processEvents();
+    }
+
     void gifSettingsCombosDisplayPersistedValuesOnFirstOpen()
     {
         m_controller->settings()->setGifAutoplay(2);
