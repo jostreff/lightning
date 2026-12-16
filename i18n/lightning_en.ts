@@ -474,9 +474,9 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message numerus="yes">
         <location line="+1"/>
         <source>%n unread room(s)</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>%n unread room</numerusform>
+            <numerusform>%n unread rooms</numerusform>
         </translation>
     </message>
     <message>
