@@ -112,6 +112,7 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/lightning.metain
 # %install copies the whole staged tree, so every installed file must be
 # listed here or rpmbuild aborts on unpackaged files.
 %{_bindir}/lightning-updater
+%{_bindir}/lightning-doc-worker
 %{_datadir}/applications/lightning.desktop
 %{_datadir}/icons/hicolor/*/apps/lightning.png
 %{_datadir}/icons/hicolor/scalable/apps/lightning.svg

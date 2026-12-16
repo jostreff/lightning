@@ -317,6 +317,7 @@ grep -qE '[(]Qt_6[.][0-9]+[)][[:space:]]+qt_version_tag$' dynsym.txt
 %doc README.md
 %{_bindir}/lightning-matrix
 %{_bindir}/lightning-updater
+%{_bindir}/lightning-doc-worker
 %{_datadir}/applications/lightning.desktop
 %{_datadir}/icons/hicolor/*/apps/lightning.png
 %{_datadir}/icons/hicolor/scalable/apps/lightning.svg

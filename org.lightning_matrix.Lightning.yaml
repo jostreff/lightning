@@ -18,7 +18,12 @@ finish-args:
   - --talk-name=org.freedesktop.secrets
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.kde.StatusNotifierWatcher
-  - --own-name=org.kde.StatusNotifierItem-*
+  # Flatpak accepts no wildcard but a trailing .*; Qt names the item <pid>-<n>,
+  # the app is pid 2 in the sandbox, and n grows each time the tray is re-enabled.
+  - --own-name=org.kde.StatusNotifierItem-2-1
+  - --own-name=org.kde.StatusNotifierItem-2-2
+  - --own-name=org.kde.StatusNotifierItem-2-3
+  - --own-name=org.kde.StatusNotifierItem-2-4
   - --filesystem=xdg-run/pipewire-0
   # Watch the clock applet's config directory for atomic file replacement.
   - --filesystem=xdg-config/cosmic/com.system76.CosmicAppletTime/v1:ro

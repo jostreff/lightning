@@ -850,11 +850,13 @@ check(not any("org.mpris.MediaPlayer2" in arg for arg in _root_flatpak_args),
 # to the watcher is not enough, the sandbox must also grant owning that name.
 check("--talk-name=org.kde.StatusNotifierWatcher" in _flatpak_args,
       "the packaging Flatpak manifest talks to the StatusNotifierWatcher")
-check("--own-name=org.kde.StatusNotifierItem-*" in _flatpak_args,
+check("--own-name=org.kde.StatusNotifierItem-2-1" in _flatpak_args
+      and not any(a.startswith("--own-name=") and a.endswith("-*") for a in _flatpak_args),
       "the packaging Flatpak manifest owns the StatusNotifierItem name")
 check("--talk-name=org.kde.StatusNotifierWatcher" in _root_flatpak_args,
       "the root (Flathub) manifest talks to the StatusNotifierWatcher")
-check("--own-name=org.kde.StatusNotifierItem-*" in _root_flatpak_args,
+check("--own-name=org.kde.StatusNotifierItem-2-1" in _root_flatpak_args
+      and not any(a.startswith("--own-name=") and a.endswith("-*") for a in _root_flatpak_args),
       "the root (Flathub) manifest owns the StatusNotifierItem name")
 check(len(_flatpak_args) >= 5 and len(_root_flatpak_args) >= 5,
       "both Flatpak manifests still list their other finish-args")
