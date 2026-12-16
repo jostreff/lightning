@@ -1327,7 +1327,7 @@ mod tests {
                 .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                     "pos": "3",
                     "lists": {},
-                    "rooms": { room_id!("!r0:bar.org"): { "name": "Room #0", "initial": true } },
+                    "rooms": { "!r0:bar.org": { "name": "Room #0", "initial": true } },
                 })))
                 .mount_as_scoped(&server)
                 .await;
