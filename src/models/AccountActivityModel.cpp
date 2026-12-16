@@ -106,6 +106,8 @@ QVariantMap AccountActivityModel::activityOf(const Row *row)
     const Summary r = row && row->hasRetained ? row->retained : Summary{};
     QVariantMap m;
     m.insert(QStringLiteral("mentionCount"), s.mentions);
+    m.insert(QStringLiteral("unreadRooms"), s.unreadRooms);
+    m.insert(QStringLiteral("retainedUnreadRooms"), r.unreadRooms);
     m.insert(QStringLiteral("hasUnread"), s.unreadRooms > 0 || s.invites > 0);
     m.insert(QStringLiteral("mentionsLowerBound"), s.mentionsLowerBound);
     m.insert(QStringLiteral("retainedMentionCount"), r.mentions);

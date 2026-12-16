@@ -72,6 +72,8 @@ Rectangle {
             view.anchorId = app.eventContext.model.stableIdAt(row)
             view.anchorScreenY = list.height + offset
             view.restoreFillPending = true
+            view.restoreAnchorHeld = true
+            view.anchorFixing = true
             list.positionViewAtIndex(row, ListView.Beginning)
             view.restoreAnchor()
         }
@@ -95,6 +97,7 @@ Rectangle {
                 view.anchorId = ""
                 view.anchorFixPending = false
                 view.restoreFillPending = false
+                view.restoreAnchorHeld = false
                 list.keyboardSelectedEventId = ""
             }
         }
@@ -121,10 +124,12 @@ Rectangle {
     // A restore holds the saved anchor while older and newer pages fill in
     // around it; reader input ends the hold.
     property bool restoreFillPending: false
+    // Re-derived at the list's current height until reader input; that height need not be final at first landing.
+    property bool restoreAnchorHeld: false
     property bool anchorFixing: false
     function noteAnchor() {
         if (view.anchorFixPending || view.anchorFixing
-                || view.restoreFillPending)
+                || view.restoreFillPending || view.restoreAnchorHeld)
             return
         var row = list.indexAt(list.width / 2, list.contentY + list.height / 2)
         var item = row >= 0 ? list.itemAtIndex(row) : null
@@ -150,6 +155,13 @@ Rectangle {
     }
     function restoreAnchor() {
         view.anchorFixPending = false
+        if (view.restoreAnchorHeld && list.height <= 0) {
+            view.anchorFixing = false
+            return
+        }
+        if (view.restoreAnchorHeld
+                && !isNaN(app.eventContext.restoreOffset))
+            view.anchorScreenY = list.height + app.eventContext.restoreOffset
         var row = view.anchorId !== ""
                 ? app.eventContext.model.rowForStableId(view.anchorId) : -1
         // Moving contentY makes ListView re-lay out from the new first row,
@@ -179,15 +191,25 @@ Rectangle {
             view.fillAroundRestore()
     }
     function fillAroundRestore() {
+        if (list.height <= 0)
+            return
         view.loadTowards(-1)
         view.loadTowards(1)
         if (app.eventContext.loadingOlder || app.eventContext.loadingNewer)
             return
+        var row = app.eventContext.model.rowForStableId(view.anchorId)
+        var item = row >= 0 ? list.itemAtIndex(row) : null
+        var attained = item !== null
+                && Math.abs(item.y - list.contentY - view.anchorScreenY) < 1.0
+        var canFill = (app.eventContext.canLoadOlder
+                          && !app.eventContext.olderFailed)
+                || (app.eventContext.canLoadNewer
+                          && !app.eventContext.newerFailed)
+        if (!attained && canFill)
+            return
         view.restoreFillPending = false
         app.eventContext.finishRestoreFill()
         if (app.eventContext.traceEnabled) {
-            var row = app.eventContext.model.rowForStableId(view.anchorId)
-            var item = row >= 0 ? list.itemAtIndex(row) : null
             console.info("context-restore-filled rows=" + list.count
                          + " wantY=" + Math.round(view.anchorScreenY)
                          + " gotY=" + (item ? Math.round(item.y - list.contentY)
@@ -198,6 +220,7 @@ Rectangle {
         if (view.restoreFillPending)
             app.eventContext.finishRestoreFill()
         view.restoreFillPending = false
+        view.restoreAnchorHeld = false
     }
     property int tracePrepends: 0
     property int tracePrependedRows: 0
@@ -399,6 +422,10 @@ Rectangle {
                     if (insertSettleTimer.running)
                         view.scheduleAnchorFix()
                 }
+                onHeightChanged: {
+                    if (view.restoreAnchorHeld)
+                        Qt.callLater(view.restoreAnchor)
+                }
                 property real lastContentY: 0
                 property int lastSeenRow: -1
                 onContentYChanged: {
@@ -410,7 +437,8 @@ Rectangle {
                     var delta = contentY - lastContentY
                     lastContentY = contentY
                     if (moving || contextWheel.active || contextWheel.gliding) {
-                        view.readerTookControl()
+                        if (!view.anchorFixing)
+                            view.readerTookControl()
                         view.loadTowards(delta)
                     }
                     var row = indexAt(width / 2, contentY + height / 2)

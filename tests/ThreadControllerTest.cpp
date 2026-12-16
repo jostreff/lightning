@@ -759,6 +759,55 @@ private Q_SLOTS:
         QCOMPARE(rootRows, 1);
     }
 
+    void closingAThreadKeepsItsRowsUntilTheNextTurn()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        ThreadController controller;
+        controller.setClient(&client);
+        const QString rootId = firstThreadRootId(client, kGeneral);
+        QVERIFY(!rootId.isEmpty());
+        controller.openThread(kGeneral, rootId);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(), ThreadController::Ready,
+                                  kSignalTimeoutMs);
+        auto *model = controller.model();
+        const int rows = model->rowCount();
+        QVERIFY(rows >= 3);
+
+        controller.close();
+        QCOMPARE(controller.state(), ThreadController::Closed);
+        QCOMPARE(model->rowCount(), rows);
+        QTRY_COMPARE_WITH_TIMEOUT(model->rowCount(), 0, kSignalTimeoutMs);
+
+        controller.openThread(kGeneral, rootId);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(), ThreadController::Ready,
+                                  kSignalTimeoutMs);
+        QCOMPARE(model->rowCount(), rows);
+        controller.close();
+        QCOMPARE(model->rowCount(), rows);
+        controller.openThread(kGeneral, rootId);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(), ThreadController::Ready,
+                                  kSignalTimeoutMs);
+        QCOMPARE(model->rowCount(), rows);
+
+        // Reopening a different thread before the deferred clear drains
+        // must not let that clear wipe the new thread.
+        const QString otherRoot = firstThreadRootId(client, kDevs);
+        QVERIFY(!otherRoot.isEmpty());
+        controller.close();
+        controller.openThread(kDevs, otherRoot);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(), ThreadController::Ready,
+                                  kSignalTimeoutMs);
+        QCOMPARE(controller.rootEventId(), otherRoot);
+        QCOMPARE(model->roomId(),
+                 MatrixClient::threadTimelineId(kDevs, otherRoot));
+        QCOMPARE(model->rowCount(),
+                 int(client.timeline(
+                         MatrixClient::threadTimelineId(kDevs, otherRoot))
+                         .size()));
+        QVERIFY(model->rowCount() > 0);
+    }
+
     void roomModelReportsThreadRoles()
     {
         MockMatrixClient client;

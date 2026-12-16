@@ -174,14 +174,17 @@ char *mx_rust_oauth_finish(void *client, const char *callback);
  * or replayed callback cannot complete the sign-in. */
 char *mx_rust_oauth_abort(void *client);
 /* Phase B. client_id is the dynamic-registration id from oauth_ok; both
- * tokens are CREDENTIALS. refresh_token may be "". */
+ * tokens are CREDENTIALS. refresh_token may be "". adopted_check non-zero
+ * (an adopted OAuth sign-in) refreshes first and enqueues one whoami_probe
+ * event, with the fresh token's answer, before login_ok. */
 char *mx_rust_oauth_restore(void *client,
                             const char *homeserver,
                             const char *user_id,
                             const char *device_id,
                             const char *client_id,
                             const char *access_token,
-                            const char *refresh_token);
+                            const char *refresh_token,
+                            int adopted_check);
 /* Revokes the tokens at the authorization server. Store deletion stays in
  * C++, which is the only layer that knows which store belongs to whom. */
 char *mx_rust_oauth_logout(void *client);

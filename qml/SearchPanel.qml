@@ -225,6 +225,11 @@ Rectangle {
         root.jumpToEventRequested(row.eventId)
     }
 
+    function activateCurrent() {
+        if (resultsList.currentIndex >= 0)
+            root.activateResult(resultsList.currentIndex)
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
@@ -295,6 +300,14 @@ Rectangle {
                 text: app.messageSearch.query
                 onTextChanged: app.messageSearch.query = text
                 onAccepted: app.messageSearch.search()
+                Keys.onDownPressed: (event) => {
+                    if (resultsList.count > 0) {
+                        resultsList.currentIndex = Math.max(
+                            0, resultsList.currentIndex)
+                        resultsList.forceActiveFocus(Qt.TabFocusReason)
+                        event.accepted = true
+                    }
+                }
             }
 
             RowLayout {
@@ -447,6 +460,30 @@ Rectangle {
                 spacing: AppTheme.spacing4
                 model: app.messageSearch
                 keyNavigationEnabled: true
+                activeFocusOnTab: true
+                currentIndex: 0
+                highlightMoveDuration: 0
+                Keys.onReturnPressed: root.activateCurrent()
+                Keys.onEnterPressed: root.activateCurrent()
+                Keys.onPressed: (event) => {
+                    if (resultsList.count === 0)
+                        return
+                    var page = Math.max(1, Math.floor(
+                        resultsList.height / 56))
+                    if (event.key === Qt.Key_PageDown)
+                        resultsList.currentIndex = Math.min(
+                            resultsList.count - 1, resultsList.currentIndex + page)
+                    else if (event.key === Qt.Key_PageUp)
+                        resultsList.currentIndex = Math.max(
+                            0, resultsList.currentIndex - page)
+                    else if (event.key === Qt.Key_Home)
+                        resultsList.currentIndex = 0
+                    else if (event.key === Qt.Key_End)
+                        resultsList.currentIndex = resultsList.count - 1
+                    else
+                        return
+                    event.accepted = true
+                }
                 ScrollBar.vertical: AppScrollBar { policy: ScrollBar.AsNeeded }
                 onAtYEndChanged: {
                     if (atYEnd && app.messageSearch.canLoadMore)
@@ -464,13 +501,22 @@ Rectangle {
                     width: resultsList.width
                     implicitHeight: resultRow.implicitHeight + AppTheme.spacing8 * 2
                     hoverEnabled: true
-                    onClicked: root.activateResult(index)
+                    readonly property bool keyFocused:
+                        resultsList.activeFocus && ListView.isCurrentItem
+                    onClicked: {
+                        resultsList.currentIndex = index
+                        resultsList.forceActiveFocus(Qt.MouseFocusReason)
+                        root.activateResult(index)
+                    }
                     Accessible.name: qsTr("Open message from %1")
                         .arg(senderDisplayName || sender)
                     background: Rectangle {
                         radius: AppTheme.radiusMd
                         color: resultDelegate.hovered || resultDelegate.highlighted
+                               || resultDelegate.keyFocused
                                ? AppTheme.hover : "transparent"
+                        border.width: resultDelegate.keyFocused ? 2 : 0
+                        border.color: AppTheme.bolt
                     }
                     contentItem: RowLayout {
                         id: resultRow

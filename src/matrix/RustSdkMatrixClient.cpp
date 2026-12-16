@@ -2575,7 +2575,7 @@ void RustSdkMatrixClient::completeOAuthLogin(const QString &userId,
             const QString result = takeRustString(mx_rust_oauth_restore(
                 m_rustHandle, hsBytes.constData(), userBytes.constData(),
                 deviceBytes.constData(), clientBytes.constData(),
-                tokenBytes.constData(), refreshBytes.constData()));
+                tokenBytes.constData(), refreshBytes.constData(), 0));
             restored = result.isEmpty();
             return result;
         });
@@ -3256,14 +3256,19 @@ bool RustSdkMatrixClient::restoreSession()
         return false;
     }
 
+    const bool adoptedOAuthCheck = oauthAccount
+        && m_settings->keyringItemsAdoptedUnverified(userId)
+        && !m_adoptedSessionsChecked.contains(userId);
     if (m_settings->keyringItemsAdoptedUnverified(userId)
         && !m_adoptedSessionsChecked.contains(userId)) {
         if (!oauthAccount)
             return startAdoptedSessionCheck(identity, userId, deviceId, accessToken);
-        m_adoptedSessionsChecked.insert(userId);
-        qCInfo(lcRust) << "an adopted OAuth sign-in is not checked: its access "
-                          "token has usually expired, so the server's answer "
-                          "would decide nothing; restoring it unverified"
+        m_adoptedSessionCheck = {userId, deviceId, identity.homeserver};
+        m_oauthAdoptedAnswered = false;
+        m_oauthAdoptedAnswer.clear();
+        m_oauthAdoptedAnsweredDevice.clear();
+        qCInfo(lcRust) << "checking an adopted OAuth sign-in with the server "
+                          "after its first refresh, before using it"
                        << "slug=" << identity.slug;
     }
 
@@ -3321,7 +3326,8 @@ bool RustSdkMatrixClient::restoreSession()
                                                       deviceBytes.constData(),
                                                       clientBytes.constData(),
                                                       tokenBytes.constData(),
-                                                      refreshBytes.constData()));
+                                                      refreshBytes.constData(),
+                                                      adoptedOAuthCheck ? 1 : 0));
     } else {
         result = takeRustString(mx_rust_restore(m_rustHandle,
                                                 hsBytes.constData(),
@@ -8064,6 +8070,16 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
         return;
     }
 
+    if (type == QLatin1String("whoami_probe")) {
+        if (!m_adoptedSessionCheck.userId.isEmpty()) {
+            m_oauthAdoptedAnswer = event.value(QStringLiteral("result")).toString();
+            m_oauthAdoptedAnsweredDevice =
+                event.value(QStringLiteral("device_id")).toString();
+            m_oauthAdoptedAnswered = true;
+        }
+        return;
+    }
+
     if (type == QLatin1String("session_tokens_refreshed")) {
         // SENSITIVE: carries the rotated access and refresh tokens; never log
         // `event`. If not written back, the store keeps the consumed refresh
@@ -8280,6 +8296,62 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
     }
 
     if (type == QLatin1String("login_ok")) {
+        const AdoptedSessionCheck adoptedCheck =
+            std::exchange(m_adoptedSessionCheck, {});
+        const bool adoptedAnswered = m_oauthAdoptedAnswered;
+        const QString adoptedResult = std::exchange(m_oauthAdoptedAnswer, {});
+        const QString adoptedDevice =
+            std::exchange(m_oauthAdoptedAnsweredDevice, {});
+        m_oauthAdoptedAnswered = false;
+        if (adoptedAnswered && !adoptedCheck.userId.isEmpty() && m_settings
+            && m_settings->userId() == adoptedCheck.userId) {
+            const QString slug =
+                matrix::app_data::safeUserSlug(adoptedCheck.userId);
+            if (adoptedResult == QLatin1String("device")
+                && adoptedDevice == adoptedCheck.deviceId) {
+                m_settings->confirmAdoptedKeyringItems(adoptedCheck.userId);
+                qCInfo(lcRust) << "the adopted OAuth sign-in is this device's; "
+                                  "it is this install's own now"
+                               << "slug=" << slug;
+            } else if (adoptedResult == QLatin1String("device")) {
+                if (!m_settings->declineAdoptedKeyringItems(adoptedCheck.userId,
+                                                            adoptedCheck.deviceId)) {
+                    qCInfo(lcRust)
+                        << "the adopted OAuth check's answer came after the "
+                           "account moved on; nothing changed"
+                        << "slug=" << slug;
+                    releaseRustHandle();
+                    m_loggedIn = false;
+                    if (m_userId == adoptedCheck.userId) {
+                        m_userId.clear();
+                        m_deviceId.clear();
+                    }
+                    setState(Error);
+                    return;
+                }
+                qCWarning(lcRust)
+                    << "the adopted OAuth sign-in belongs to another install's "
+                       "device; this install's copy is removed and the shared "
+                       "item kept"
+                    << "slug=" << slug;
+                releaseRustHandle();
+                m_loggedIn = false;
+                m_userId.clear();
+                m_deviceId.clear();
+                Q_EMIT localSessionBlocked(QStringLiteral("keyring_other_install"),
+                                           adoptedCheck.userId,
+                                           adoptedCheck.homeserver);
+                setState(Error);
+                Q_EMIT loginFailed(tr("This sign-in belongs to another copy of "
+                                      "Lightning on this computer. Sign in again."));
+                return;
+            } else {
+                m_adoptedSessionsChecked.insert(adoptedCheck.userId);
+                qCInfo(lcRust) << "the adopted OAuth sign-in could not be "
+                                  "checked; restoring it unverified"
+                               << "result=" << adoptedResult << "slug=" << slug;
+            }
+        }
         m_trustSnapshot = event.value(QStringLiteral("trust_snapshot")).toObject();
         if (lightning::switchtrace::active()) {
             const qint64 receivedWallMs = QDateTime::currentMSecsSinceEpoch();
@@ -8433,6 +8505,10 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
     }
 
     if (type == QLatin1String("login_failed")) {
+        m_adoptedSessionCheck = {};
+        m_oauthAdoptedAnswered = false;
+        m_oauthAdoptedAnswer.clear();
+        m_oauthAdoptedAnsweredDevice.clear();
         if (lightning::switchtrace::active()) {
             const qint64 receivedWallMs = QDateTime::currentMSecsSinceEpoch();
             const QJsonValue trace = event.value(QStringLiteral("trace"));

@@ -379,6 +379,85 @@ private Q_SLOTS:
         QCOMPARE(app.panes()->paneForSource(fresh), reopened);
     }
 
+    void closingOnePaneDoesNotResetThePaneModel()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        app.setCurrentRoomId(kRoomA);
+        ConversationPane *first = app.focusedPane();
+        QVERIFY(first);
+        app.workspaces()->openInNewPane(kRoomB);
+        QTRY_COMPARE_WITH_TIMEOUT(app.panes()->rowCount(), 2, 3000);
+        ConversationPane *second = app.panes()->paneForRoom(kRoomB);
+        QVERIFY(second);
+        QVERIFY(second != first);
+        const int survivorRows = first->timeline()->rowCount();
+        QVERIFY(survivorRows > 0);
+        QSignalSpy aboutToReset(app.panes(),
+                                &QAbstractItemModel::modelAboutToBeReset);
+        QSignalSpy reset(app.panes(), &QAbstractItemModel::modelReset);
+        QSignalSpy removed(app.panes(),
+                           &QAbstractItemModel::rowsAboutToBeRemoved);
+
+        QVERIFY(app.workspaces()->closePane(second->paneId()));
+        QCOMPARE(app.panes()->rowCount(), 1);
+        QCOMPARE(aboutToReset.count(), 0);
+        QCOMPARE(reset.count(), 0);
+        QCOMPARE(removed.count(), 1);
+        QCOMPARE(app.panes()->paneForRoom(kRoomA), first);
+        QCOMPARE(app.focusedPane(), first);
+        QCOMPARE(first->timeline()->roomId(), kRoomA);
+        QCOMPARE(first->timeline()->rowCount(), survivorRows);
+
+        // Closing the first pane: the primary adopts the surviving row.
+        app.workspaces()->openInNewPane(kRoomB);
+        QTRY_COMPARE_WITH_TIMEOUT(app.panes()->rowCount(), 2, 3000);
+        second = app.panes()->paneForRoom(kRoomB);
+        QVERIFY(second);
+        QVERIFY(second != first);
+        const int adoptedRows = second->timeline()->rowCount();
+        QVERIFY(adoptedRows > 0);
+        aboutToReset.clear();
+        reset.clear();
+        removed.clear();
+
+        QVERIFY(app.workspaces()->closePane(first->paneId()));
+        QCOMPARE(app.panes()->rowCount(), 1);
+        QCOMPARE(aboutToReset.count(), 0);
+        QCOMPARE(reset.count(), 0);
+        QCOMPARE(removed.count(), 1);
+        QCOMPARE(app.panes()->paneForRoom(kRoomB), first);
+        QCOMPARE(app.panes()->paneForId(first->paneId()),
+                 app.panes()->paneForRoom(kRoomB));
+        QCOMPARE(app.focusedPane(), first);
+        QCOMPARE(first->roomId(), kRoomB);
+        QCOMPARE(first->timeline()->roomId(), kRoomB);
+        QCOMPARE(first->timeline()->rowCount(), adoptedRows);
+        const QModelIndex only = app.panes()->index(0, 0);
+        QVERIFY(qFuzzyCompare(
+            app.panes()->data(only, PaneManager::SizeRole).toDouble(), 1.0));
+    }
+
+    void accountSwitchClearsThreadRowsSynchronously()
+    {
+        AppController app(AppController::MockBackend, false, inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        app.setCurrentRoomId(kRoomA);
+        ConversationPane *pane = app.focusedPane();
+        QVERIFY(pane);
+        const QString root = firstThreadRoot(mock, kRoomA);
+        QVERIFY(!root.isEmpty());
+        QVERIFY(app.workspaces()->setThreadPanel(pane->paneId(), root, true));
+        QTRY_COMPARE_WITH_TIMEOUT(pane->thread()->rootEventId(), root, 3000);
+        QVERIFY(pane->thread()->model()->rowCount() > 0);
+
+        app.panes()->clearForAccountSwitch();
+        QCOMPARE(pane->thread()->model()->rowCount(), 0);
+        QVERIFY(!pane->thread()->active());
+    }
+
     void sideThreadSourceIsIndependentOfTheRoomAndRefusedOnReopen()
     {
         AppController app(AppController::MockBackend, false, inMemoryKeyring());

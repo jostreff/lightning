@@ -398,12 +398,12 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
 <context>
     <name>AccountActivityBadge</name>
     <message>
-        <location filename="../qml/AccountActivityBadge.qml" line="+36"/>
+        <location filename="../qml/AccountActivityBadge.qml" line="+42"/>
         <source>%1+</source>
         <translation>%1+</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>Active</source>
         <translation>Ativa</translation>
     </message>
@@ -471,6 +471,14 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation>
             <numerusform>%n menção</numerusform>
             <numerusform>%n menções</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location line="+1"/>
+        <source>%n unread room(s)</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
         </translation>
     </message>
     <message>
@@ -601,7 +609,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation>Contas</translation>
     </message>
     <message>
-        <location line="+171"/>
+        <location line="+173"/>
         <source>Encryption ready. Open Security and Recovery.</source>
         <translation>Encriptação pronta. Abra Segurança e recuperação.</translation>
     </message>
@@ -627,12 +635,12 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation>Editar estado…</translation>
     </message>
     <message>
-        <location line="-359"/>
+        <location line="-361"/>
         <source>Choose an account to open this link.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+155"/>
+        <location line="+157"/>
         <source>Encrypted</source>
         <translation>Encriptada</translation>
     </message>
@@ -6191,7 +6199,7 @@ Orientação EXIF: %4</translation>
 <context>
     <name>CallPipWindow</name>
     <message>
-        <location filename="../qml/CallPipWindow.qml" line="+84"/>
+        <location filename="../qml/CallPipWindow.qml" line="+161"/>
         <source>Lightning call</source>
         <translation>Chamada do Lightning</translation>
     </message>
@@ -7965,24 +7973,24 @@ Orientação EXIF: %4</translation>
 <context>
     <name>ContextView</name>
     <message>
-        <location filename="../qml/ContextView.qml" line="+332"/>
+        <location filename="../qml/ContextView.qml" line="+355"/>
         <source>Viewing an older message</source>
         <translation>A ver uma mensagem mais antiga</translation>
     </message>
     <message>
         <location line="+10"/>
-        <location line="+265"/>
+        <location line="+270"/>
         <source>Jump to latest</source>
         <translation>Ir para a mais recente</translation>
     </message>
     <message>
-        <location line="-258"/>
+        <location line="-263"/>
         <location line="+1"/>
         <source>Dismiss</source>
         <translation>Dispensar</translation>
     </message>
     <message>
-        <location line="+226"/>
+        <location line="+231"/>
         <location line="+28"/>
         <source>Could not load. Try again</source>
         <translation>Não foi possível carregar. Tente novamente</translation>
@@ -14115,7 +14123,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
 <context>
     <name>IdentityCard</name>
     <message>
-        <location filename="../qml/IdentityCard.qml" line="+57"/>
+        <location filename="../qml/IdentityCard.qml" line="+59"/>
         <source>Active account, %1, %2</source>
         <translation>Conta ativa, %1, %2</translation>
     </message>
@@ -14140,7 +14148,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation>A encriptação precisa de atenção</translation>
     </message>
     <message>
-        <location line="+221"/>
+        <location line="+223"/>
         <source>Remove account %1</source>
         <translation>Remover a conta %1</translation>
     </message>
@@ -19029,7 +19037,12 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation>%1 • a enviar…</translation>
     </message>
     <message>
-        <location line="+61"/>
+        <location line="+29"/>
+        <source>%1 • not sent: could not be encrypted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+32"/>
         <source>edited — show edit history</source>
         <translation>editada — mostrar o histórico de edições</translation>
     </message>
@@ -19331,12 +19344,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+3"/>
-        <source>%1 • not sent: unsupported encryption in this room</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
+        <location line="+5"/>
         <source>%1 • not sent: an unknown error occurred</source>
         <translation type="unfinished"></translation>
     </message>
@@ -22926,7 +22934,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
 <context>
     <name>PaneManager</name>
     <message>
-        <location filename="../src/app/PaneManager.cpp" line="+996"/>
+        <location filename="../src/app/PaneManager.cpp" line="+1121"/>
         <source>Side-by-side panes need the Matrix SDK backend.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -24886,7 +24894,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         </translation>
     </message>
     <message>
-        <location line="+271"/>
+        <location line="+273"/>
         <source>navigate</source>
         <translation>navegar</translation>
     </message>
@@ -30870,13 +30878,13 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <location line="-1135"/>
         <location line="+149"/>
         <location line="+158"/>
-        <location line="+981"/>
-        <location line="+84"/>
+        <location line="+986"/>
+        <location line="+85"/>
         <source>Rust SDK backend could not be initialized.</source>
         <translation>Não foi possível inicializar o backend Rust SDK.</translation>
     </message>
     <message>
-        <location line="-1231"/>
+        <location line="-1237"/>
         <location line="+159"/>
         <source>A homeserver is required.</source>
         <translation>É necessário um servidor.</translation>
@@ -31027,11 +31035,12 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
     </message>
     <message>
         <location line="+1063"/>
+        <location line="+5557"/>
         <source>This sign-in belongs to another copy of Lightning on this computer. Sign in again.</source>
         <translation>Esta sessão pertence a outra cópia do Lightning neste computador. Inicie sessão novamente.</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="-5546"/>
         <source>Lightning could not open this account.</source>
         <translation>O Lightning não conseguiu abrir esta conta.</translation>
     </message>
@@ -31081,7 +31090,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Iniciou sessão, mas o Lightning não conseguiu abrir esta conta neste dispositivo, e não conseguiu remover tudo o que começara a guardar aqui. Verifique o registo antes de tentar novamente. (%1)</translation>
     </message>
     <message>
-        <location line="+366"/>
+        <location line="+372"/>
         <source>Enter a valid homeserver and Matrix user ID before resetting the local Lightning session.</source>
         <translation>Introduza um servidor e um ID de utilizador Matrix válidos antes de repor a sessão local do Lightning.</translation>
     </message>
@@ -31107,7 +31116,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <location line="+199"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+6873"/>
+        <location line="+6943"/>
         <location line="+161"/>
         <location line="+48"/>
         <location line="+27"/>
@@ -31116,15 +31125,15 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Sessão não iniciada.</translation>
     </message>
     <message>
-        <location line="-7376"/>
+        <location line="-7446"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+7171"/>
+        <location line="+7241"/>
         <source>Unknown room: %1</source>
         <translation>Sala desconhecida: %1</translation>
     </message>
     <message>
-        <location line="-7378"/>
+        <location line="-7448"/>
         <location line="+59"/>
         <location line="+152"/>
         <source>Cannot send to encrypted rooms yet: Rust SDK encrypted send is not verified.</source>
@@ -31132,13 +31141,13 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
     </message>
     <message>
         <location line="+971"/>
-        <location line="+4224"/>
+        <location line="+4294"/>
         <location line="+98"/>
         <source>The sticker could not be sent.</source>
         <translation>Não foi possível enviar o adesivo.</translation>
     </message>
     <message>
-        <location line="-2556"/>
+        <location line="-2626"/>
         <source>Lightning cannot send that yet.</source>
         <translation>O Lightning ainda não consegue enviar isso.</translation>
     </message>
@@ -31164,7 +31173,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Sessão local do Lightning reposta. Pode iniciar sessão novamente.</translation>
     </message>
     <message>
-        <location line="+1171"/>
+        <location line="+1237"/>
         <source>%1 is already on this device, so this sign-in was not kept and the saved account was not changed. Switch to it from the account menu, or sign in with the full Matrix ID %1. The server now lists an unused session from this attempt; you can sign it out under Sessions.</source>
         <translation>%1 já está neste dispositivo, pelo que este início de sessão não foi guardado e a conta guardada não foi alterada. Mude para essa conta no menu de contas ou inicie sessão com o ID Matrix completo %1. O servidor apresenta agora uma sessão não utilizada resultante desta tentativa; pode terminá-la em Sessões.</translation>
     </message>
@@ -31179,7 +31188,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>A resposta de início de sessão do Rust SDK não incluía um ID de utilizador.</translation>
     </message>
     <message>
-        <location line="+41"/>
+        <location line="+45"/>
         <source>Rust SDK login failed.</source>
         <translation>O início de sessão pelo Rust SDK falhou.</translation>
     </message>
@@ -31241,7 +31250,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Não foi possível concluir a ação da sondagem.</translation>
     </message>
     <message>
-        <location line="-8800"/>
+        <location line="-8876"/>
         <source>This account&apos;s data is still in use by a background session. Wait a moment and try again.</source>
         <translation>Os dados desta conta ainda estão em uso por uma sessão em segundo plano. Aguarde um momento e tente novamente.</translation>
     </message>
@@ -31281,7 +31290,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Introduza a sua palavra-passe.</translation>
     </message>
     <message>
-        <location line="+7581"/>
+        <location line="+7657"/>
         <source>Message could not be sent. You can retry from the message&apos;s Retry action.</source>
         <translation>Não foi possível enviar a mensagem. Pode tentar de novo a partir da ação Tentar novamente da mensagem.</translation>
     </message>
@@ -31369,7 +31378,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
 <context>
     <name>RustTimeline</name>
     <message>
-        <location filename="../src/matrix/RustTimelineIngest.cpp" line="+586"/>
+        <location filename="../src/matrix/RustTimelineIngest.cpp" line="+626"/>
         <source>[unable to decrypt yet]</source>
         <translation>[ainda não é possível desencriptar]</translation>
     </message>
@@ -32225,7 +32234,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Autocolante</translation>
     </message>
     <message>
-        <location line="+67"/>
+        <location line="+72"/>
         <location line="+29"/>
         <source>Search filters</source>
         <translation>Filtros de procura</translation>
@@ -32251,23 +32260,23 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Procurar no histórico da sala…</translation>
     </message>
     <message>
-        <location line="+61"/>
+        <location line="+69"/>
         <source>The server cannot search end-to-end encrypted room history. You can still find text in messages currently loaded on this device.</source>
         <translation>O servidor não consegue procurar no histórico de salas encriptadas ponta a ponta. Ainda assim, pode encontrar texto nas mensagens atualmente carregadas neste dispositivo.</translation>
     </message>
     <message>
         <location line="+8"/>
-        <location line="+230"/>
+        <location line="+263"/>
         <source>Find in loaded messages</source>
         <translation>Procurar nas mensagens carregadas</translation>
     </message>
     <message>
-        <location line="-125"/>
+        <location line="-128"/>
         <source>Open message from %1</source>
         <translation>Abrir a mensagem de %1</translation>
     </message>
     <message>
-        <location line="-269"/>
+        <location line="-312"/>
         <source>Search could not be completed.</source>
         <translation>Não foi possível concluir a procura.</translation>
     </message>
@@ -32292,12 +32301,12 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Nenhuma mensagem corresponde</translation>
     </message>
     <message>
-        <location line="+47"/>
+        <location line="+52"/>
         <source>Save this search</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+59"/>
+        <location line="+67"/>
         <source>Name this search</source>
         <translation type="unfinished"></translation>
     </message>
@@ -32342,7 +32351,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Os filtros de Adesivo e menções não se aplicam à pesquisa indexada. Mude para Servidor para os usar.</translation>
     </message>
     <message>
-        <location line="+130"/>
+        <location line="+163"/>
         <source>View in chat</source>
         <translation type="unfinished"></translation>
     </message>
@@ -32443,8 +32452,8 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Limpar os filtros</translation>
     </message>
     <message>
-        <location line="-457"/>
-        <location line="+466"/>
+        <location line="-490"/>
+        <location line="+499"/>
         <source>Cancel</source>
         <translation>Cancelar</translation>
     </message>
@@ -47496,7 +47505,7 @@ Público proposto
 <context>
     <name>ThreadController</name>
     <message>
-        <location filename="../src/threads/ThreadController.cpp" line="+846"/>
+        <location filename="../src/threads/ThreadController.cpp" line="+869"/>
         <location line="+13"/>
         <source>Attachments are not supported on this backend.</source>
         <translation>Os anexos não são suportados neste backend.</translation>
@@ -48468,12 +48477,12 @@ Público proposto
     <message>
         <location filename="../qml/SpaceLobby.qml" line="-541"/>
         <location filename="../qml/TimelinePane.qml" line="+403"/>
-        <location line="+6221"/>
+        <location line="+6244"/>
         <source>Space</source>
         <translation>Espaço</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7208"/>
+        <location filename="../qml/TimelinePane.qml" line="-7231"/>
         <location line="+988"/>
         <source>Home</source>
         <translation>Início</translation>
@@ -48586,12 +48595,12 @@ Público proposto
     <message>
         <location line="+16"/>
         <location line="+2"/>
-        <location line="+4466"/>
+        <location line="+4489"/>
         <source>Room information</source>
         <translation>Informações da sala</translation>
     </message>
     <message>
-        <location line="-4455"/>
+        <location line="-4478"/>
         <location line="+1"/>
         <source>More room actions</source>
         <translation>Mais ações da sala</translation>
@@ -48888,7 +48897,7 @@ Público proposto
         <translation>Não foi possível concluir a procura.</translation>
     </message>
     <message>
-        <location line="+3090"/>
+        <location line="+3113"/>
         <location line="+27"/>
         <location line="+470"/>
         <source>Loading older messages…</source>
@@ -49298,9 +49307,9 @@ Público proposto
     </message>
     <message>
         <location line="+308"/>
-        <location filename="../qml/TimelinePane.qml" line="-7706"/>
+        <location filename="../qml/TimelinePane.qml" line="-7729"/>
         <location line="+5"/>
-        <location line="+7878"/>
+        <location line="+7901"/>
         <source>Room</source>
         <translation>Sala</translation>
     </message>
@@ -49367,13 +49376,13 @@ Público proposto
         <translation>Cancelar</translation>
     </message>
     <message>
-        <location line="-6823"/>
+        <location line="-6846"/>
         <location line="+65"/>
         <source>View profile</source>
         <translation>Ver perfil</translation>
     </message>
     <message>
-        <location line="+6040"/>
+        <location line="+6063"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
         <translation>Imagens (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
     </message>
@@ -49450,7 +49459,7 @@ Público proposto
         <translation>Largue ficheiros para os anexar</translation>
     </message>
     <message>
-        <location line="-5972"/>
+        <location line="-5995"/>
         <source>Join space</source>
         <translation>Entrar no espaço</translation>
     </message>
