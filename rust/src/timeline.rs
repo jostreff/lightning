@@ -6827,7 +6827,7 @@ enum PollCloseState {
 
 /// The poll creator and a moderator who may redact other users' events may
 /// end a poll.
-fn end_is_authorized(
+pub(crate) fn end_is_authorized(
     creator: &UserId,
     sender: &UserId,
     power_levels: Option<&matrix_sdk::ruma::events::room::power_levels::RoomPowerLevels>,

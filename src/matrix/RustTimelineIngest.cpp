@@ -688,6 +688,50 @@ bool shouldEmitEventEdited(const DiffOutcome &outcome)
         && !outcome.becameRedacted && !outcome.becameDecrypted;
 }
 
+namespace {
+QString pollKey(const TimelineEvent &event)
+{
+    return !event.eventId.isEmpty() ? event.eventId : event.itemId;
+}
+}
+
+QHash<QString, PollFlags> pollFlagsOf(const QList<TimelineEvent> &events)
+{
+    QHash<QString, PollFlags> flags;
+    for (const TimelineEvent &event : events) {
+        if (event.type != TimelineEvent::Poll)
+            continue;
+        const QString key = pollKey(event);
+        if (!key.isEmpty())
+            flags.insert(key, PollFlags{ event.pollEnded, event.redacted });
+    }
+    return flags;
+}
+
+bool pollDiffChangesRoomPolls(const QHash<QString, PollFlags> &before,
+                              const QList<TimelineEvent> &items)
+{
+    for (const TimelineEvent &item : items) {
+        const QString key = pollKey(item);
+        const auto it = before.constFind(key);
+        // A redacted poll serializes as a Notice, not a Poll row.
+        if (it != before.cend() && item.redacted && !it->redacted)
+            return true;
+        if (item.pollRelation
+            && (item.stateTarget == QLatin1String("m.poll.end")
+                || item.stateTarget
+                       == QLatin1String("org.matrix.msc3381.poll.end")))
+            return true;
+        if (item.type != TimelineEvent::Poll)
+            continue;
+        if (it == before.cend() || key.isEmpty())
+            return true;
+        if (item.pollEnded && !it->ended)
+            return true;
+    }
+    return false;
+}
+
 DiffOutcome applyTimelineDiff(QList<TimelineEvent> &mirror,
                               const QJsonObject &diff,
                               const QString &roomId)

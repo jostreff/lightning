@@ -750,6 +750,7 @@ const CLASSES: &[(&str, EventClass)] = {
         ("room_pinned", UiOnly),
         ("room_pinned_changed", UiOnly),
         ("room_pin_result", UiOnly),
+        ("room_polls", UiOnly),
         ("room_power_level_result", UiOnly),
         ("room_power_matrix_result", UiOnly),
         ("space_community_result", UiOnly),

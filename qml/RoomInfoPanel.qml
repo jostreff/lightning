@@ -30,6 +30,8 @@ Rectangle {
         const tabs = [{ label: qsTr("Overview"), value: "overview" }]
         if (root.pinnedAvailable)
             tabs.push({ label: qsTr("Pinned"), value: "pinned" })
+        if (root.pollsAvailable)
+            tabs.push({ label: qsTr("Polls"), value: "polls" })
         tabs.push({ label: qsTr("People"), value: "people" })
         tabs.push({ label: qsTr("Media"), value: "media" })
         if (root.widgetsAvailable)
@@ -90,6 +92,15 @@ Rectangle {
         if (!pinnedAvailable && section === "pinned")
             section = "overview"
     }
+    readonly property bool pollsAvailable:
+        app.roomPolls && app.roomPolls.supported
+        && app.roomInfo.roomId !== ""
+        && app.roomInfo.roomId === app.roomPolls.roomId
+    onPollsAvailableChanged: {
+        if (!pollsAvailable && section === "polls")
+            section = "overview"
+    }
+    property string pollsSegment: "active"
     // Present whenever the controller exists, so a build that cannot read
     // widgets still says so instead of the section being unreachable.
     readonly property bool widgetsAvailable:
@@ -109,6 +120,7 @@ Rectangle {
         }
         app.requestRoomBridgeInfo(roomId, true)
         section = "overview"
+        pollsSegment = "active"
         memberFilter = ""
         memberSearch.text = ""
         topicExpanded = false
@@ -1841,6 +1853,253 @@ Rectangle {
         }
 
         ColumnLayout {
+            objectName: "roomPollsSection"
+            visible: root.section === "polls" && root.pollsAvailable
+            onVisibleChanged: if (visible) app.roomPolls.ensureLoaded()
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: AppTheme.spacing8
+
+            Label {
+                objectName: "roomPollsWindowLabel"
+                Layout.fillWidth: true
+                Layout.leftMargin: AppTheme.spacing12
+                Layout.rightMargin: AppTheme.spacing12
+                Layout.topMargin: AppTheme.spacing12
+                Layout.bottomMargin: 0
+                text: qsTr("Showing polls from the last %1 days")
+                      .arg(app.roomPolls.windowDays)
+                color: AppTheme.textSecondary
+                font.pixelSize: AppTheme.textBody
+                font.weight: AppTheme.weightStrong
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: AppTheme.spacing12
+                Layout.rightMargin: AppTheme.spacing12
+                spacing: AppTheme.spacing8
+                SegmentedControl {
+                    objectName: "roomPollsSegment"
+                    storm: true
+                    dense: true
+                    fitWidth: false
+                    model: [
+                        { label: qsTr("Active"), value: "active" },
+                        { label: qsTr("Past"), value: "past" }
+                    ]
+                    current: root.pollsSegment
+                    onActivated: (value) => root.pollsSegment = value
+                }
+                AppBusyIndicator {
+                    visible: app.roomPolls.loading || app.roomPolls.pending
+                    running: visible
+                    size: 16
+                }
+            }
+
+            Label {
+                Layout.fillWidth: true
+                Layout.leftMargin: AppTheme.spacing12
+                Layout.rightMargin: AppTheme.spacing12
+                visible: app.roomPolls.error.length > 0
+                text: app.roomPolls.error
+                color: AppTheme.danger
+                font.pixelSize: AppTheme.textBody
+            }
+
+            Label {
+                objectName: "roomPollsEmpty"
+                Layout.fillWidth: true
+                Layout.leftMargin: AppTheme.spacing12
+                Layout.rightMargin: AppTheme.spacing12
+                visible: !app.roomPolls.loading
+                           && (root.pollsSegment === "active"
+                               ? app.roomPolls.activePolls.length === 0
+                               : app.roomPolls.pastPolls.length === 0)
+                wrapMode: Text.WordWrap
+                text: root.pollsSegment === "active"
+                      ? qsTr("No active polls in this window.")
+                      : qsTr("No past polls in this window.")
+                color: AppTheme.textMuted
+                font.pixelSize: AppTheme.textBody
+            }
+
+            ListView {
+                objectName: "roomPollsList"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                spacing: 2
+                ScrollBar.vertical: AppScrollBar { policy: ScrollBar.AsNeeded }
+                SmoothWheelArea {}
+                model: root.pollsSegment === "active"
+                       ? app.roomPolls.activePolls : app.roomPolls.pastPolls
+                delegate: Item {
+                    id: pollDelegate
+                    width: ListView.view.width
+                    height: pollRow.implicitHeight + AppTheme.spacing16
+
+                    required property var modelData
+                    required property int index
+
+                    readonly property string senderName:
+                        pollDelegate.modelData.senderDisplayName
+                        || (pollDelegate.modelData.sender || "")
+                    readonly property bool canEnd:
+                        app.roomPolls.revision >= 0
+                        && app.roomPolls.canEndPoll(
+                               pollDelegate.modelData.eventId || "")
+
+                    objectName: "roomPollRow"
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: pollDelegate.modelData.question || ""
+                    onActiveFocusChanged: {
+                        if (activeFocus)
+                            ListView.view.positionViewAtIndex(
+                                pollDelegate.index, ListView.Contain)
+                    }
+                    Keys.onReturnPressed: pollDelegate.activate()
+                    Keys.onEnterPressed: pollDelegate.activate()
+                    Keys.onSpacePressed: pollDelegate.activate()
+                    function activate() {
+                        root.jumpToEventRequested(
+                            pollDelegate.modelData.eventId)
+                    }
+
+                    HoverHandler { id: pollHover }
+                    Rectangle {
+                        anchors.fill: parent
+                        color: AppTheme.hover
+                        visible: pollHover.hovered
+                    }
+                    Rectangle {
+                        objectName: "roomPollFocusRing"
+                        anchors.fill: parent
+                        color: "transparent"
+                        border.width: 2
+                        border.color: AppTheme.focusRing
+                        radius: AppTheme.radiusSm
+                        visible: pollDelegate.activeFocus
+                    }
+                    TapHandler {
+                        onTapped: pollDelegate.activate()
+                    }
+
+                    RowLayout {
+                        id: pollRow
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: AppTheme.spacing12
+                        anchors.rightMargin: AppTheme.spacing8
+                        spacing: AppTheme.spacing8
+
+                        Avatar {
+                            size: 28
+                            circle: true
+                            name: pollDelegate.senderName
+                            mxc: pollDelegate.modelData.senderAvatarUrl || ""
+                            colorKey: pollDelegate.modelData.sender || ""
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
+                            Label {
+                                Layout.fillWidth: true
+                                elide: Label.ElideRight
+                                maximumLineCount: 2
+                                wrapMode: Text.WordWrap
+                                textFormat: Text.PlainText
+                                text: pollDelegate.modelData.question || ""
+                                color: AppTheme.textPrimary
+                                font.pixelSize: AppTheme.textBody
+                                font.weight: AppTheme.weightStrong
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: AppTheme.spacing8
+                                Label {
+                                    textFormat: Text.PlainText
+                                    text: qsTr("%n vote(s)", "",
+                                               pollDelegate.modelData.totalVoters || 0)
+                                    color: AppTheme.textSecondary
+                                    font.pixelSize: AppTheme.textMeta
+                                }
+                                Label {
+                                    visible: pollDelegate.modelData.youVoted === true
+                                    text: qsTr("You voted")
+                                    color: AppTheme.textMuted
+                                    font.pixelSize: AppTheme.textMeta
+                                    font.weight: AppTheme.weightStrong
+                                }
+                                Label {
+                                    visible: pollDelegate.modelData.ended === true
+                                    text: qsTr("Ended")
+                                    color: AppTheme.textMuted
+                                    font.pixelSize: AppTheme.textMeta
+                                    font.weight: AppTheme.weightStrong
+                                }
+                                Label {
+                                    visible: pollDelegate.modelData.inThread === true
+                                    text: qsTr("In thread")
+                                    color: AppTheme.textMuted
+                                    font.pixelSize: AppTheme.textMeta
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: AppTheme.spacing8
+                                Label {
+                                    Layout.fillWidth: true
+                                    elide: Label.ElideRight
+                                    textFormat: Text.PlainText
+                                    text: pollDelegate.senderName
+                                    color: AppTheme.userColor(
+                                               pollDelegate.modelData.sender || "")
+                                    font.pixelSize: AppTheme.textMeta
+                                }
+                                Label {
+                                    visible: pollDelegate.modelData.timestampMs > 0
+                                    text: new Date(pollDelegate.modelData.timestampMs)
+                                          .toLocaleDateString(
+                                              Qt.locale(AppLocale.name), Locale.ShortFormat)
+                                    textFormat: Text.PlainText
+                                    color: AppTheme.textMuted
+                                    font.pixelSize: AppTheme.textMeta
+                                }
+                            }
+                        }
+
+                        AppButton {
+                            objectName: "roomPollEndButton"
+                            visible: pollDelegate.canEnd
+                            kind: "ghost"
+                            size: "sm"
+                            text: qsTr("End poll")
+                            Accessible.name: qsTr("End poll")
+                            enabled: !app.roomPolls.pending
+                            onClicked: endPollConfirm.openFor(
+                                           pollDelegate.modelData.eventId)
+                        }
+                    }
+                }
+            }
+
+            AppButton {
+                objectName: "roomPollsLoadMore"
+                Layout.leftMargin: AppTheme.spacing12
+                Layout.bottomMargin: AppTheme.spacing12
+                visible: app.roomPolls.hasMore
+                text: qsTr("Look further back")
+                enabled: !app.roomPolls.loading
+                onClicked: app.roomPolls.loadFurtherBack()
+            }
+        }
+
+        ColumnLayout {
             id: memberSection
             visible: root.section === "people"
             Layout.fillWidth: true
@@ -2368,6 +2627,58 @@ Rectangle {
                     onClicked: {
                         removeWidgetConfirm.close()
                         app.widgets.removeWidget(removeWidgetConfirm.pendingIndex)
+                    }
+                }
+            }
+        }
+    }
+    Dialog {
+        id: endPollConfirm
+        objectName: "roomPollEndConfirmDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.max(240, Math.min(400, parent ? parent.width - 32 : 400))
+        modal: true
+        standardButtons: Dialog.NoButton
+        closePolicy: Popup.CloseOnEscape
+        title: qsTr("End poll?")
+        property string pendingEventId: ""
+        function openFor(eventId) {
+            pendingEventId = eventId
+            open()
+        }
+        background: Rectangle {
+            color: AppTheme.surface
+            border.color: AppTheme.border
+            radius: AppTheme.radiusLg
+        }
+        contentItem: ColumnLayout {
+            spacing: AppTheme.spacing12
+            Label {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.WordWrap
+                text: qsTr("This closes voting and publishes the result. "
+                           + "A poll cannot be reopened.")
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: AppTheme.spacing8
+                Item { Layout.fillWidth: true }
+                AppButton {
+                    objectName: "roomPollEndConfirmCancel"
+                    text: qsTr("Cancel")
+                    onClicked: endPollConfirm.close()
+                }
+                AppButton {
+                    objectName: "roomPollEndConfirmAccept"
+                    kind: "danger"
+                    text: qsTr("End poll")
+                    onClicked: {
+                        const eventId = endPollConfirm.pendingEventId
+                        endPollConfirm.close()
+                        if (eventId.length > 0)
+                            app.roomPolls.endPoll(eventId)
                     }
                 }
             }

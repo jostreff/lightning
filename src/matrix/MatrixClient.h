@@ -1391,6 +1391,9 @@ public:
     virtual quint64 setEventPinned(const QString &roomId,
                                    const QString &eventId, bool pin)
     { Q_UNUSED(roomId); Q_UNUSED(eventId); Q_UNUSED(pin); return 0; }
+    virtual bool supportsRoomPolls() const { return false; }
+    virtual quint64 requestRoomPolls(const QString &roomId, int windowDays)
+    { Q_UNUSED(roomId); Q_UNUSED(windowDays); return 0; }
     virtual bool supportsRoomDiscovery() const { return false; }
     virtual quint64 resolveRoomTarget(const QString &input)
     { Q_UNUSED(input); return 0; }
@@ -2410,6 +2413,9 @@ Q_SIGNALS:
                            const QString &eventId, bool pin, bool ok,
                            bool changed, const QString &category);
     void pinnedEventsChanged(const QString &roomId);
+    void roomPollsReceived(quint64 opId, const QString &roomId,
+                           const QVariantMap &snapshot);
+    void roomPollsChanged(const QString &roomId);
     void roomTargetResolved(quint64 opId, const QVariantMap &result);
     void publicRoomsReceived(quint64 opId, bool ok, const QVariantList &rooms,
                              const QString &nextBatch, quint64 totalEstimate,

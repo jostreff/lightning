@@ -148,6 +148,7 @@ mod pagewalk;
 mod opoutcome;
 mod optprobe;
 mod pinned;
+mod roompolls;
 mod purge;
 mod search;
 mod sso;
@@ -14063,6 +14064,21 @@ pub unsafe extern "C" fn mx_rust_set_room_pinned(
         let room_id = unsafe { cstr_arg(room_id) }?;
         let event_id = unsafe { cstr_arg(event_id) }?;
         pinned::set_pinned(bridge, room_id, event_id, pin != 0, op_id)
+            .map(|_| String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_room_polls(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    window_days: u32,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        roompolls::fetch_room_polls(bridge, room_id, window_days, op_id)
             .map(|_| String::new())
     })
 }
