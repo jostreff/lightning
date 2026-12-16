@@ -694,6 +694,70 @@ private Q_SLOTS:
         teardown();
     }
 
+    void clickingTheCloseSwitchTurnsItOnAndAppendsTheCloseTime()
+    {
+        setup();
+        fakeTarget.reset(makeRecordingTarget());
+        QVERIFY(fakeTarget);
+        dialog->setProperty("target", QVariant::fromValue(fakeTarget.get()));
+        eval(QStringLiteral("targetAtOpen = target"));
+        eval(QStringLiteral("target.acceptPoll = true"));
+        QQuickItem *closeSwitchItem = findVisual(content, QStringLiteral("pollCloseSwitch"));
+        QQuickItem *closeDate = findVisual(content, QStringLiteral("pollCloseDateField"));
+        QQuickItem *closeTime = findVisual(content, QStringLiteral("pollCloseTimeField"));
+        QVERIFY(closeSwitchItem && closeDate && closeTime);
+        const auto shown = [](QQuickItem *item) {
+            for (QQuickItem *p = item; p; p = p->parentItem())
+                if (!p->property("visible").toBool())
+                    return false;
+            return item != nullptr;
+        };
+        QVERIFY(!closeSwitchItem->property("checked").toBool());
+        QVERIFY(!shown(closeDate));
+        QVERIFY(!shown(closeTime));
+
+        g_warnings.clear();
+        closeSwitchItem->forceActiveFocus();
+        settle();
+        click(closeSwitchItem);
+        settle();
+        QVERIFY2(closeSwitchItem->property("checked").toBool(),
+                 "clicking the close switch did not turn it on");
+        QVERIFY2(shown(closeDate), "the close date field stayed hidden");
+        QVERIFY2(shown(closeTime), "the close time field stayed hidden");
+        for (const QString &w : std::as_const(g_warnings))
+            QVERIFY2(!w.contains(QStringLiteral("TypeError")), qPrintable(w));
+
+        click(closeSwitchItem);
+        settle();
+        QVERIFY2(!closeSwitchItem->property("checked").toBool(),
+                 "clicking the close switch again did not turn it off");
+        QVERIFY(!shown(closeDate));
+
+        click(closeSwitchItem);
+        settle();
+        QVERIFY(closeSwitchItem->property("checked").toBool());
+
+        const QVariant ready = eval(QStringLiteral(
+            "questionField.text = 'Lunch?';"
+            "answerModel.setProperty(0,'answerText','red');"
+            "answerModel.setProperty(1,'answerText','blue');"
+            "var c = new Date(Date.now() + 86400000);"
+            "closeDateField.text = Qt.formatDate(c, 'yyyy-MM-dd');"
+            "closeTimeField.text = '12:00';"
+            "closeRevision = closeRevision + 1;"
+            "bumpAnswerRevision(); formValid"));
+        QVERIFY2(ready.toBool(), "fixture: the poll form must be valid");
+        eval(QStringLiteral("submit()"));
+        settle(50);
+        const QString sent = eval(QStringLiteral("target.lastQuestion")).toString();
+        QVERIFY2(sent.startsWith(QStringLiteral("Lunch? — closes ")),
+                 qPrintable(QStringLiteral("close time not appended: %1").arg(sent)));
+        for (const QString &w : std::as_const(g_warnings))
+            QVERIFY2(!w.contains(QStringLiteral("TypeError")), qPrintable(w));
+        teardown();
+    }
+
     void submittingAPollStartsAndCancelsOnePendingClose()
     {
         setup();

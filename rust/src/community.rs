@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use matrix_sdk::{
     config::RequestConfig,
@@ -13,7 +17,7 @@ use matrix_sdk::{
         room::{AllowRule, JoinRule},
         Int, RoomId, UserId,
     },
-    Client, Room,
+    room::MessagesOptions, Client, Room,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -29,6 +33,7 @@ const PROPOSAL: &str = "org.lightning_matrix.announcement_proposal";
 const REVIEW: &str = "org.lightning_matrix.announcement_review";
 const LIMIT: usize = 100;
 const MAX_BODY: usize = 4000;
+const PUBLISHING_TTL: i64 = 300;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -165,6 +170,48 @@ fn config() -> RequestConfig {
     RequestConfig::new().disable_retry().timeout(Duration::from_secs(20))
 }
 
+fn now_secs() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// An unstamped mark predates stamping, so it never blocks a takeover.
+fn publishing_expired(mark: &Value, now: i64) -> bool {
+    mark.get("at").and_then(Value::as_i64).is_none_or(|at| now - at >= PUBLISHING_TTL)
+}
+
+async fn fresh_levels(client: &Client, room: &Room) -> Result<RoomPowerLevelsEventContent> {
+    let request = get_state_event_for_key::v3::Request::new(
+        room.room_id().to_owned(),
+        StateEventType::from("m.room.power_levels"),
+        String::new(),
+    );
+    let response = client.send(request).with_request_config(config()).await.map_err(err)?;
+    serde_json::from_str::<RoomPowerLevelsEventContent>(response.event_or_content.get())
+        .map_err(err)
+}
+
+/// The event id of this revision's announcement already sent to the target, if any.
+async fn landed_announcement(target: &Room, space: &str, revision: &str) -> Option<String> {
+    let mut from: Option<String> = None;
+    for _ in 0..10 {
+        let mut options = MessagesOptions::backward().from(from.as_deref());
+        options.limit = 50u32.into();
+        let page = target.messages(options).await.ok()?;
+        for raw in &page.chunk {
+            let Ok(v) = serde_json::from_str::<Value>(raw.raw().json().get()) else { continue };
+            let hit = &v["content"]["org.lightning_matrix.announcement"];
+            if text(hit, "revision") == revision && text(hit, "space") == space {
+                let id = text(&v, "event_id");
+                if !id.is_empty() {
+                    return Some(id.to_owned());
+                }
+            }
+        }
+        from = Some(page.end?);
+    }
+    None
+}
+
 async fn space_state(client: &Client, room: &Room) -> Result<StateMap> {
     let response = client
         .send(get_state_events::v3::Request::new(room.room_id().to_owned()))
@@ -293,11 +340,18 @@ async fn run(client: &Client, room_id: &str, action: &str, payload: &Value) -> R
             Ok(json!({}))
         }
         "enable" => {
-            if !perms(&room, &own).await.enable {
+            let mut content = fresh_levels(client, &room).await?;
+            let rules = room.clone_info().room_version_rules_or_default();
+            let levels = RoomPowerLevels::new(
+                content.clone().into(),
+                &rules.authorization,
+                room.creators().unwrap_or_default(),
+            );
+            if !levels.user_can_send_state(&own, StateEventType::RoomPowerLevels)
+                || !levels.user_can_send_state(&own, StateEventType::from(REVIEW))
+            {
                 return Err("forbidden".into());
             }
-            let levels = room.power_levels().await.map_err(err)?;
-            let mut content = RoomPowerLevelsEventContent::try_from(levels).map_err(err)?;
             content.events.insert(TimelineEventType::from(PROPOSAL), Int::from(0u8));
             room.send_state_event(content).await.map_err(err)?;
             Ok(json!({}))
@@ -354,14 +408,24 @@ async fn run(client: &Client, room_id: &str, action: &str, payload: &Value) -> R
                 && text(&mark, "body") == body
                 && text(&mark, "reviewer") == own.as_str();
             if status == "publishing" && !resuming {
-                return Err("pending".into());
+                if let Some(event_id) = landed_announcement(&target, room_id, revision).await {
+                    let mut audit = mark.clone();
+                    audit["status"] = json!("published");
+                    audit["event_id"] = json!(event_id);
+                    room.send_state_event_raw(REVIEW, revision, audit).await.map_err(err)?;
+                    return Ok(json!({ "published": true }));
+                }
+                if !publishing_expired(&mark, now_secs()) {
+                    return Err("pending".into());
+                }
             }
             if !resuming && text(payload, "approval") != approval {
                 return Err("stale".into());
             }
             let txn = transaction(revision, body, target_id, own.as_str());
             let mut audit = json!({ "status": "publishing", "revision": revision, "body": body,
-                "target": target_id, "reviewer": own.to_string(), "author": author });
+                "target": target_id, "reviewer": own.to_string(), "author": author,
+                "at": now_secs() });
             room.send_state_event_raw(REVIEW, revision, audit.clone()).await.map_err(err)?;
             let sent = target
                 .send_raw("m.room.message", json!({ "msgtype": "m.text", "body": body,
@@ -532,6 +596,199 @@ mod tests {
         for author in ["@long:x.org", "@typed:x.org", "@bad:x.org"] {
             assert!(proposal(&state, author).is_none(), "{author}");
         }
+    }
+
+    #[test]
+    fn a_stale_publishing_mark_expires_and_a_fresh_one_does_not() {
+        assert!(publishing_expired(&json!({}), 1000));
+        assert!(!publishing_expired(&json!({ "at": 900 }), 1000));
+        assert!(publishing_expired(&json!({ "at": 100 }), 1000));
+    }
+
+    const ME: &str = "@example:localhost";
+
+    async fn client_with_rooms(
+        server: &matrix_sdk::test_utils::mocks::MatrixMockServer,
+        specs: &[(&str, Value)],
+    ) -> matrix_sdk::Client {
+        use matrix_sdk::{
+            ruma::{api::client::sync::sync_events::msc4186 as v5, serde::Raw, RoomId},
+        };
+        use matrix_sdk_base::RequestedRequiredStates;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let mut response = v5::Response::new("pos-1".to_owned());
+        for (i, (room, pl)) in specs.iter().enumerate() {
+            let mk = |ty: &str, key: &str, nonce: &str, content: Value| {
+                Raw::from_json_string(
+                    json!({ "type": ty, "state_key": key, "sender": me,
+                        "event_id": format!("${nonce}{i}:localhost"),
+                        "origin_server_ts": 1_700_000_000_000u64, "content": content })
+                    .to_string(),
+                )
+                .unwrap()
+            };
+            let mut entry = v5::response::Room::default();
+            entry.required_state = vec![
+                mk("m.room.create", "", "create", json!({ "creator": me, "room_version": "10" })),
+                mk("m.room.member", &me, "join", json!({ "membership": "join" })),
+                mk("m.room.power_levels", "", "pl", pl.clone()),
+            ];
+            response.rooms.insert(RoomId::parse(room).unwrap(), entry);
+        }
+        client
+            .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+            .await
+            .unwrap();
+        client
+    }
+
+    fn pl_content(users: Value, events: Value) -> Value {
+        json!({ "users": users, "users_default": 0, "events": events, "events_default": 0,
+            "state_default": 50, "ban": 50, "kick": 50, "redact": 50, "invite": 50,
+            "notifications": { "room": 50 } })
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn enable_preserves_a_concurrent_power_level_change() {
+        use wiremock::{
+            matchers::{method, path_regex},
+            Mock, ResponseTemplate,
+        };
+        let server = matrix_sdk::test_utils::mocks::MatrixMockServer::new().await;
+        server.mock_room_state_encryption().plain().mount().await;
+        let client = client_with_rooms(
+            &server,
+            &[(
+                "!space:localhost",
+                pl_content(json!({ ME: 100 }), json!({ "m.room.topic": 50 })),
+            )],
+        )
+        .await;
+        let mut fresh_users = json!({ "@concurrent:localhost": 77 });
+        fresh_users[ME] = json!(100);
+        // The server's levels gained a concurrent edit the local store lacks.
+        Mock::given(method("GET"))
+            .and(path_regex(r".*/rooms/.*/state/m\.room\.power_levels/?$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(pl_content(
+                fresh_users,
+                json!({ "m.room.topic": 25 }),
+            )))
+            .mount(server.server())
+            .await;
+        let sent = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let captured = Arc::clone(&sent);
+        Mock::given(method("PUT"))
+            .and(path_regex(r".*/rooms/.*/state/m\.room\.power_levels.*"))
+            .respond_with(move |request: &wiremock::Request| {
+                captured.lock().unwrap().push(request.body_json().unwrap());
+                ResponseTemplate::new(200).set_body_json(json!({ "event_id": "$enabled:localhost" }))
+            })
+            .mount(server.server())
+            .await;
+        run(&client, "!space:localhost", "enable", &json!({})).await.unwrap();
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0]["users"]["@concurrent:localhost"], 77, "{sent:?}");
+        assert_eq!(sent[0]["events"]["m.room.topic"], 25, "{sent:?}");
+        assert_eq!(sent[0]["events"][PROPOSAL], 0, "{sent:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_second_reviewer_recovers_a_landed_announcement_without_sending() {
+        use matrix_sdk::{
+            ruma::serde::Raw,
+            test_utils::mocks::{MatrixMockServer, RoomMessagesResponseTemplate},
+        };
+        use wiremock::{
+            matchers::{method, path_regex},
+            Mock, ResponseTemplate,
+        };
+        let server = MatrixMockServer::new().await;
+        server.mock_room_state_encryption().plain().mount().await;
+        let client = client_with_rooms(
+            &server,
+            &[
+                (
+                    "!space:localhost",
+                    pl_content(
+                        json!({ ME: 100, "@author:localhost": 50 }),
+                        json!({ PROPOSAL: 0 }),
+                    ),
+                ),
+                ("!target:localhost", pl_content(json!({ ME: 100 }), json!({}))),
+            ],
+        )
+        .await;
+        let space = "!space:localhost";
+        let announcement = json!({
+            "type": "m.room.message", "event_id": "$ann:localhost",
+            "sender": "@other:localhost", "origin_server_ts": 1_700_000_000_100u64,
+            "content": { "msgtype": "m.text", "body": "Hello",
+                "org.lightning_matrix.announcement": { "space": space,
+                    "revision": "$rev:localhost", "author": "@author:localhost",
+                    "reviewer": "@other:localhost" } } });
+        server
+            .mock_room_messages()
+            .ok(RoomMessagesResponseTemplate::default().events(vec![
+                Raw::<matrix_sdk::ruma::events::AnyTimelineEvent>::from_json_string(
+                    announcement.to_string(),
+                )
+                .unwrap(),
+            ]))
+            .mount()
+            .await;
+        let sev = |ty: &str, key: &str, sender: &str, id: &str, content: Value| {
+            json!({ "type": ty, "state_key": key, "sender": sender, "event_id": id,
+                "origin_server_ts": 1_700_000_000_000u64, "content": content })
+        };
+        Mock::given(method("GET"))
+            .and(path_regex(r"^/_matrix/client/v3/rooms/[^/]+/state$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                sev(PROPOSAL, "@author:localhost", "@author:localhost", "$rev:localhost",
+                    json!({ "body": "Hello", "target": "!target:localhost" })),
+                sev(REVIEW, "$rev:localhost", "@other:localhost", "$mark:localhost",
+                    json!({ "status": "publishing", "revision": "$rev:localhost",
+                        "body": "Hello", "target": "!target:localhost",
+                        "reviewer": "@other:localhost", "author": "@author:localhost",
+                        "at": now_secs() })),
+            ])))
+            .mount(server.server())
+            .await;
+        let state_sent = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let captured = Arc::clone(&state_sent);
+        Mock::given(method("PUT"))
+            .and(path_regex(r".*/rooms/.*/state/org\.lightning_matrix\.announcement_review.*"))
+            .respond_with(move |request: &wiremock::Request| {
+                captured.lock().unwrap().push(request.body_json().unwrap());
+                ResponseTemplate::new(200).set_body_json(json!({ "event_id": "$mark2:localhost" }))
+            })
+            .mount(server.server())
+            .await;
+        let msg_sent = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let captured = Arc::clone(&msg_sent);
+        Mock::given(method("PUT"))
+            .and(path_regex(r".*/rooms/.*/send/m\.room\.message/.*"))
+            .respond_with(move |request: &wiremock::Request| {
+                captured.lock().unwrap().push(request.body_json().unwrap());
+                ResponseTemplate::new(200).set_body_json(json!({ "event_id": "$dup:localhost" }))
+            })
+            .mount(server.server())
+            .await;
+        let result = run(
+            &client,
+            space,
+            "publish",
+            &json!({ "id": "@author:localhost", "body": "Hello" }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, json!({ "published": true }));
+        let state_sent = state_sent.lock().unwrap();
+        assert_eq!(state_sent.len(), 1, "{state_sent:?}");
+        assert_eq!(state_sent[0]["status"], "published", "{state_sent:?}");
+        assert_eq!(state_sent[0]["event_id"], "$ann:localhost", "{state_sent:?}");
+        assert!(msg_sent.lock().unwrap().is_empty(), "announcement resent");
     }
 
     #[test]

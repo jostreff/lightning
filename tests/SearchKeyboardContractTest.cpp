@@ -32,6 +32,30 @@ private Q_SLOTS:
         QVERIFY(tail.contains(QStringLiteral("ListView.isCurrentItem")));
     }
 
+    void searchPanelResultsListIsFocusableAndEnterOpensTheCurrentRow()
+    {
+        const QString s = readAll(QStringLiteral(QML_DIR "/SearchPanel.qml"));
+        QVERIFY(!s.isEmpty());
+        QVERIFY(s.contains(QStringLiteral("Keys.onDownPressed")));
+        QVERIFY(s.contains(QStringLiteral(
+            "resultsList.forceActiveFocus(Qt.TabFocusReason)")));
+        QVERIFY(s.contains(QStringLiteral("function activateCurrent()")));
+        QVERIFY(s.contains(QStringLiteral(
+            "root.activateResult(resultsList.currentIndex)")));
+        const int list = s.indexOf(QStringLiteral("id: resultsList"));
+        QVERIFY(list > 0);
+        const QString tail = s.mid(list);
+        QVERIFY(tail.contains(QStringLiteral("activeFocusOnTab: true")));
+        QVERIFY(tail.contains(QStringLiteral("Keys.onReturnPressed")));
+        QVERIFY(tail.contains(QStringLiteral("Keys.onEnterPressed")));
+        QVERIFY(tail.contains(QStringLiteral("Qt.Key_PageDown")));
+        QVERIFY(tail.contains(QStringLiteral("Qt.Key_PageUp")));
+        QVERIFY(tail.contains(QStringLiteral("Qt.Key_Home")));
+        QVERIFY(tail.contains(QStringLiteral("Qt.Key_End")));
+        QVERIFY(tail.contains(QStringLiteral("ListView.isCurrentItem")));
+        QVERIFY(tail.contains(QStringLiteral("resultsList.activeFocus")));
+    }
+
     void aShortLocalQueryOffersAnExplicitServerOrLoadedMessagesPath()
     {
         const QString dialog =

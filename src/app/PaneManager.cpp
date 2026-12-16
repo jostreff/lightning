@@ -6,6 +6,7 @@
 
 #include <QCoreApplication>
 #include <QLoggingCategory>
+#include <QQuickWindow>
 #include <QSet>
 
 #include <algorithm>
@@ -19,6 +20,42 @@ PaneManager::PaneManager(QObject *parent)
 }
 
 PaneManager::~PaneManager() = default;
+
+void PaneManager::setRenderWindow(QQuickWindow *window)
+{
+    m_renderWindow = window;
+    for (Entry &entry : m_entries) {
+        if (entry.pane)
+            applyRenderWindow(entry.pane);
+    }
+}
+
+void PaneManager::applyRenderWindow(ConversationPane *pane)
+{
+    pane->timeline()->setReloadWindow(m_renderWindow);
+    pane->timeline()->setDeferReloads(m_renderWindow != nullptr);
+}
+
+void PaneManager::restoreWhenTimelineLoaded(Entry &entry)
+{
+    if (!entry.pane || !entry.pane->pagination())
+        return;
+    const QString roomId = entry.pane->roomId();
+    const int mode = m_returnMode ? m_returnMode() : 0;
+    TimelineModel *timeline = entry.pane->timeline();
+    if (!timeline->pendingReload()) {
+        entry.pane->pagination()->restoreConversation(roomId, mode);
+        return;
+    }
+    ConversationPane *pane = entry.pane;
+    connect(timeline, &TimelineModel::deferredReloadApplied, this,
+            [pane, roomId, mode](const QString &loadedRoom) {
+                if (loadedRoom == roomId && pane->roomId() == roomId
+                    && pane->timeline()->roomId() == roomId)
+                    pane->pagination()->restoreConversation(roomId, mode);
+            },
+            Qt::SingleShotConnection);
+}
 
 void PaneManager::setPrimaryPane(ConversationPane *pane)
 {
@@ -186,7 +223,7 @@ QList<ConversationPane *> PaneManager::panes() const
 bool PaneManager::isPaneVisible(const QString &paneId) const
 {
     const int index = indexOfEntry(paneId);
-    return index >= 0 && m_entries.at(index).visible;
+    return index >= 0 && m_entries.at(index).visible && !m_settingsCovered;
 }
 
 bool PaneManager::isRendered(const QString &paneId) const
@@ -241,7 +278,7 @@ QStringList PaneManager::visibleRoomsAtLatest() const
 {
     QStringList out;
     for (const Entry &entry : m_entries) {
-        if (!entry.visible || !entry.atLatest || !entry.pane)
+        if (m_settingsCovered || !entry.visible || !entry.atLatest || !entry.pane)
             continue;
         const QString room = entry.pane->roomId();
         if (!room.isEmpty() && !out.contains(room))
@@ -263,7 +300,7 @@ void PaneManager::syncThread(Entry &entry)
     ThreadController *thread = entry.pane->thread();
     const RoomInfo info = m_client ? m_client->roomInfo(entry.pane->roomId())
                                    : RoomInfo{};
-    if (!thread || !entry.visible
+    if (!thread || !entry.visible || m_settingsCovered
         || entry.pane->availability() != ConversationPane::Available
         || info.id.isEmpty() || info.membership != RoomInfo::Joined) {
         if (thread && thread->active()) {
@@ -284,11 +321,12 @@ void PaneManager::syncThread(Entry &entry)
     entry.pane->advanceThreadComposerGeneration();
 }
 
-void PaneManager::hideEntry(Entry &entry)
+void PaneManager::hideEntry(Entry &entry, bool keepTimeline)
 {
     if (!entry.pane)
         return;
     entry.visible = false;
+    entry.retained = false;
     entry.pane->setVisible(false);
     if (entry.pane->readReceipts()) {
         if (entry.atLatest && !entry.pane->roomId().isEmpty())
@@ -300,6 +338,12 @@ void PaneManager::hideEntry(Entry &entry)
         entry.pane->thread()->close();
         entry.pane->advanceThreadComposerGeneration();
     }
+    if (keepTimeline) {
+        // Settings cover must not rehydrate the room on return.
+        entry.timelineHeld = true;
+        return;
+    }
+    entry.timelineHeld = false;
     entry.pane->timeline()->setRoomId(QString());
 }
 
@@ -309,13 +353,40 @@ void PaneManager::showEntry(Entry &entry)
         || entry.pane->availability() != ConversationPane::Available)
         return;
     entry.visible = true;
+    const bool held = (entry.retained || entry.timelineHeld)
+        && entry.pane->timeline()->roomId() == entry.pane->roomId();
+    entry.retained = false;
     entry.pane->timeline()->setRoomId(entry.pane->roomId());
+    entry.timelineHeld = true;
     entry.pane->setVisible(true);
     // Only the timeline's presentation gate can make it read-visible.
-    if (entry.pane->pagination()) {
-        const int mode = m_returnMode ? m_returnMode() : 0;
-        entry.pane->pagination()->restoreConversation(entry.pane->roomId(), mode);
+    if (!held)
+        restoreWhenTimelineLoaded(entry);
+}
+
+// Settings covers panes without unloading model, scroll or backend views.
+void PaneManager::coverEntry(Entry &entry)
+{
+    if (!entry.pane)
+        return;
+    entry.timelineHeld = true;
+    entry.pane->setVisible(false);
+    if (entry.pane->readReceipts()) {
+        if (entry.atLatest && !entry.pane->roomId().isEmpty())
+            entry.pane->pagination()->saveFollowingLatest(entry.pane->roomId());
+        entry.pane->readReceipts()->flushFullyReadMarker();
+        entry.pane->readReceipts()->setTimelineVisible(false);
     }
+    if (entry.pane->thread() && entry.pane->thread()->active()) {
+        entry.pane->thread()->close();
+        entry.pane->advanceThreadComposerGeneration();
+    }
+}
+
+void PaneManager::uncoverEntry(Entry &entry)
+{
+    if (entry.pane)
+        entry.pane->setVisible(true);
 }
 
 void PaneManager::attachPane(ConversationPane *pane)
@@ -323,6 +394,7 @@ void PaneManager::attachPane(ConversationPane *pane)
     if (!pane || m_attached.contains(pane))
         return;
     m_attached.insert(pane);
+    applyRenderWindow(pane);
     if (ThreadController *thread = pane->thread()) {
         connect(thread, &ThreadController::stateChanged, this,
                 [this, pane, thread] {
@@ -439,14 +511,50 @@ void PaneManager::rebuildVisibility()
         const bool wanted = m_mainScreenShown && entry.rendered && entry.pane
             && !entry.pane->roomId().isEmpty()
             && entry.pane->availability() == ConversationPane::Available;
+        const bool retainable = entry.rendered && entry.pane
+            && !entry.pane->roomId().isEmpty()
+            && entry.pane->availability() == ConversationPane::Available;
         if (wanted && !entry.visible)
             showEntry(entry);
-        else if (!wanted && entry.visible)
+        else if (entry.retained && !retainable)
             hideEntry(entry);
-        else if (!wanted && entry.pane && !entry.pane->roomId().isEmpty()) {
+        else if (!wanted && entry.visible) {
+            if (!m_mainScreenShown && entry.rendered && entry.pane
+                && !entry.pane->roomId().isEmpty()
+                && entry.pane->availability() == ConversationPane::Available) {
+                // Screen hidden only: presentation stops, timeline and
+                // backend view stay open until the main screen returns.
+                entry.visible = false;
+                entry.retained = true;
+                entry.timelineHeld = true;
+                entry.pane->setVisible(false);
+                if (entry.pane->readReceipts()) {
+                    entry.pane->readReceipts()->flushFullyReadMarker();
+                    entry.pane->readReceipts()->setTimelineVisible(false);
+                }
+                if (entry.pane->thread() && entry.pane->thread()->active()) {
+                    entry.pane->thread()->close();
+                    entry.pane->advanceThreadComposerGeneration();
+                }
+            } else
+                hideEntry(entry);
+        }
+        else if (!wanted && !entry.retained && entry.pane
+                 && !entry.pane->roomId().isEmpty()) {
             entry.pane->setVisible(false);
             entry.pane->readReceipts()->setTimelineVisible(false);
-            entry.pane->timeline()->setRoomId(QString());
+            if (!m_settingsCovered) {
+                entry.timelineHeld = false;
+                entry.pane->timeline()->setRoomId(QString());
+            } else {
+                entry.timelineHeld = true;
+            }
+        }
+        if (entry.visible && entry.pane) {
+            if (m_settingsCovered && entry.pane->isVisible())
+                coverEntry(entry);
+            else if (!m_settingsCovered && !entry.pane->isVisible())
+                uncoverEntry(entry);
         }
     }
     rebuildBackendViews();
@@ -461,7 +569,11 @@ void PaneManager::rebuildBackendViews()
     QHash<QString, int> desired;
     QString soleRoom;
     for (const Entry &entry : m_entries) {
-        if (!entry.visible || !entry.pane || entry.pane->roomId().isEmpty())
+        const bool open = entry.visible || entry.retained
+            || (m_settingsCovered && entry.timelineHeld
+                && entry.pane && entry.pane->timeline()
+                && entry.pane->timeline()->roomId() == entry.pane->roomId());
+        if (!open || !entry.pane || entry.pane->roomId().isEmpty())
             continue;
         ++desired[entry.pane->roomId()];
         soleRoom = entry.pane->roomId();
@@ -580,6 +692,7 @@ void PaneManager::applyWorkspace(const WorkspaceSet::Workspace &workspace)
         if (previous.contains(entry.pane)) {
             const Entry old = previous.value(entry.pane);
             entry.visible = old.visible;
+            entry.retained = old.retained;
             entry.rendered = old.rendered;
             entry.atLatest = old.atLatest;
             entry.hydrating = old.hydrating;
@@ -632,6 +745,131 @@ void PaneManager::applyWorkspace(const WorkspaceSet::Workspace &workspace)
     ConversationPane *oldFocusedPane = focusedPane();
     const QString oldFocus = m_focusedId;
     const QString oldFocusedRoom = focusedRoom();
+
+    // Closing a pane only removes rows; a reset would recreate every
+    // surviving pane's delegate.
+    bool pureRemoval = next.size() < m_entries.size()
+        && next.size() == records.size();
+    int adoptedIndex = -1;
+    if (pureRemoval) {
+        QSet<QString> nextIds;
+        for (const Entry &entry : std::as_const(next))
+            nextIds.insert(entry.id);
+        bool primaryRowRemoved = false;
+        for (const Entry &entry : std::as_const(m_entries)) {
+            if (entry.pane == m_primary && !nextIds.contains(entry.id))
+                primaryRowRemoved = true;
+        }
+        int cursor = 0;
+        for (int i = 0; i < next.size() && pureRemoval; ++i) {
+            const Entry &wanted = next.at(i);
+            const WorkspaceSet::PaneRecord &record = records.at(i);
+            const QString nextThread =
+                (!record.threadPanel && !record.thread.isEmpty())
+                    ? record.thread : QString();
+            bool found = false;
+            for (int j = cursor; j < m_entries.size(); ++j) {
+                const Entry &old = m_entries.at(j);
+                if (old.id != wanted.id)
+                    continue;
+                found = true;
+                cursor = j + 1;
+                if (old.pane == wanted.pane) {
+                    pureRemoval = wanted.pane
+                        && wanted.pane->paneId() == wanted.id
+                        && oldRooms.value(wanted.pane) == record.room
+                        && oldThreads.value(wanted.pane) == nextThread
+                        && previous.value(wanted.pane).threadRoot
+                            == record.thread
+                        && previous.value(wanted.pane).panelOwned
+                            == record.threadPanel;
+                } else if (wanted.pane == m_primary && primaryRowRemoved
+                           && adoptedIndex < 0) {
+                    // Closing the primary's own row: it adopts this row.
+                    adoptedIndex = i;
+                } else {
+                    pureRemoval = false;
+                }
+                break;
+            }
+            pureRemoval = pureRemoval && found;
+        }
+    }
+    if (pureRemoval) {
+        QSet<QString> keptIds;
+        for (const Entry &entry : std::as_const(next))
+            keptIds.insert(entry.id);
+        for (int row = int(m_entries.size()) - 1; row >= 0; --row) {
+            if (keptIds.contains(m_entries.at(row).id))
+                continue;
+            beginRemoveRows({}, row, row);
+            m_entries.removeAt(row);
+            endRemoveRows();
+        }
+        for (int i = 0; i < m_entries.size(); ++i) {
+            if (i != adoptedIndex) {
+                m_entries[i].size = records.at(i).size;
+                continue;
+            }
+            m_entries[i] = next.at(i);
+            Entry &entry = m_entries[i];
+            ConversationPane *pane = entry.pane;
+            if (pane->paneId() != entry.id)
+                pane->setPaneId(entry.id);
+            const WorkspaceSet::PaneRecord &record = records.at(i);
+            const QString nextThread =
+                (!record.threadPanel && !record.thread.isEmpty())
+                    ? record.thread : QString();
+            if (oldRooms.value(pane, QString()) != record.room
+                || oldThreads.value(pane, QString()) != nextThread
+                || previous.value(pane).threadRoot != record.thread) {
+                entry.atLatest = false;
+                entry.hydrating = false;
+                entry.threadFailed = false;
+            }
+            if (oldRooms.value(pane) != record.room)
+                entry.membershipLoss.clear();
+            pane->setTarget(record.room, nextThread);
+            if (!entry.visible && !entry.retained) {
+                pane->timeline()->setRoomId(QString());
+            } else if (entry.visible) {
+                const bool changed =
+                    oldRooms.value(pane, QString()) != record.room
+                    || oldThreads.value(pane, QString())
+                        != pane->threadRootId();
+                if (changed) {
+                    if (pane->roomId().isEmpty()) {
+                        hideEntry(entry);
+                    } else {
+                        pane->timeline()->setRoomId(pane->roomId());
+                        syncThread(entry);
+                        if (pane->pagination()) {
+                            const int mode = m_returnMode ? m_returnMode() : 0;
+                            pane->pagination()->restoreConversation(
+                                pane->roomId(), mode);
+                        }
+                    }
+                }
+            }
+            evaluateAvailability(entry);
+        }
+        m_focusedId = indexOfEntry(workspace.focus) >= 0
+            ? workspace.focus : m_entries.first().id;
+        Q_EMIT dataChanged(index(0, 0), index(int(m_entries.size()) - 1, 0),
+                           { PaneRole, SizeRole, FocusedRole });
+        for (ConversationPane *pane : std::as_const(leftovers)) {
+            m_attached.remove(pane);
+            pane->deleteLater();
+        }
+        Q_EMIT countChanged();
+        m_suppressRefresh = false;
+        refreshAvailability();
+        if (oldFocusedPane != focusedPane() || oldFocus != m_focusedId
+            || oldFocusedRoom != focusedRoom())
+            Q_EMIT focusedPaneChanged();
+        return;
+    }
+
     beginResetModel();
     m_entries = next;
     for (int i = 0; i < m_entries.size(); ++i) {
@@ -653,9 +891,10 @@ void PaneManager::applyWorkspace(const WorkspaceSet::Workspace &workspace)
         if (oldRooms.value(entry.pane) != record.room)
             entry.membershipLoss.clear();
         entry.pane->setTarget(record.room, nextThread);
-        if (!entry.visible) {
+        if (!entry.visible && !entry.retained) {
+            entry.timelineHeld = false;
             entry.pane->timeline()->setRoomId(QString());
-        } else {
+        } else if (entry.visible) {
             const bool changed =
                 oldRooms.value(entry.pane, QString()) != record.room
                 || oldThreads.value(entry.pane, QString())
@@ -664,13 +903,10 @@ void PaneManager::applyWorkspace(const WorkspaceSet::Workspace &workspace)
                 if (entry.pane->roomId().isEmpty()) {
                     hideEntry(entry);
                 } else {
+                    entry.timelineHeld = true;
                     entry.pane->timeline()->setRoomId(entry.pane->roomId());
                     syncThread(entry);
-                    if (entry.pane->pagination()) {
-                        const int mode = m_returnMode ? m_returnMode() : 0;
-                        entry.pane->pagination()->restoreConversation(
-                            entry.pane->roomId(), mode);
-                    }
+                    restoreWhenTimelineLoaded(entry);
                 }
             }
         }
@@ -808,11 +1044,12 @@ void PaneManager::setRenderedPanes(const QStringList &paneIds)
                            { RenderedRole });
 }
 
-void PaneManager::setMainScreenShown(bool shown)
+void PaneManager::setScreenVisibility(bool mainShown, bool settingsCovered)
 {
-    if (m_mainScreenShown == shown)
+    if (m_mainScreenShown == mainShown && m_settingsCovered == settingsCovered)
         return;
-    m_mainScreenShown = shown;
+    m_mainScreenShown = mainShown;
+    m_settingsCovered = settingsCovered;
     refreshAvailability();
 }
 
@@ -946,6 +1183,7 @@ QString PaneManager::paneLimitReason() const
 void PaneManager::clearForAccountSwitch()
 {
     m_offlineCachedRooms.clear();
+    m_settingsCovered = false;
     m_suppressRefresh = true;
     ConversationPane *oldFocused = focusedPane();
     for (Entry &entry : m_entries) {
@@ -956,8 +1194,8 @@ void PaneManager::clearForAccountSwitch()
     }
     releaseAllViews();
     for (Entry &entry : m_entries) {
-        if (entry.pane && entry.pane->thread() && entry.pane->thread()->active())
-            entry.pane->thread()->close();
+        if (entry.pane && entry.pane->thread())
+            entry.pane->thread()->closeNow();
         if (entry.pane) {
             entry.pane->advanceComposerGeneration();
             entry.pane->advanceThreadComposerGeneration();

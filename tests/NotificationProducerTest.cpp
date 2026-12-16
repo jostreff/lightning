@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
+#include <QSignalSpy>
 #include <QtTest>
 
 #include <algorithm>
@@ -247,8 +248,110 @@ private slots:
         client.handleRustEventForTest(envelope(
             QStringLiteral("timeline_event"),
             message(QStringLiteral("$plain"), QStringLiteral("plain"))));
+        QCOMPARE(sink.appended.size(), 1);
+        QCOMPARE(sink.appended.first().eventId, QStringLiteral("$plain"));
         QCOMPARE(sink.observed.size(), 1);
+        int plainRows = 0;
+        for (const auto &row : client.timeline(kRoom)) {
+            if (row.eventId == QStringLiteral("$plain"))
+                ++plainRows;
+        }
+        QCOMPARE(plainRows, 1);
+#endif
+    }
+
+    void aSyncedPeerMessageAndItsTimelineDiffReachTheMirrorExactlyOnce()
+    {
+#ifndef ENABLE_RUST_SDK_BACKEND
+        QSKIP("needs the Rust backend");
+#else
+        Sink sink;
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        watch(client, sink);
+        listRoom(client, 0);
+        openRoom(client, QJsonArray{ item(QStringLiteral("i0"),
+                                          QStringLiteral("$seed"),
+                                          QStringLiteral("seed")) });
+
+        client.handleRustEventForTest(envelope(
+            QStringLiteral("timeline_event"),
+            message(QStringLiteral("$peer"), QStringLiteral("from bob"))));
+        QCOMPARE(sink.appended.size(), 1);
+        QCOMPARE(sink.appended.first().eventId, QStringLiteral("$peer"));
+
+        const auto peerRows = [&client]() {
+            int n = 0;
+            for (const auto &row : client.timeline(kRoom)) {
+                if (row.eventId == QStringLiteral("$peer"))
+                    ++n;
+            }
+            return n;
+        };
+        QCOMPARE(peerRows(), 1);
+
+        client.handleRustEventForTest(diff(
+            QStringLiteral("push_back"), -1,
+            item(QStringLiteral("i1"), QStringLiteral("$peer"),
+                 QStringLiteral("from bob"))));
+        QCOMPARE(sink.appended.size(), 1);
+        QCOMPARE(peerRows(), 1);
+#endif
+    }
+
+    void aPeerBeforeTheReadMarkerIsInsertedAndObservedOnce()
+    {
+#ifndef ENABLE_RUST_SDK_BACKEND
+        QSKIP("needs the Rust backend");
+#else
+        Sink sink;
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        watch(client, sink);
+        listRoom(client, 0);
+        QJsonObject marker;
+        marker.insert(QStringLiteral("item_id"), QStringLiteral("read1"));
+        marker.insert(QStringLiteral("kind"), QStringLiteral("read_marker"));
+        openRoom(client, QJsonArray{ item(QStringLiteral("i0"),
+                                          QStringLiteral("$seed"),
+                                          QStringLiteral("seed")),
+                                     marker });
+
+        const auto rowsOf = [&client](const QString &id) {
+            int n = 0;
+            for (const auto &row : client.timeline(kRoom)) {
+                if (row.eventId == id)
+                    ++n;
+            }
+            return n;
+        };
+
+        client.handleRustEventForTest(envelope(
+            QStringLiteral("timeline_event"),
+            message(QStringLiteral("$peer"), QStringLiteral("from bob"))));
         QVERIFY(sink.appended.isEmpty());
+        QCOMPARE(sink.insertedAt.size(), 1);
+        QCOMPARE(sink.insertedAt.first().second.eventId, QStringLiteral("$peer"));
+        QCOMPARE(sink.observed.size(), 1);
+        QCOMPARE(sink.observed.first().eventId, QStringLiteral("$peer"));
+        QCOMPARE(rowsOf(QStringLiteral("$peer")), 1);
+        QCOMPARE(client.timeline(kRoom).size(), 3);
+        QCOMPARE(client.timeline(kRoom).at(1).eventId, QStringLiteral("$peer"));
+        QVERIFY(client.timeline(kRoom).at(2).isVirtual());
+
+        sink.observed.clear();
+        sink.insertedAt.clear();
+        client.closeRoomTimeline();
+        client.handleRustEventForTest(envelope(
+            QStringLiteral("timeline_event"),
+            message(QStringLiteral("$peer2"), QStringLiteral("from bob again"))));
+        QVERIFY(sink.appended.isEmpty());
+        QCOMPARE(sink.insertedAt.size(), 1);
+        QCOMPARE(sink.insertedAt.first().second.eventId, QStringLiteral("$peer2"));
+        QCOMPARE(sink.observed.size(), 1);
+        QCOMPARE(sink.observed.first().eventId, QStringLiteral("$peer2"));
+        QCOMPARE(rowsOf(QStringLiteral("$peer2")), 1);
+        QCOMPARE(rowsOf(QStringLiteral("$peer")), 1);
 #endif
     }
 
@@ -1130,6 +1233,104 @@ private slots:
 
         listRoom(client, 2);
         QTRY_COMPARE_WITH_TIMEOUT(sink.highlightGaps.size(), 2, 5000);
+#endif
+    }
+
+    void roomPollsPokeFiresOnlyForNewEndedOrRedactedPolls()
+    {
+#ifndef ENABLE_RUST_SDK_BACKEND
+        QSKIP("needs the Rust backend");
+#else
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        listRoom(client, 0);
+        const auto poll = [](const QString &itemId, const QString &eventId) {
+            QJsonObject itemJson = item(itemId, eventId,
+                                        QStringLiteral("Favourite colour?"));
+            itemJson.insert(QStringLiteral("msgtype"), QStringLiteral("poll"));
+            itemJson.insert(QStringLiteral("poll_question"),
+                            QStringLiteral("Favourite colour?"));
+            itemJson.insert(QStringLiteral("poll_kind"),
+                            QStringLiteral("disclosed"));
+            itemJson.insert(QStringLiteral("poll_max_selections"), 1);
+            itemJson.insert(QStringLiteral("poll_total_voters"), 3);
+            itemJson.insert(QStringLiteral("poll_ended"), false);
+            QJsonArray answers;
+            QJsonObject a1;
+            a1.insert(QStringLiteral("id"), QStringLiteral("a1"));
+            a1.insert(QStringLiteral("text"), QStringLiteral("Blue"));
+            a1.insert(QStringLiteral("count"), 2);
+            a1.insert(QStringLiteral("by_me"), false);
+            answers.append(a1);
+            itemJson.insert(QStringLiteral("poll_answers"), answers);
+            return itemJson;
+        };
+        openRoom(client, QJsonArray{ poll(QStringLiteral("ip"),
+                                          QStringLiteral("$poll")) });
+
+        QSignalSpy pokes(&client, &MatrixClient::roomPollsChanged);
+
+        QJsonObject tally = poll(QStringLiteral("ip"),
+                                 QStringLiteral("$poll"));
+        tally.insert(QStringLiteral("poll_total_voters"), 4);
+        client.handleRustEventForTest(diff(QStringLiteral("set"), 0, tally));
+        QCOMPARE(pokes.size(), 0);
+
+        client.handleRustEventForTest(diff(
+            QStringLiteral("push_back"), -1,
+            poll(QStringLiteral("ip2"), QStringLiteral("$poll2"))));
+        QCOMPARE(pokes.size(), 1);
+        QCOMPARE(pokes.last().at(0).toString(), kRoom);
+
+        QJsonObject ended = tally;
+        ended.insert(QStringLiteral("poll_ended"), true);
+        client.handleRustEventForTest(diff(QStringLiteral("set"), 0, ended));
+        QCOMPARE(pokes.size(), 2);
+        QCOMPARE(pokes.last().at(0).toString(), kRoom);
+
+        QJsonObject redacted = poll(QStringLiteral("ip2"),
+                                    QStringLiteral("$poll2"));
+        for (const QString &key : { QStringLiteral("poll_question"),
+                                    QStringLiteral("poll_kind"),
+                                    QStringLiteral("poll_max_selections"),
+                                    QStringLiteral("poll_total_voters"),
+                                    QStringLiteral("poll_ended"),
+                                    QStringLiteral("poll_answers") })
+            redacted.remove(key);
+        redacted.insert(QStringLiteral("msgtype"),
+                        QStringLiteral("redacted"));
+        redacted.insert(QStringLiteral("redacted"), true);
+        redacted.insert(QStringLiteral("body"), QStringLiteral(""));
+        client.handleRustEventForTest(
+            diff(QStringLiteral("set"), 1, redacted));
+        QCOMPARE(pokes.size(), 3);
+        QCOMPARE(pokes.last().at(0).toString(), kRoom);
+
+        const auto hidden = [](const QString &itemId, const QString &eventId,
+                               const QString &target) {
+            QJsonObject hiddenItem = item(itemId, eventId, QString());
+            hiddenItem.insert(QStringLiteral("msgtype"),
+                              QStringLiteral("state"));
+            hiddenItem.insert(QStringLiteral("state_kind"),
+                              QStringLiteral("hidden_event"));
+            hiddenItem.insert(QStringLiteral("state_sentence"),
+                              QStringLiteral("unsupported_event"));
+            hiddenItem.insert(QStringLiteral("state_target"), target);
+            hiddenItem.insert(QStringLiteral("poll_relation"), true);
+            return hiddenItem;
+        };
+        client.handleRustEventForTest(diff(
+            QStringLiteral("push_back"), -1,
+            hidden(QStringLiteral("ie"), QStringLiteral("$end"),
+                   QStringLiteral("m.poll.end"))));
+        QCOMPARE(pokes.size(), 4);
+        QCOMPARE(pokes.last().at(0).toString(), kRoom);
+
+        client.handleRustEventForTest(diff(
+            QStringLiteral("push_back"), -1,
+            hidden(QStringLiteral("ir"), QStringLiteral("$resp"),
+                   QStringLiteral("m.poll.response"))));
+        QCOMPARE(pokes.size(), 4);
 #endif
     }
 };

@@ -207,6 +207,30 @@ private Q_SLOTS:
         QCOMPARE(rig.client.receiptEvents.size(), 0);
     }
 
+    // Contract coverage for the coordinator path only: while the timeline is
+    // narrowed (not visible), an incoming thread reply sends no room receipt.
+    void narrowedTimelineWithIncomingReplySendsNoReceipt()
+    {
+        Rig rig;
+        rig.client.timelines[kRoomA] = { makeEvent(kRoomA, QStringLiteral("$1"), 1000) };
+        rig.model.setRoomId(kRoomA);
+        rig.makeEligible();
+        QTRY_COMPARE(rig.client.receiptEvents.size(), 1);
+        rig.accept(kRoomA, QStringLiteral("$1"));
+
+        rig.coordinator.setTimelineVisible(false);
+        TimelineEvent reply = makeEvent(kRoomA, QStringLiteral("$2"), 2000);
+        reply.threadRootId = QStringLiteral("$1");
+        rig.client.appendEvent(reply);
+        QTest::qWait(40);
+        QCOMPARE(rig.client.receiptEvents.size(), 1);
+        QCOMPARE(rig.client.receiptEvents.last(), QStringLiteral("$1"));
+
+        rig.coordinator.setTimelineVisible(true);
+        QTRY_COMPARE(rig.client.receiptEvents.size(), 2);
+        QCOMPARE(rig.client.receiptEvents.last(), QStringLiteral("$2"));
+    }
+
     void noReceiptWhileScrolledAway()
     {
         Rig rig;

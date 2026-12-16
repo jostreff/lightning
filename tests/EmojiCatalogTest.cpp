@@ -267,6 +267,32 @@ private Q_SLOTS:
             QStringLiteral("no-such-emoji-query-4b11"), 12).isEmpty());
     }
 
+    // Measurement smoke bound only; red-on-old proof lives in the structural mention/paste cases.
+    void completionsForPrefixStaysCheap()
+    {
+        SettingsManager settings;
+        EmojiCatalog catalog(&settings);
+        const QStringList prefixes = {
+            QStringLiteral("s"), QStringLiteral("sm"), QStringLiteral("smi"),
+            QStringLiteral("smil"), QStringLiteral("smile"),
+            QStringLiteral("th"), QStringLiteral("thu"), QStringLiteral("flag"),
+            QStringLiteral("party"), QStringLiteral("zz"),
+        };
+        QElapsedTimer timer;
+        timer.start();
+        int total = 0;
+        for (int round = 0; round < 5; ++round) {
+            for (const QString &prefix : prefixes)
+                total += catalog.completionsForPrefix(prefix, 12).size();
+        }
+        const qint64 elapsed = timer.elapsed();
+        qInfo() << "emoji completions ms=" << elapsed << "calls=50";
+        QVERIFY(total > 0);
+        QVERIFY2(elapsed < 1000,
+                 qPrintable(QStringLiteral("%1 ms for 50 completion scans")
+                                .arg(elapsed)));
+    }
+
     void recentPersistenceAndBound()
     {
         SettingsManager settings;

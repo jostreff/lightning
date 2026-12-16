@@ -441,8 +441,10 @@ Popup {
                     root.activityFeed.entryFor(card.modelData)
                 liveState: card.activity.liveState
                 mentionCount: card.activity.mentionCount
+                unreadRooms: card.activity.unreadRooms
                 mentionsLowerBound: card.activity.mentionsLowerBound
                 activityDot: card.activity.hasUnread
+                retainedUnreadRooms: card.activity.retainedUnreadRooms
                 retainedMentionCount: card.activity.retainedMentionCount
                 retainedHasUnread: card.activity.retainedHasUnread
                 retainedMentionsLowerBound: card.activity.retainedMentionsLowerBound
@@ -906,7 +908,7 @@ Popup {
         }
         parent: Overlay.overlay
         anchors.centerIn: parent
-        width: Math.max(240, Math.min(420, parent ? parent.width - 32 : 420))
+        width: Math.max(AppTheme.scaled(240), Math.min(AppTheme.scaled(420), parent ? parent.width - 32 : AppTheme.scaled(420)))
         modal: true
         Overlay.modal: Rectangle { color: AppTheme.modalScrim }
         title: qsTr("Sign out?")
@@ -959,6 +961,7 @@ Popup {
                 objectName: "signOutAccountName"
                 visible: signOutConfirm.targetUserId.length > 0
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 textFormat: Text.PlainText
                 text: signOutConfirm.targetDisplayName.length > 0
                       && signOutConfirm.targetDisplayName !== signOutConfirm.targetUserId
@@ -971,6 +974,7 @@ Popup {
             }
             Label {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 text: qsTr("You will be signed out of this session. "
                            + "Lightning's local data for this account is "
                            + "removed from this computer; your messages stay "
@@ -986,6 +990,7 @@ Popup {
                 readonly property int unsaved: app.backdrops
                                                ? app.backdrops.syncUnsaved : 0
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 visible: unsaved > 0
                 textFormat: Text.PlainText
                 text: qsTr("%n of your chat backgrounds is not saved on your "
@@ -1001,6 +1006,7 @@ Popup {
                 readonly property int owed: app.backdrops
                                             ? app.backdrops.syncOwedRemovals : 0
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 visible: owed > 0
                 textFormat: Text.PlainText
                 text: qsTr("%n chat background you removed is still on your "
@@ -1015,6 +1021,7 @@ Popup {
                 objectName: "signOutKeyWarning"
                 readonly property string level: signOutConfirm.keyRisk.level
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 visible: level !== "ok"
                 textFormat: Text.PlainText
                 text: {
@@ -1055,9 +1062,13 @@ Popup {
             }
             RowLayout {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 Item { Layout.fillWidth: true }
                 AppButton {
                     storm: true
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.maximumWidth: implicitWidth
                     text: qsTr("Cancel")
                     focus: true
                     onClicked: signOutConfirm.close()
@@ -1065,6 +1076,9 @@ Popup {
                 AppButton {
                     objectName: "signOutSetUpRecovery"
                     storm: true
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.maximumWidth: implicitWidth
                     visible: signOutConfirm.keyRisk.level === "no_backup"
                              || signOutConfirm.keyRisk.level === "no_recovery"
                     text: qsTr("Set up recovery")
@@ -1076,6 +1090,9 @@ Popup {
                 AppButton {
                     objectName: "signOutConfirmButton"
                     storm: true
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.maximumWidth: implicitWidth
                     kind: "danger"
                     text: signOutConfirm.keyRisk.warns && signOutConfirm.keyRisk.level !== "checking"
                           ? qsTr("Sign out anyway") : qsTr("Sign out")

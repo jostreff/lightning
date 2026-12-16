@@ -13,6 +13,9 @@ QtObject {
         const a = feed.activity && uid ? feed.activity[uid] : undefined
         return {
             mentionCount: a && a.mentionCount > 0 ? a.mentionCount : 0,
+            unreadRooms: a && a.unreadRooms > 0 ? a.unreadRooms : 0,
+            retainedUnreadRooms: a && a.retainedUnreadRooms > 0
+                                 ? a.retainedUnreadRooms : 0,
             hasUnread: !!(a && a.hasUnread === true),
             mentionsLowerBound: !!(a && a.mentionsLowerBound === true),
             retainedMentionCount: a && a.retainedMentionCount > 0

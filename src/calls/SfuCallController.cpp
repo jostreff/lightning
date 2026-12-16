@@ -432,7 +432,7 @@ SfuCallController::SfuCallController(QObject *parent) : QObject(parent)
     m_useKeyTimer.setTimerType(Qt::PreciseTimer);
     m_useKeyTimer.setInterval(kUseKeyDelayMs);
     connect(&m_useKeyTimer, &QTimer::timeout, this,
-            &SfuCallController::adoptNewestKey);
+            &SfuCallController::onUseKeyDelayExpired);
     m_keySwitchFallbackTimer.setSingleShot(true);
     m_keySwitchFallbackTimer.setTimerType(Qt::PreciseTimer);
     m_keySwitchFallbackTimer.setInterval(kKeySwitchFallbackMs);
@@ -2072,7 +2072,10 @@ void SfuCallController::resetKeyLane()
     m_adoptedKeyIndex = -1;
     m_keyRecipients.clear();
     m_keyHolders.clear();
+    m_answeredKeyRecipients.clear();
     m_adoptedKeyRecipients.clear();
+    m_keySwitchConfirming = false;
+    m_keySwitchConfirmed = false;
     m_deliveredKeyIndex = -1;
     m_keySendOps.clear();
     m_keyResendBackoff.clear();
@@ -2545,6 +2548,7 @@ void SfuCallController::onMembershipPublished(quint64 opId, bool ok,
 void SfuCallController::clearSubscriberEngines()
 {
     m_subscriberParticipants.clear();
+    m_subscriberResumeSnapshotPending.clear();
     m_connectionOwnIdentity.clear();
 #ifdef HAVE_LIGHTNING_WEBRTC
     const auto engines = m_subscriberEngines;
@@ -2601,7 +2605,38 @@ void SfuCallController::updateSubscriberParticipants(
     QVariantList previous;
     for (const QVariantMap &row : m_subscriberParticipants.value(id))
         previous.append(row);
-    retireRemovedCaptionTracks(id, previous, rows, replace);
+    const QString expectedOwn = m_client
+        ? m_client->currentUserId() + QLatin1Char(':')
+            + m_client->currentDeviceId() : QString();
+    const auto ownIdentity = [this, id, &expectedOwn](const QString &identity) {
+        return !identity.isEmpty()
+            && (identity == m_connectionOwnIdentity.value(id)
+                || identity == m_ownIdentity || identity == expectedOwn);
+    };
+    QSet<QString> present;
+    bool confirmedSnapshot = replace;
+    for (const QVariant &value : rows) {
+        const QString identity =
+            value.toMap().value(QStringLiteral("identity")).toString();
+        if (!identity.isEmpty())
+            present.insert(identity);
+        if (!confirmedSnapshot
+            && m_subscriberResumeSnapshotPending.contains(id)
+            && ownIdentity(identity))
+            confirmedSnapshot = true;
+    }
+    retireRemovedCaptionTracks(id, previous, rows, confirmedSnapshot);
+    if (confirmedSnapshot) {
+        m_subscriberResumeSnapshotPending.remove(id);
+        // The resume snapshot lists everyone on this connection, us included.
+        for (auto it = m_subscriberParticipants[id].begin();
+             it != m_subscriberParticipants[id].end();) {
+            if (present.contains(it.key()))
+                ++it;
+            else
+                it = m_subscriberParticipants[id].erase(it);
+        }
+    }
     if (replace)
         m_subscriberParticipants.remove(id);
     auto &known = m_subscriberParticipants[id];
@@ -2609,9 +2644,6 @@ void SfuCallController::updateSubscriberParticipants(
     for (const QVariant &value : rows) {
         QVariantMap row = value.toMap();
         const QString identity = row.value(QStringLiteral("identity")).toString();
-        const QString expectedOwn = m_client
-            ? m_client->currentUserId() + QLatin1Char(':')
-                + m_client->currentDeviceId() : QString();
         if (identity.isEmpty() || identity == m_connectionOwnIdentity.value(id)
             || identity == m_ownIdentity || identity == expectedOwn)
             continue;
@@ -2742,21 +2774,27 @@ void SfuCallController::onSfuConnectionEvent(const QVariantMap &event)
         learnSfuGeneration(generation);
     if (generation != m_sfuGeneration || id == 0)
         return;
-#ifdef HAVE_LIGHTNING_WEBRTC
-    auto *engine = m_subscriberEngines.value(id).data();
-    if (!engine)
-        return;
     const QString type = event.value(QStringLiteral("type")).toString();
     if (type == QLatin1String("sfu_state")) {
         const QString state = event.value(QStringLiteral("state")).toString();
+        if (state == QLatin1String("resumed")) {
+            onSubscriberSignalResumed(id);
+            return;
+        }
+#ifdef HAVE_LIGHTNING_WEBRTC
         if (state == QLatin1String("failed")
             || state == QLatin1String("reconnecting")
             || state == QLatin1String("closed")
             || state == QLatin1String("ended")) {
             onSfuState(state, event.value(QStringLiteral("category")).toString());
         }
+#endif
         return;
     }
+#ifdef HAVE_LIGHTNING_WEBRTC
+    auto *engine = m_subscriberEngines.value(id).data();
+    if (!engine)
+        return;
     if (type == QLatin1String("sfu_joined")) {
         engine->start();
         engine->setOutputMuted(m_deafened);
@@ -3195,6 +3233,15 @@ void SfuCallController::onSignalResumed()
         && !m_iceDisconnectedTimer.isActive()) {
         m_iceDisconnectedTimer.start();
     }
+}
+
+void SfuCallController::onSubscriberSignalResumed(int id)
+{
+    m_subscriberResumeSnapshotPending.insert(id);
+#ifdef HAVE_LIGHTNING_WEBRTC
+    if (auto *engine = m_subscriberEngines.value(id).data())
+        engine->renegotiateAfterResume();
+#endif
 }
 
 void SfuCallController::onEngineTransportState(int target,
@@ -5512,7 +5559,9 @@ void SfuCallController::distributeKeyIfNeeded()
             needKey.append(t);
             continue;
         }
-        if (m_keyHolders.contains(device))
+        const auto holder = m_keyHolders.constFind(device);
+        if (holder != m_keyHolders.cend()
+            && holder.value() == keyTargetSession(t))
             continue;
         const auto backoff = m_keyResendBackoff.constFind(device);
         if (backoff != m_keyResendBackoff.cend()
@@ -5579,6 +5628,9 @@ void SfuCallController::rotateMediaKey(const QList<KeyTarget> &targets,
     m_newestKey.serial = ++m_keySerialCounter;
     m_keyRecipients.clear();
     m_keyHolders.clear();
+    m_answeredKeyRecipients.clear();
+    m_keySwitchConfirming = false;
+    m_keySwitchConfirmed = false;
 
     const int sfuPeers = sfuPeerCount();
     qCInfo(lcSfuCall) << "media key distributed index=" << m_newestKey.index
@@ -5610,17 +5662,17 @@ void SfuCallController::rotateMediaKey(const QList<KeyTarget> &targets,
                       << "stillUsing=" << m_adoptedKeyIndex;
 }
 
-void SfuCallController::sendNewestKeyTo(const QList<KeyTarget> &targets)
+bool SfuCallController::sendNewestKeyTo(const QList<KeyTarget> &targets)
 {
     if (targets.isEmpty() || m_newestKey.serial == 0 || !m_client)
-        return;
+        return false;
     const quint64 op = m_client->rtcSendMediaKey(
         m_roomId, QString::fromLatin1(m_newestKey.raw.toBase64()),
         m_newestKey.index, mediaKeyTargetsJson(targets));
     if (op == 0) {
         qCWarning(lcSfuCall) << "media key send was not dispatched index="
                              << m_newestKey.index;
-        return;
+        return false;
     }
     const bool inUse = m_newestKey.serial == m_adoptedKeySerial;
     KeySend send;
@@ -5630,16 +5682,15 @@ void SfuCallController::sendNewestKeyTo(const QList<KeyTarget> &targets)
         const QString instance = keyTargetSession(t);
         send.devices.append(device);
         send.instances.insert(device, instance);
-        if (m_adoptedKeyRecipients.contains(device))
-            send.keyInUseHolders.append(device);
         m_keyRecipients.insert(device, instance);
         m_keyHolders.insert(device, instance);
         if (inUse)
-            m_adoptedKeyRecipients.insert(device);
+            m_adoptedKeyRecipients.insert(device, instance);
     }
     m_keySendOps.insert(op, send);
     if (!inUse && !keySwitchPending())
         m_keySwitchFallbackTimer.start();
+    return true;
 }
 
 void SfuCallController::onMediaKeySent(quint64 op, bool ok,
@@ -5698,18 +5749,18 @@ void SfuCallController::onMediaKeySent(quint64 op, bool ok,
             return;
         // No per-device record: the delivered count is the only evidence.
         bool currentDelivery = send.devices.isEmpty();
-        bool reachesKeyInUse = false;
         for (const QString &device : send.devices) {
             if (missed.contains(device) || !currentInstance(device))
                 continue;
             currentDelivery = true;
-            if (send.keyInUseHolders.contains(device))
-                reachesKeyInUse = true;
+            if (send.serial == m_newestKey.serial)
+                m_answeredKeyRecipients.insert(
+                    device, send.instances.value(device));
         }
         if (!currentDelivery)
             return;
         m_deliveredKeyIndex = keyIndex;
-        startUseKeyDelay(send.serial, reachesKeyInUse);
+        startUseKeyDelay(send.serial);
         return;
     }
     qCWarning(lcSfuCall) << "media key NOT sent index=" << keyIndex
@@ -5730,28 +5781,64 @@ void SfuCallController::onMediaKeySent(quint64 op, bool ok,
     }
 }
 
-void SfuCallController::startUseKeyDelay(quint64 serial, bool reachesKeyInUse)
+bool SfuCallController::allPresentTargetsAnswered() const
+{
+    for (const KeyTarget &t : mediaKeyTargets()) {
+        const auto answered =
+            m_answeredKeyRecipients.constFind(keyTargetDevice(t));
+        if (answered == m_answeredKeyRecipients.cend()
+            || answered.value() != keyTargetSession(t))
+            return false;
+    }
+    return true;
+}
+
+void SfuCallController::startUseKeyDelay(quint64 serial)
 {
     if (serial == 0 || serial != m_newestKey.serial
-        || m_newestKey.serial == m_adoptedKeySerial
-        || m_useKeyTimer.isActive()) {
+        || m_newestKey.serial == m_adoptedKeySerial) {
         return;
     }
-    if (!reachesKeyInUse) {
-        for (const KeyTarget &t : mediaKeyTargets()) {
-            if (m_adoptedKeyRecipients.contains(keyTargetDevice(t)))
-                return;
-        }
+    if (m_useKeyTimer.isActive()) {
+        m_keySwitchConfirmed = false;
+        return;
     }
+    if (!allPresentTargetsAnswered())
+        return;
+    m_keySwitchConfirmed = m_keySwitchConfirming;
     m_useKeyTimer.start();
     qCInfo(lcSfuCall) << "media key send answered; switching in"
                       << m_useKeyTimer.interval()
                       << "ms index=" << m_newestKey.index;
 }
 
+void SfuCallController::onUseKeyDelayExpired()
+{
+    if (!keyLaneReady() || m_newestKey.serial == 0
+        || m_newestKey.serial == m_adoptedKeySerial) {
+        return;
+    }
+    if (m_keySwitchConfirmed && allPresentTargetsAnswered()) {
+        adoptNewestKey();
+        return;
+    }
+    m_keySwitchConfirmed = false;
+    // An answer is acceptance, not delivery: resend before switching.
+    const QList<KeyTarget> targets = mediaKeyTargets();
+    if (targets.isEmpty()) {
+        adoptNewestKey();
+        return;
+    }
+    m_keySwitchConfirming = true;
+    m_answeredKeyRecipients.clear();
+    if (!sendNewestKeyTo(targets))
+        m_keySwitchConfirming = false;
+}
+
 bool SfuCallController::keySwitchPending() const
 {
-    return m_useKeyTimer.isActive() || m_keySwitchFallbackTimer.isActive();
+    return m_useKeyTimer.isActive() || m_keySwitchFallbackTimer.isActive()
+        || m_keySwitchConfirming;
 }
 
 void SfuCallController::adoptNewestKey()
@@ -5781,6 +5868,9 @@ void SfuCallController::adoptNewestKey()
             << "addressable.";
         m_useKeyTimer.stop();
         m_keySwitchFallbackTimer.stop();
+        m_answeredKeyRecipients.clear();
+        m_keySwitchConfirming = false;
+        m_keySwitchConfirmed = false;
         return;
     }
     installNewestKey();
@@ -5796,7 +5886,10 @@ void SfuCallController::installNewestKey()
     m_adoptedKeyIndex = m_newestKey.index;
     m_adoptedKeyRecipients.clear();
     for (auto it = m_keyRecipients.cbegin(); it != m_keyRecipients.cend(); ++it)
-        m_adoptedKeyRecipients.insert(it.key());
+        m_adoptedKeyRecipients.insert(it.key(), it.value());
+    m_answeredKeyRecipients.clear();
+    m_keySwitchConfirming = false;
+    m_keySwitchConfirmed = false;
 #ifdef HAVE_LIGHTNING_WEBRTC
     if (m_engine.isNull())
         return;
@@ -5815,7 +5908,10 @@ bool SfuCallController::someonePresentHoldsAdoptedKey(
     if (m_adoptedKeyRecipients.isEmpty())
         return false;
     for (const KeyTarget &t : targets) {
-        if (m_adoptedKeyRecipients.contains(keyTargetDevice(t)))
+        const auto adopted =
+            m_adoptedKeyRecipients.constFind(keyTargetDevice(t));
+        if (adopted != m_adoptedKeyRecipients.cend()
+            && adopted.value() == keyTargetSession(t))
             return true;
     }
     return sfuPeerCount() > targets.size();

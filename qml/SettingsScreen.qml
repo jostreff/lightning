@@ -78,13 +78,13 @@ Item {
     onVisibleChanged: {
         if (!visible) {
             root.forgetTransientBackupState()
-            root.keptSections = []
             root.anchorCache = ({})
             if (settingsSearchField)
                 settingsSearchField.text = ""
             if (root.nameColorPickerRef)
                 root.nameColorPickerRef.open = false
         } else {
+            root.scheduleSectionWarming()
             Qt.callLater(root.ensurePageFocus)
         }
     }
@@ -795,6 +795,13 @@ Item {
           breadcrumb: qsTr("Privacy & security · Media kept on this device"),
           anchor: "keepMediaOnDeviceCheck" },
 
+        { title: qsTr("Event cache retention"),
+          keywords: QT_TR_NOOP("event cache history disk storage retention "
+                         + "days cached messages clear vacuum"),
+          section: "privacy",
+          breadcrumb: qsTr("Privacy & security · Event cache"),
+          anchor: "eventCacheRetentionCombo" },
+
         { title: qsTr("Download folder"),
           keywords: QT_TR_NOOP("download downloads folder save saved files location "
                          + "directory where"),
@@ -1379,6 +1386,8 @@ Item {
               anchors: ["keepMediaOnDeviceCheck"] },
             { label: qsTr("Storage on this device"),
               anchors: ["storageDashboardPane"] },
+            { label: qsTr("Event cache"),
+              anchors: ["eventCacheRetentionCombo"] },
             { label: qsTr("Recovery center"),
               anchors: ["recoveryCenterSection"] },
             { label: qsTr("Encryption"),
@@ -1998,10 +2007,36 @@ Item {
         }
     }
 
-    property string section: "appearance"
+    property string section: "account"
     property var keptSections: []
     function sectionLive(key) {
         return root.section === key || root.keptSections.indexOf(key) >= 0
+    }
+    // Sections are built off the click path so a first switch only flips visibility.
+    property var warmQueue: []
+    function scheduleSectionWarming() {
+        var all = ["appearance", "privacy", "account", "sessions", "layout",
+                   "chat", "notifications", "sound", "shortcuts", "labs", "about"]
+        var queue = root.warmQueue.slice()
+        for (var i = 0; i < all.length; ++i) {
+            var key = all[i]
+            if (key !== root.section && root.keptSections.indexOf(key) < 0
+                    && queue.indexOf(key) < 0)
+                queue.push(key)
+        }
+        root.warmQueue = queue
+    }
+    Timer {
+        interval: 16
+        repeat: true
+        running: root.warmQueue.length > 0
+        onTriggered: {
+            var queue = root.warmQueue.slice()
+            var key = queue.shift()
+            root.warmQueue = queue
+            if (key && root.keptSections.indexOf(key) < 0)
+                root.keptSections = root.keptSections.concat([key])
+        }
     }
     property bool identityEditing: false
     property var nameColorPickerRef: null
@@ -2067,7 +2102,7 @@ Item {
         var requested = app.takeRequestedSettingsSection()
         if (requested.length > 0)
             section = mapLegacySection(requested)
-        root.setOutlineExpanded(root.section, true)
+        root.scheduleSectionWarming()
         if (app.takeSettingsSearchFocusRequested())
             root.focusSettingsSearch()
     }
@@ -3213,6 +3248,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("appearance")
+                        asynchronous: root.section !== "appearance"
                         visible: root.section === "appearance"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -4416,6 +4452,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("appearance")
+                        asynchronous: root.section !== "appearance"
                         visible: root.section === "appearance"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -4485,6 +4522,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("appearance")
+                        asynchronous: root.section !== "appearance"
                         visible: root.section === "appearance"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -4755,6 +4793,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("layout")
+                        asynchronous: root.section !== "layout"
                         visible: root.section === "layout"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -5436,6 +5475,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("chat")
+                        asynchronous: root.section !== "chat"
                         visible: root.section === "chat"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -6423,6 +6463,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("shortcuts")
+                        asynchronous: root.section !== "shortcuts"
                         visible: root.section === "shortcuts"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -6829,6 +6870,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("privacy")
+                        asynchronous: root.section !== "privacy"
                         visible: root.section === "privacy"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -8403,6 +8445,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("notifications")
+                        asynchronous: root.section !== "notifications"
                         visible: root.section === "notifications"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -8892,6 +8935,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("sound")
+                        asynchronous: root.section !== "sound"
                         visible: root.section === "sound"
                         sourceComponent: ColumnLayout {
                         NoiseSuppressionSelector {
@@ -9419,6 +9463,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("account")
+                        asynchronous: root.section !== "account"
                         visible: root.section === "account"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -10563,6 +10608,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("privacy")
+                        asynchronous: root.section !== "privacy"
                         visible: root.section === "privacy"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -10571,6 +10617,66 @@ Item {
                         StorageDashboardCard {
                             objectName: "storageDashboardSection"
                             Layout.fillWidth: true
+                        }
+
+                        SettingsCard {
+                            objectName: "eventCacheRetentionCard"
+                            ColumnLayout {
+                                width: parent.width
+                                spacing: AppTheme.spacing8
+                                Label {
+                                    text: qsTr("Event cache")
+                                    color: AppTheme.stormTextSecondary
+                                    font.pixelSize: AppTheme.settingsOptionSize
+                                    font.weight: AppTheme.weightStrong
+                                }
+                                AppComboBox {
+                                    storm: true
+                                    id: eventCacheRetentionCombo
+                                    objectName: "eventCacheRetentionCombo"
+                                    Layout.fillWidth: true
+                                    textRole: "label"
+                                    valueRole: "value"
+                                    Accessible.name: qsTr("Event cache retention")
+                                    Accessible.description: qsTr(
+                                        "How long cached room history is kept for rooms "
+                                        + "you have not opened")
+                                    model: [
+                                        { label: qsTr("7 days"), value: 7 },
+                                        { label: qsTr("30 days"), value: 30 },
+                                        { label: qsTr("90 days"), value: 90 },
+                                        { label: qsTr("180 days"), value: 180 },
+                                        { label: qsTr("365 days"), value: 365 },
+                                    ]
+                                    function syncFromSettings() {
+                                        syncToValue(app.settings.eventCacheRetentionDays)
+                                    }
+                                    Component.onCompleted: syncFromSettings()
+                                    Connections {
+                                        target: app.settings
+                                        function onEventCacheRetentionDaysChanged() {
+                                            eventCacheRetentionCombo.syncFromSettings()
+                                        }
+                                    }
+                                    onActivated: app.settings.eventCacheRetentionDays = currentValue
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    lineHeight: AppTheme.lineHeightBody
+                                    lineHeightMode: Text.ProportionalHeight
+                                    color: AppTheme.stormTextMuted
+                                    font.pixelSize: AppTheme.settingsHintSize
+                                    text: qsTr("After the first sync, cached history "
+                                               + "for rooms not opened for longer "
+                                               + "than this is removed from this "
+                                               + "device and the cache is compacted. "
+                                               + "A room open now, or with a thread "
+                                               + "panel open, is kept. Opening a room "
+                                               + "again fetches its history from the "
+                                               + "server.")
+                                }
+                            }
                         }
 
                         SettingsCard {
@@ -11396,6 +11502,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("sessions")
+                        asynchronous: root.section !== "sessions"
                         visible: root.section === "sessions"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -12461,6 +12568,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("privacy")
+                        asynchronous: root.section !== "privacy"
                         visible: root.section === "privacy"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -12793,6 +12901,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("labs")
+                        asynchronous: root.section !== "labs"
                         visible: root.section === "labs"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -13184,6 +13293,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("about")
+                        asynchronous: root.section !== "about"
                         visible: root.section === "about"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true

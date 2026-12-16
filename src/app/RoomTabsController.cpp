@@ -239,6 +239,15 @@ void RoomTabsController::activateTab(int index)
     emitActivation(index);
 }
 
+void RoomTabsController::moveTab(int from, int to)
+{
+    if (!m_enabled || !m_state.move(from, to))
+        return;
+    m_writeAllowed = true;
+    scheduleSave();
+    emitTabsChanged();
+}
+
 void RoomTabsController::closeTab(int index)
 {
     if (!m_enabled || index < 0 || index >= m_state.count())

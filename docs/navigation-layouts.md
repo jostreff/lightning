@@ -716,23 +716,24 @@ delegate. A timeline row is destroyed the moment it leaves the cache buffer, so 
 flag inside one is gone by the time the reader scrolls back;
 `aRebuiltRowComesBackHidden` pins that a freshly created row knows.
 
-**Persisted locally, per account**. There is no Matrix standard for it, so
-nothing goes to account data — a local preference, like a collapsed rail folder.
-`SettingsManager` stores the set under the active account's saved slug with no
-global fallback, so one account never inherits another's. It reloads at
-process start for the saved active account, on account switch or
-saved-account sign-in, and on credential sign-in — the login path sets the
-active account to the signed-in user before reloading, including when it
-replaces a live session. Sign-out drops the in-memory set and removes the
-saved account record, hidden list included, so signing back in starts empty.
-The forgotten-image risk that ruled out the first session-only version is
-answered in Settings (Privacy & security shows this account's hidden count,
-the per-key list with an individual Show per key, and Show all). The set is
-bounded at 4096 keys; at the cap a new hide is refused until one is shown.
+**Session-only, per account within the process**. There is no Matrix standard
+for it, so nothing goes to account data — a local preference, like a collapsed
+rail folder. `SettingsManager` stores the set under the active account's saved
+slug with no global fallback, so one account never inherits another's on an
+account switch or sign-in in the same process — the login path sets the active
+account to the signed-in user before reloading, including when it replaces a
+live session. The first load for an account in a new process discards its
+stored list, so a restart clears every hide. Sign-out drops the in-memory set
+and removes the saved account record, hidden list included, so signing back in
+starts empty. This session's hides are listed in Settings (Privacy & security
+shows this account's hidden count, the per-key list with an individual Show per
+key, and Show all). The set is bounded at 4096 keys; at the cap a new hide is
+refused until one is shown.
 
 Purely local: nothing is redacted, edited, deleted or sent, and no other client
 sees anything. The store reaches no `MatrixClient` and writes no account data,
-which the contract suite asserts; persistence goes through `SettingsManager`.
+which the contract suite asserts; the per-account set is stored through
+`SettingsManager` for the duration of the process.
 
 Behaviour details:
 

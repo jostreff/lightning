@@ -14,6 +14,12 @@ constexpr int kMaxTitle = 120;
 constexpr int kMaxTags = 5;
 constexpr int kMaxAllTags = 20;
 
+bool decorated(const QVariantMap &entry)
+{
+    return entry.contains(QStringLiteral("title"))
+           && entry.contains(QStringLiteral("tags"));
+}
+
 QVariantMap decorate(QVariantMap entry)
 {
     const QString text = entry.value(QStringLiteral("rootPreview")).toString();
@@ -38,6 +44,11 @@ qint64 ms(const QVariantMap &entry, const char *key)
 
 } // namespace
 
+QVariantMap decorateEntry(QVariantMap entry)
+{
+    return decorate(entry);
+}
+
 QStringList tagsIn(const QString &text)
 {
     // Not inside a word or URL fragment, and not a room alias (#room:server).
@@ -60,7 +71,8 @@ QVariantList arrange(const QVariantList &threads, const QString &sort,
     QList<QVariantMap> rows;
     rows.reserve(threads.size());
     for (const QVariant &value : threads) {
-        const QVariantMap entry = decorate(value.toMap());
+        const QVariantMap raw = value.toMap();
+        const QVariantMap entry = decorated(raw) ? raw : decorate(raw);
         if (filter == QLatin1String("unread")
             && !entry.value(QStringLiteral("unread")).toBool())
             continue;
@@ -94,8 +106,11 @@ QStringList allTags(const QVariantList &threads)
     QHash<QString, int> counts;
     QStringList order;
     for (const QVariant &value : threads) {
-        for (const QString &tag :
-             tagsIn(value.toMap().value(QStringLiteral("rootPreview")).toString())) {
+        const QVariantMap map = value.toMap();
+        const QStringList tags = decorated(map)
+            ? map.value(QStringLiteral("tags")).toStringList()
+            : tagsIn(map.value(QStringLiteral("rootPreview")).toString());
+        for (const QString &tag : tags) {
             if (!counts.contains(tag))
                 order.append(tag);
             ++counts[tag];

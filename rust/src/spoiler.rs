@@ -51,29 +51,76 @@ pub(crate) fn local_spoiler(uri: &str) -> Option<String> {
 }
 
 const REPLIED_SPOILERS_KEPT: usize = 512;
-static REPLIED_SPOILERS: Mutex<VecDeque<(String, bool)>> = Mutex::new(VecDeque::new());
+const REPLIED_SPOILER_EPOCHS_KEPT: usize = 512;
+
+struct RepliedSpoilers {
+    answers: VecDeque<(String, bool)>,
+    epochs: VecDeque<(String, u64)>,
+    next_epoch: u64,
+}
+
+impl RepliedSpoilers {
+    fn epoch_of(&self, event_id: &str) -> u64 {
+        self.epochs.iter().find(|(k, _)| k == event_id).map(|(_, epoch)| *epoch).unwrap_or(0)
+    }
+
+    fn record(&mut self, event_id: &str, hidden: bool) {
+        self.answers.retain(|(k, _)| k != event_id);
+        if self.answers.len() >= REPLIED_SPOILERS_KEPT {
+            self.answers.pop_front();
+        }
+        self.answers.push_back((event_id.to_owned(), hidden));
+    }
+}
+
+static REPLIED_SPOILERS: Mutex<RepliedSpoilers> = Mutex::new(RepliedSpoilers {
+    answers: VecDeque::new(),
+    epochs: VecDeque::new(),
+    next_epoch: 1,
+});
 
 /// `Some(true)` for a quoted spoiler, `Some(false)` for ordinary media, `None`
 /// while unknown; a quote's thumbnail is shown only for `Some(false)`.
 pub(crate) fn replied_spoiler_state(event_id: &str) -> Option<bool> {
-    REPLIED_SPOILERS.lock().ok()?.iter().find(|(k, _)| k == event_id).map(|(_, hidden)| *hidden)
+    REPLIED_SPOILERS
+        .lock()
+        .ok()?
+        .answers
+        .iter()
+        .find(|(k, _)| k == event_id)
+        .map(|(_, hidden)| *hidden)
 }
 
 /// Records what the timeline itself resolved, including a validated edit.
 pub(crate) fn note_replied_spoiler(event_id: &str, hidden: bool) {
     if let Ok(mut kept) = REPLIED_SPOILERS.lock() {
-        kept.retain(|(k, _)| k != event_id);
-        if kept.len() >= REPLIED_SPOILERS_KEPT {
-            kept.pop_front();
+        kept.record(event_id, hidden);
+    }
+}
+
+pub(crate) fn replied_spoiler_epoch(event_id: &str) -> u64 {
+    REPLIED_SPOILERS.lock().map(|kept| kept.epoch_of(event_id)).unwrap_or(0)
+}
+
+fn note_replied_spoiler_at(event_id: &str, hidden: bool, epoch: u64) {
+    if let Ok(mut kept) = REPLIED_SPOILERS.lock() {
+        if kept.epoch_of(event_id) == epoch {
+            kept.record(event_id, hidden);
         }
-        kept.push_back((event_id.to_owned(), hidden));
     }
 }
 
 /// An edit or redaction of the quoted event makes the recorded answer stale.
 pub(crate) fn forget_replied_spoiler(event_id: &str) {
     if let Ok(mut kept) = REPLIED_SPOILERS.lock() {
-        kept.retain(|(k, _)| k != event_id);
+        kept.answers.retain(|(k, _)| k != event_id);
+        let epoch = kept.next_epoch;
+        kept.next_epoch = kept.next_epoch.wrapping_add(1).max(1);
+        kept.epochs.retain(|(k, _)| k != event_id);
+        if kept.epochs.len() >= REPLIED_SPOILER_EPOCHS_KEPT {
+            kept.epochs.pop_front();
+        }
+        kept.epochs.push_back((event_id.to_owned(), epoch));
     }
 }
 
@@ -102,6 +149,7 @@ fn note_from_event(
     event_id: &matrix_sdk::ruma::EventId,
     event: &matrix_sdk::deserialized_responses::TimelineEvent,
     edits: &[matrix_sdk::deserialized_responses::TimelineEvent],
+    epoch: u64,
 ) {
     let latest_edit = edits
         .iter()
@@ -121,9 +169,10 @@ fn note_from_event(
         .as_ref()
         .and_then(|j| j.pointer("/unsigned/redacted_because"))
         .is_some();
-    note_replied_spoiler(
+    note_replied_spoiler_at(
         event_id.as_str(),
         redacted || event_spoiler(json.as_ref(), latest_edit.as_ref()).is_some(),
+        epoch,
     );
 }
 
@@ -134,6 +183,7 @@ pub(crate) async fn learn_cached_spoiler(room: &Room, event_id: &matrix_sdk::rum
     if replied_spoiler_state(event_id.as_str()).is_some() {
         return true;
     }
+    let epoch = replied_spoiler_epoch(event_id.as_str());
     let Ok((cache, _handles)) = crate::sdk_room_cache(&room).await else { return false };
     let Ok(Some((event, edits))) = cache
         .find_event_with_relations(event_id, Some(vec![RelationType::Replacement]))
@@ -141,7 +191,7 @@ pub(crate) async fn learn_cached_spoiler(room: &Room, event_id: &matrix_sdk::rum
     else {
         return false;
     };
-    note_from_event(event_id, &event, &edits);
+    note_from_event(event_id, &event, &edits, epoch);
     true
 }
 
@@ -152,8 +202,9 @@ pub(crate) async fn learn_replied_spoiler(room: &Room, event_id: &matrix_sdk::ru
     if learn_cached_spoiler(room, event_id).await || lookup_failed_recently(event_id.as_str()) {
         return;
     }
+    let epoch = replied_spoiler_epoch(event_id.as_str());
     match tokio::time::timeout(LOOKUP_TIMEOUT, room.load_or_fetch_event(event_id, None)).await {
-        Ok(Ok(event)) => note_from_event(event_id, &event, &[]),
+        Ok(Ok(event)) => note_from_event(event_id, &event, &[], epoch),
         _ => note_lookup_failed(event_id.as_str()),
     }
 }
@@ -572,6 +623,21 @@ mod tests {
             &json!({ "url": reasoned, UNSTABLE_SPOILER: true, UNSTABLE_SPOILER_REASON: "plot" }),
         );
         assert_eq!(local_spoiler(reasoned).as_deref(), Some("plot"));
+    }
+
+    #[test]
+    fn a_stale_epoch_note_after_forget_does_not_record() {
+        let id = "$stale-spoiler-epoch:example.org";
+        forget_replied_spoiler(id);
+        let epoch = replied_spoiler_epoch(id);
+        forget_replied_spoiler(id);
+        note_replied_spoiler_at(id, false, epoch);
+        assert_eq!(replied_spoiler_state(id), None);
+        note_replied_spoiler_at(id, false, replied_spoiler_epoch(id));
+        assert_eq!(replied_spoiler_state(id), Some(false));
+        forget_replied_spoiler(id);
+        note_replied_spoiler(id, true);
+        assert_eq!(replied_spoiler_state(id), Some(true));
     }
 
     #[test]

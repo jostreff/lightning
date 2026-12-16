@@ -9,6 +9,7 @@
 #include <QQmlContext>
 #include <QQmlExpression>
 #include <QQmlProperty>
+#include <QColor>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegularExpression>
@@ -20,6 +21,7 @@
 #include <QWindow>
 #include <QtTest>
 
+#include <cmath>
 #include <functional>
 
 #include <utility>
@@ -66,6 +68,15 @@ void captureCaptionAnnouncement(QAccessibleEvent *event)
         s_captionAnnouncements.append(
             static_cast<QAccessibleAnnouncementEvent *>(event)->message());
     }
+}
+
+QStringList *s_capturedLogMessages = nullptr;
+
+void captureLogMessage(QtMsgType, const QMessageLogContext &,
+                       const QString &message)
+{
+    if (s_capturedLogMessages)
+        s_capturedLogMessages->append(message);
 }
 }
 
@@ -3132,6 +3143,44 @@ ApplicationWindow {
                  "the clause above guards nothing");
     }
 
+    void theCallStageHostIncubatesAsynchronously()
+    {
+        const QString src = read(QStringLiteral(QML_DIR "/TimelinePane.qml"));
+        QVERIFY2(!src.isEmpty(), "TimelinePane.qml is gone");
+        const int hostAt = src.indexOf(
+            QStringLiteral("objectName: \"timelineCallStageHost\""));
+        QVERIFY2(hostAt > 0, "the call stage host is gone");
+        const int sourceAt = src.indexOf(QStringLiteral("sourceComponent:"),
+                                         hostAt);
+        QVERIFY2(sourceAt > hostAt, "the call stage host loads nothing");
+        const QString host = src.mid(hostAt, sourceAt - hostAt);
+        QVERIFY2(host.contains(QStringLiteral("active: root.callStageOwnsColumn")),
+                 "the sliced host no longer keys on callStageOwnsColumn, so "
+                 "the clause below guards nothing");
+        QVERIFY2(host.contains(QStringLiteral("asynchronous: true")),
+                 "the call stage host instantiates synchronously: navigating "
+                 "to the call room rebuilds every tile in the input turn");
+    }
+
+    void deviceSurfacesDeferReenumerationPastTheirOpeningFrame()
+    {
+        const QString menu = read(QStringLiteral(QML_DIR "/CallDeviceMenu.qml"));
+        QVERIFY2(!menu.isEmpty(), "CallDeviceMenu.qml is gone");
+        QVERIFY2(menu.contains(QStringLiteral(
+                     "Qt.callLater(function() { "
+                     "app.callDevices.refreshDevices() })")),
+                 "the device menu re-enumerates devices synchronously on "
+                 "open, before its first frame");
+        const QString settings =
+            read(QStringLiteral(QML_DIR "/CallDeviceSettings.qml"));
+        QVERIFY2(!settings.isEmpty(), "CallDeviceSettings.qml is gone");
+        QVERIFY2(settings.contains(QStringLiteral(
+                     "Qt.callLater(function() { "
+                     "app.callDevices.refreshDevices(); })")),
+                 "call device settings re-enumerate devices synchronously "
+                 "when activated");
+    }
+
     void theFloatingWindowFlagDiesWithTheCall()
     {
         const QString src = read(QStringLiteral(QML_DIR "/CallPipWindow.qml"));
@@ -3207,6 +3256,18 @@ Item {
         property bool developerTools: false
     }
     QtObject {
+        id: fakeShortcuts
+        property int bindingRevision: 0
+        function sequenceFor(id) {
+            if (id === "call.toggleMute") return "Ctrl+Shift+M"
+            if (id === "call.toggleDeafen") return "Ctrl+Shift+D"
+            if (id === "call.toggleCamera") return "Ctrl+Shift+V"
+            if (id === "call.leave") return "Ctrl+Shift+Y"
+            if (id === "call.toggleScreenShare") return "Ctrl+Shift+S"
+            return ""
+        }
+    }
+    QtObject {
         id: app
         objectName: "fakeApp"
         property QtObject calls: fakeCalls
@@ -3214,6 +3275,7 @@ Item {
         property QtObject appLock: fakeAppLock
         property QtObject accounts: fakeAccounts
         property QtObject settings: fakeSettings
+        property QtObject shortcuts: fakeShortcuts
     }
 }
 )"), QUrl());
@@ -3264,6 +3326,187 @@ Item {
                  QStringLiteral("Bob"));
         QCOMPARE(remoteTile->property("_label").toString(),
                  QStringLiteral("Bob"));
+    }
+
+    void theFloatingWindowAnswersTheCallShortcuts()
+    {
+        QQmlEngine engine;
+        QQmlComponent holderComponent(&engine);
+        holderComponent.setData(QByteArrayLiteral(R"(
+import QtQuick
+import MatrixClient
+
+Item {
+    QtObject {
+        id: fakeStageState
+        property bool pictureInPicture: true
+        property string spotlightShareId: ""
+        property string pinnedIdentity: ""
+        function setPictureInPicture(value) { pictureInPicture = value }
+    }
+    QtObject {
+        id: fakeGroupCall
+        objectName: "fakeGroupCall"
+        property bool active: false
+        property var stageState: fakeStageState
+        property var participantModel: null
+        property var shareModel: null
+        property int participantsRevision: 0
+        property bool microphoneMuted: false
+        property bool deafened: false
+        property bool cameraOn: false
+        property bool screenSharing: false
+        property int muteToggles: 0
+        property int deafenToggles: 0
+        property int cameraToggles: 0
+        property int leaves: 0
+        property int shareRequests: 0
+        property int shareStops: 0
+        function toggleMicrophoneMuted() { muteToggles++ }
+        function toggleDeafened() { deafenToggles++ }
+        function toggleCamera() { cameraToggles++ }
+        function leave() { leaves++ }
+        function requestScreenShare() { shareRequests++ }
+        function stopScreenShare() { shareStops++ }
+    }
+    QtObject {
+        id: fakeCalls
+        objectName: "fakeCalls"
+        property int state: CallController.Active
+        property bool microphoneMuted: false
+        property bool deafened: true
+        property bool remoteMicrophoneMuted: true
+        property bool remoteVideoVisible: false
+        property bool cameraOn: false
+        property string callerUserId: ""
+        property string callerDisplayName: ""
+        property string remoteUserId: "@bob:mock.local"
+        property string remoteDisplayName: "Bob"
+        property string activeRoomId: "!r:mock.local"
+        property int muteToggles: 0
+        property int deafenToggles: 0
+        property int cameraToggles: 0
+        property int hangups: 0
+        function toggleMicrophoneMuted() { muteToggles++ }
+        function toggleDeafened() { deafenToggles++ }
+        function toggleCamera() { cameraToggles++ }
+        function hangup() { hangups++ }
+    }
+    QtObject {
+        id: fakeAppLock
+        property bool locked: false
+    }
+    QtObject {
+        id: fakeAccounts
+        property string activeUserId: "@alice:mock.local"
+    }
+    QtObject {
+        id: fakeSettings
+        property bool holdWritesWhileDragging: false
+        property bool developerTools: false
+    }
+    QtObject {
+        id: fakeShortcuts
+        property int bindingRevision: 0
+        function sequenceFor(id) {
+            if (id === "call.toggleMute") return "Ctrl+Shift+M"
+            if (id === "call.toggleDeafen") return "Ctrl+Shift+D"
+            if (id === "call.toggleCamera") return "Ctrl+Shift+V"
+            if (id === "call.leave") return "Ctrl+Shift+Y"
+            if (id === "call.toggleScreenShare") return "Ctrl+Shift+S"
+            return ""
+        }
+    }
+    QtObject {
+        id: app
+        objectName: "fakeApp"
+        property QtObject calls: fakeCalls
+        property QtObject groupCall: fakeGroupCall
+        property QtObject appLock: fakeAppLock
+        property QtObject accounts: fakeAccounts
+        property QtObject settings: fakeSettings
+        property QtObject shortcuts: fakeShortcuts
+    }
+}
+)"), QUrl());
+        QVERIFY2(holderComponent.isReady(),
+                 qPrintable(holderComponent.errorString()));
+        std::unique_ptr<QObject> holder(holderComponent.create());
+        QVERIFY(holder != nullptr);
+        auto *fakeApp = holder->findChild<QObject *>(
+            QStringLiteral("fakeApp"));
+        QVERIFY2(fakeApp != nullptr, "the fake app did not materialise");
+        engine.rootContext()->setContextProperty(QStringLiteral("app"),
+                                                 fakeApp);
+
+        QQmlComponent component(&engine, this);
+        component.loadFromModule(QStringLiteral("MatrixClient"),
+                                 QStringLiteral("CallPipWindow"));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        std::unique_ptr<QObject> pipHolder(component.create());
+        auto *pip = qobject_cast<QWindow *>(pipHolder.get());
+        QVERIFY2(pip != nullptr, "CallPipWindow must instantiate");
+        pip->show();
+        pip->requestActivate();
+        QVERIFY(QTest::qWaitForWindowExposed(pip));
+        QTRY_VERIFY(pip->property("legacyLive").toBool());
+
+        auto *calls = holder->findChild<QObject *>(
+            QStringLiteral("fakeCalls"));
+        auto *group = holder->findChild<QObject *>(
+            QStringLiteral("fakeGroupCall"));
+        QVERIFY(calls != nullptr && group != nullptr);
+        for (const auto *name : { "pipMuteShortcut", "pipDeafenShortcut",
+                                  "pipCameraShortcut", "pipLeaveShortcut",
+                                  "pipScreenShareShortcut" }) {
+            QVERIFY2(pipHolder->findChild<QObject *>(
+                         QString::fromLatin1(name)) != nullptr,
+                     qPrintable(QStringLiteral(
+                         "the floating window has no %1").arg(
+                         QString::fromLatin1(name))));
+        }
+
+        const auto send = [pip](Qt::Key key) {
+            QTest::keyClick(pip, key,
+                            Qt::ControlModifier | Qt::ShiftModifier);
+            QTest::qWait(30);
+        };
+
+        send(Qt::Key_M);
+        QTRY_COMPARE(calls->property("muteToggles").toInt(), 1);
+        QCOMPARE(group->property("muteToggles").toInt(), 0);
+        send(Qt::Key_D);
+        QTRY_COMPARE(calls->property("deafenToggles").toInt(), 1);
+        QCOMPARE(group->property("deafenToggles").toInt(), 0);
+        send(Qt::Key_V);
+        QTRY_COMPARE(calls->property("cameraToggles").toInt(), 1);
+        QCOMPARE(group->property("cameraToggles").toInt(), 0);
+        send(Qt::Key_S);
+        QCOMPARE(group->property("shareRequests").toInt(), 0);
+        send(Qt::Key_Y);
+        QTRY_COMPARE(calls->property("hangups").toInt(), 1);
+        QCOMPARE(group->property("leaves").toInt(), 0);
+
+        group->setProperty("active", true);
+        QTRY_VERIFY(pip->property("groupLive").toBool());
+        send(Qt::Key_M);
+        QTRY_COMPARE(group->property("muteToggles").toInt(), 1);
+        QCOMPARE(calls->property("muteToggles").toInt(), 1);
+        send(Qt::Key_D);
+        QTRY_COMPARE(group->property("deafenToggles").toInt(), 1);
+        QCOMPARE(calls->property("deafenToggles").toInt(), 1);
+        send(Qt::Key_V);
+        QTRY_COMPARE(group->property("cameraToggles").toInt(), 1);
+        QCOMPARE(calls->property("cameraToggles").toInt(), 1);
+        send(Qt::Key_S);
+        QTRY_COMPARE(group->property("shareRequests").toInt(), 1);
+        group->setProperty("screenSharing", true);
+        send(Qt::Key_S);
+        QTRY_COMPARE(group->property("shareStops").toInt(), 1);
+        send(Qt::Key_Y);
+        QTRY_COMPARE(group->property("leaves").toInt(), 1);
+        QCOMPARE(calls->property("hangups").toInt(), 1);
     }
 
     void theCallControlsMayShrinkRatherThanOverflow()
@@ -4347,6 +4590,109 @@ ApplicationWindow {
                                   CallController::State::Connecting, 3000);
     }
 
+    void theAcceptRingStandsOutFromTheCardAndItsFill()
+    {
+        OfferMediaBackend media;
+        OutboundCallClient client;
+        AppController controller(AppController::MockBackend);
+        QVERIFY(logInMock(controller));
+        controller.calls()->setMediaBackend(&media);
+        controller.calls()->setClient(&client);
+        controller.calls()->setOwnUserId(QStringLiteral("@alice:mock.local"));
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QQmlComponent component(&engine);
+        component.setData(QByteArray(R"QML(
+import QtQuick
+import QtQuick.Controls
+import MatrixClient
+ApplicationWindow {
+    width: 800; height: 600
+    TextInput { objectName: "composer"; activeFocusOnTab: true; width: 200; height: 30 }
+    Item { objectName: "fillProbe"; property color fill: AppTheme.buttonPrimaryFill }
+    Column {
+        parent: Overlay.overlay
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        IncomingCallPrompt { objectName: "prompt" }
+    }
+}
+)QML"),
+                            QUrl(QStringLiteral("qrc:/ring-visibility-scene.qml")));
+        std::unique_ptr<QObject> sceneObject(component.create());
+        QVERIFY2(sceneObject, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(sceneObject.get());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+
+        auto *composer = sceneObject->findChild<QQuickItem *>(
+            QStringLiteral("composer"));
+        auto *accept = sceneObject->findChild<QQuickItem *>(
+            QStringLiteral("incomingCallPromptAccept"));
+        auto *prompt = sceneObject->findChild<QQuickItem *>(
+            QStringLiteral("prompt"));
+        QVERIFY(composer && accept && prompt);
+        composer->forceActiveFocus();
+        QVERIFY(composer->hasActiveFocus());
+
+        MemberInfo self;
+        self.userId = QStringLiteral("@alice:mock.local");
+        client.setRoomMemberForTest(kLegacyCallRoom, self);
+        CallSignal invite;
+        invite.kind = CallSignal::Kind::Invite;
+        invite.roomId = kLegacyCallRoom;
+        invite.eventId = QStringLiteral("$invite-ring-visibility");
+        invite.sender = QStringLiteral("@bob:mock.local");
+        invite.callId = QStringLiteral("ring-visibility-call");
+        invite.partyId = QStringLiteral("peer-party");
+        invite.lifetimeMs = 60000;
+        invite.originServerTs = QDateTime::currentMSecsSinceEpoch();
+        client.emitCallSignalForTest(invite);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.calls()->state(),
+                                  CallController::State::Ringing, 3000);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            accept->hasActiveFocus(),
+            "the ring must put keyboard focus on Accept", 3000);
+
+        auto *ring = accept->findChild<QQuickItem *>(
+            QStringLiteral("focusRing"));
+        QVERIFY2(ring && ring->property("visible").toBool(),
+                 "Accept must show its focus ring");
+        const QColor ringInk =
+            ring->property("border.color").value<QColor>();
+        const QColor card = prompt->property("color").value<QColor>();
+        auto *probe = sceneObject->findChild<QQuickItem *>(
+            QStringLiteral("fillProbe"));
+        QVERIFY(probe);
+        const QColor fill = probe->property("fill").value<QColor>();
+        const auto luminance = [](const QColor &c) {
+            const auto lin = [](double v) {
+                return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * lin(c.redF()) + 0.7152 * lin(c.greenF())
+                + 0.0722 * lin(c.blueF());
+        };
+        const auto contrast = [&luminance](const QColor &a, const QColor &b) {
+            const double la = luminance(a);
+            const double lb = luminance(b);
+            return (qMax(la, lb) + 0.05) / (qMin(la, lb) + 0.05);
+        };
+        QVERIFY2(contrast(ringInk, card) >= 3.0,
+                 qPrintable(QStringLiteral(
+                                "Accept ring %1 must stand out from the card %2")
+                                .arg(ringInk.name(), card.name())));
+        QVERIFY2(contrast(ringInk, fill) >= 1.5,
+                 qPrintable(QStringLiteral(
+                                "Accept ring %1 must stand out from its fill %2")
+                                .arg(ringInk.name(), fill.name())));
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.calls()->state(),
+                                  CallController::State::Connecting, 3000);
+    }
+
     void ringingPromptTabNeverLeavesThePrompt()
     {
         OfferMediaBackend media;
@@ -4520,6 +4866,95 @@ ApplicationWindow {
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_COMPARE_WITH_TIMEOUT(controller.calls()->state(),
                                   CallController::State::Connecting, 3000);
+    }
+
+    void theRingPromptActivationRetryLogsNoQmlWindowWarning()
+    {
+        OfferMediaBackend media;
+        OutboundCallClient client;
+        AppController controller(AppController::MockBackend);
+        QVERIFY(logInMock(controller));
+        controller.calls()->setMediaBackend(&media);
+        controller.calls()->setClient(&client);
+        controller.calls()->setOwnUserId(QStringLiteral("@alice:mock.local"));
+
+        QStringList messages;
+        s_capturedLogMessages = &messages;
+        const QtMessageHandler previousHandler =
+            qInstallMessageHandler(captureLogMessage);
+        const auto restoreHandler = qScopeGuard([&] {
+            qInstallMessageHandler(previousHandler);
+            s_capturedLogMessages = nullptr;
+        });
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QQmlComponent component(&engine);
+        component.setData(QByteArray(R"QML(
+import QtQuick
+import QtQuick.Controls
+import MatrixClient
+ApplicationWindow {
+    width: 800; height: 600
+    TextInput { objectName: "composer"; activeFocusOnTab: true; width: 200; height: 30 }
+    Column {
+        parent: Overlay.overlay
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        IncomingCallPrompt { objectName: "prompt" }
+    }
+}
+)QML"),
+                            QUrl(QStringLiteral("qrc:/ring-warning-scene.qml")));
+        std::unique_ptr<QObject> sceneObject(component.create());
+        QVERIFY2(sceneObject, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(sceneObject.get());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto *prompt = sceneObject->findChild<QQuickItem *>(
+            QStringLiteral("prompt"));
+        auto *accept = sceneObject->findChild<QQuickItem *>(
+            QStringLiteral("incomingCallPromptAccept"));
+        QVERIFY(prompt && accept);
+
+        MemberInfo self;
+        self.userId = QStringLiteral("@alice:mock.local");
+        client.setRoomMemberForTest(kLegacyCallRoom, self);
+        CallSignal invite;
+        invite.kind = CallSignal::Kind::Invite;
+        invite.roomId = kLegacyCallRoom;
+        invite.eventId = QStringLiteral("$invite-warning");
+        invite.sender = QStringLiteral("@bob:mock.local");
+        invite.callId = QStringLiteral("warning-call");
+        invite.partyId = QStringLiteral("peer-party");
+        invite.lifetimeMs = 60000;
+        invite.originServerTs = QDateTime::currentMSecsSinceEpoch();
+        client.emitCallSignalForTest(invite);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.calls()->state(),
+                                  CallController::State::Ringing, 3000);
+        settle(10);
+
+        // Arm the activation retry the way an inactive-window ring leaves it.
+        prompt->setProperty("focusGrabPending", true);
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            accept->hasActiveFocus(),
+            "activating the window must land focus on Accept", 3000);
+
+        QVERIFY(controller.calls()->rejectIncoming());
+        settle(10);
+
+        QStringList attachedWarnings;
+        for (const QString &message : messages) {
+            if (message.contains(
+                    QStringLiteral("only supports types derived from Item")))
+                attachedWarnings.append(message);
+        }
+        QVERIFY2(attachedWarnings.isEmpty(),
+                 qPrintable(attachedWarnings.join(QLatin1Char('\n'))));
     }
 
     void anRtcRingOffersJoinInsteadOfAnAnswerThatCannotWork()
@@ -9138,6 +9573,194 @@ Item {
                  "no QML surface may touch QSettings");
     }
 
+    void theCallMenuHeightDoesNotJumpWhenTheMicrophoneGainCrosses100()
+    {
+        AppController controller(AppController::MockBackend);
+        SettingsManager *settings = controller.settings();
+        QVERIFY(settings);
+        settings->setMicrophoneGain(99);
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(R"(
+import QtQuick
+import QtQuick.Controls
+import MatrixClient
+
+ApplicationWindow {
+    width: 800
+    height: 900
+    property alias menu: m
+    CallDeviceMenu { id: m; kind: "microphone" }
+}
+)"), QUrl(QStringLiteral("qrc:/callmenugainheighttest.qml")));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        std::unique_ptr<QObject> owner(component.create());
+        QVERIFY(owner != nullptr);
+        auto *menu = owner->property("menu").value<QObject *>();
+        QVERIFY(menu != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(menu, "open"));
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("visible").toBool(), 3000);
+        settle(5);
+
+        auto *slider = menu->findChild<QQuickItem *>(
+            QStringLiteral("callMenuMicGainSlider"));
+        auto *gainRow = menu->findChild<QQuickItem *>(
+            QStringLiteral("callMenuMicGainRow"));
+        auto *reset = menu->findChild<QQuickItem *>(
+            QStringLiteral("callMenuMicGainReset"));
+        QVERIFY2(slider && gainRow && reset,
+                 "the in-call menu lost its microphone gain rows");
+        QVERIFY(gainRow->property("visible").toBool());
+
+        auto heightsAt = [&settings, slider, gainRow, menu](
+                             int gain, qreal &rowHeight, qreal &menuHeight) {
+            settings->setMicrophoneGain(gain);
+            settle(5);
+            QCOMPARE(int(slider->property("value").toDouble()), gain);
+            rowHeight = gainRow->property("implicitHeight").toReal();
+            menuHeight = menu->property("implicitHeight").toReal();
+            QVERIFY2(rowHeight > 0 && menuHeight > rowHeight,
+                     "the menu height was not realised");
+        };
+
+        qreal row99 = 0, menu99 = 0, row101 = 0, menu101 = 0, row100 = 0,
+              menu100 = 0;
+        heightsAt(99, row99, menu99);
+        const qreal reset99 = reset->property("implicitHeight").toReal();
+        QVERIFY(reset->property("visible").toBool());
+
+        heightsAt(101, row101, menu101);
+        QVERIFY2(qAbs(row101 - row99) < 0.01 && qAbs(menu101 - menu99) < 0.01,
+                 qPrintable(QStringLiteral(
+                     "gain row %1 -> %2, menu %3 -> %4 across 100%")
+                                 .arg(row99).arg(row101)
+                                 .arg(menu99).arg(menu101)));
+        QVERIFY(reset->property("visible").toBool());
+
+        heightsAt(100, row100, menu100);
+        QVERIFY2(qAbs(row100 - row99) < 0.01 && qAbs(menu100 - menu99) < 0.01,
+                 qPrintable(QStringLiteral(
+                     "gain row %1 -> %2, menu %3 -> %4 at 100%")
+                                 .arg(row99).arg(row100)
+                                 .arg(menu99).arg(menu100)));
+        QVERIFY(!reset->property("visible").toBool());
+        QCOMPARE(reset->property("implicitHeight").toReal(), reset99);
+
+        auto *warning = menu->findChild<QQuickItem *>(
+            QStringLiteral("callMenuMicGainClipWarning"));
+        QVERIFY(warning);
+        settings->setMicrophoneGain(101);
+        settle(5);
+        QVERIFY(warning->property("visible").toBool());
+        settings->setMicrophoneGain(100);
+        settle(5);
+        QVERIFY(!warning->property("visible").toBool());
+    }
+
+    void theCallMenuMicrophoneSliderIsReachedByKeyboard()
+    {
+        CameraSettingsStub settings;
+        settings.setMicrophoneGain(80);
+        CameraDevicesStub devices;
+        CameraUiApp app(&devices, &settings);
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("app", &app);
+        QQuickWindow window;
+        window.resize(400, 600);
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(R"(
+import QtQuick
+import MatrixClient
+Item {
+    width: 400
+    height: 600
+    CallDeviceChevron {
+        objectName: "fixtureMicChevron"
+        kind: "microphone"
+        x: 20
+        y: 20
+    }
+}
+)"), QUrl(QStringLiteral("qrc:/micmenukeyboard.qml")));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        std::unique_ptr<QObject> owner(component.create());
+        auto *outer = qobject_cast<QQuickItem *>(owner.get());
+        QVERIFY2(outer != nullptr, "the keyboard fixture must instantiate");
+        outer->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        settle();
+
+        auto *chevron =
+            outer->findChild<QQuickItem *>(QStringLiteral("fixtureMicChevron"));
+        QVERIFY(chevron != nullptr);
+        chevron->forceActiveFocus();
+        settle();
+        QVERIFY(chevron->hasActiveFocus());
+
+        auto *menu =
+            chevron->findChild<QObject *>(QStringLiteral("callDeviceMenu"));
+        QVERIFY(menu != nullptr);
+        QMetaObject::invokeMethod(chevron, "openMenu");
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTRY_VERIFY(menu->property("activeFocus").toBool());
+
+        auto *slider = menu->findChild<QQuickItem *>(
+            QStringLiteral("callMenuMicGainSlider"));
+        QVERIFY2(slider != nullptr, "the menu lost its microphone slider");
+        auto *reset = menu->findChild<QQuickItem *>(
+            QStringLiteral("callMenuMicGainReset"));
+        QVERIFY(reset != nullptr);
+
+        for (int i = 0; i < 12 && !slider->hasActiveFocus(); ++i) {
+            QTest::keyClick(&window, Qt::Key_Down);
+            settle();
+        }
+        qInfo() << "after Down navigation: menu currentIndex ="
+                << menu->property("currentIndex").toInt()
+                << "slider activeFocusOnTab ="
+                << slider->property("activeFocusOnTab").toBool()
+                << "window activeFocusItem ="
+                << (window.activeFocusItem()
+                        ? window.activeFocusItem()->objectName()
+                        : QStringLiteral("(null)"));
+        QVERIFY2(slider->hasActiveFocus(),
+                 "Down navigation never reached the in-call microphone slider");
+        QCOMPARE(settings.microphoneGain(), 80);
+
+        auto press = [&](Qt::Key key, int expected) {
+            QTest::keyClick(&window, key);
+            settle();
+            QCOMPARE(settings.microphoneGain(), expected);
+            QVERIFY(slider->hasActiveFocus());
+        };
+        press(Qt::Key_Up, 81);
+        press(Qt::Key_Right, 82);
+        press(Qt::Key_Down, 81);
+        press(Qt::Key_Left, 80);
+        press(Qt::Key_PageUp, 90);
+        press(Qt::Key_PageDown, 80);
+
+        QTest::keyClick(&window, Qt::Key_Tab);
+        settle();
+        QVERIFY(!slider->hasActiveFocus());
+        QVERIFY2(reset->hasActiveFocus(),
+                 "Tab did not move on from the slider to the next menu item");
+        QVERIFY(menu->property("opened").toBool());
+
+        QTest::keyClick(&window, Qt::Key_Up);
+        settle();
+        QVERIFY2(slider->hasActiveFocus(),
+                 "Up from the next item did not return to the slider");
+
+        press(Qt::Key_Home, 0);
+        press(Qt::Key_End, 200);
+    }
+
     void theCallMenuPointsAtTheSoundSectionOfSettings()
     {
         const QString menu =
@@ -11329,6 +11952,118 @@ Item {
                  qPrintable(systemDefaultAfterOff->property("text").toString()));
         QCOMPARE(app.settings()->preferredCameraId(),
                  QStringLiteral("camera-b"));
+    }
+
+    void theMicrophonePinRowShowsItsWholeLabelInsideTheMenu()
+    {
+        AppController app(AppController::MockBackend);
+        QSignalSpy loginSpy(app.auth(), &AuthManager::loginSucceeded);
+        app.auth()->login(QStringLiteral("https://mock.local"),
+                          QStringLiteral("alice"), QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+
+        const auto row = [](const QString &id, bool isDefault) {
+            QVariantMap device;
+            device.insert(QStringLiteral("id"), id);
+            device.insert(QStringLiteral("description"), id);
+            device.insert(QStringLiteral("isDefault"), isDefault);
+            return QVariant(device);
+        };
+        CallDeviceController *devices = app.callDevices();
+        devices->setAudioDevicesForTest(
+            {row(QStringLiteral("null"), true)},
+            {row(QStringLiteral("null.monitor"), true),
+             row(QStringLiteral("virtmic"), false)});
+        devices->selectMicrophone(QStringLiteral("virtmic"));
+        QCOMPARE(devices->activeMicrophoneId(), QStringLiteral("virtmic"));
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("app", &app);
+        QQuickWindow window;
+        window.resize(600, 900);
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(R"(
+import QtQuick
+import MatrixClient
+Item {
+    width: 600
+    height: 900
+    CallDeviceChevron {
+        objectName: "fixtureMicrophoneChevron"
+        kind: "microphone"
+        x: 20
+        y: 20
+    }
+}
+)"), QUrl(QStringLiteral("qrc:/microphonepinrow.qml")));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        std::unique_ptr<QObject> owner(component.create());
+        auto *outer = qobject_cast<QQuickItem *>(owner.get());
+        QVERIFY2(outer != nullptr,
+                 "the microphone menu fixture must instantiate");
+        outer->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        settle();
+
+        auto *chevron = outer->findChild<QQuickItem *>(
+            QStringLiteral("fixtureMicrophoneChevron"));
+        QVERIFY(chevron != nullptr);
+        auto *menu = chevron->findChild<QObject *>(
+            QStringLiteral("callDeviceMenu"));
+        QVERIFY(menu != nullptr);
+        QMetaObject::invokeMethod(chevron, "openMenu");
+        QTRY_VERIFY(menu->property("opened").toBool());
+
+        QQuickItem *pinRow = nullptr;
+        const int count = menu->property("count").toInt();
+        for (int i = 0; i < count; ++i) {
+            QQuickItem *candidate = nullptr;
+            QMetaObject::invokeMethod(menu, "itemAt",
+                                      Q_RETURN_ARG(QQuickItem *, candidate),
+                                      Q_ARG(int, i));
+            if (candidate && candidate->property("text").toString()
+                    == QStringLiteral("Use only this microphone for this session"))
+                pinRow = candidate;
+        }
+        QVERIFY2(pinRow != nullptr,
+                 "the pin row is missing with a microphone chosen");
+        QVERIFY2(pinRow->property("visible").toBool(),
+                 "the pin row is hidden with a microphone chosen");
+        auto *pinLabel = pinRow->findChild<QQuickItem *>(
+            QStringLiteral("menuItemLabel"));
+        QVERIFY(pinLabel != nullptr);
+        QTRY_VERIFY(pinLabel->width() > 0);
+        QTRY_VERIFY2(!pinLabel->property("truncated").toBool(),
+                     qPrintable(QStringLiteral(
+                         "'%1' is clipped at %2 px in a %3 px menu (needs "
+                         "%4 px, %5 line(s))")
+                         .arg(pinRow->property("text").toString())
+                         .arg(pinLabel->width())
+                         .arg(menu->property("width").toInt())
+                         .arg(pinLabel->property("contentWidth").toReal())
+                         .arg(pinLabel->property("lineCount").toInt())));
+        const auto labelInsideRow = [pinRow, pinLabel]() {
+            const QPointF topLeft = pinLabel->mapToItem(pinRow, QPointF(0, 0));
+            return topLeft.x() >= 0 && topLeft.y() >= 0
+                   && topLeft.x() + pinLabel->width() <= pinRow->width() + 0.5
+                   && topLeft.y() + pinLabel->height()
+                          <= pinRow->height() + 0.5;
+        };
+        QTRY_VERIFY2(labelInsideRow(),
+                     qPrintable(QStringLiteral(
+                         "pin label (%1x%2) ends outside its %3x%4 row")
+                         .arg(pinLabel->width())
+                         .arg(pinLabel->height())
+                         .arg(pinRow->width())
+                         .arg(pinRow->height())));
+        QVERIFY2(pinRow->width()
+                     <= menu->property("width").toInt() + 0.5,
+                 "the pin row is wider than the menu panel");
+
+        QMetaObject::invokeMethod(menu, "close");
+        QTRY_VERIFY(!menu->property("visible").toBool());
     }
 
     void theCameraPanelTellsSelectedFromAppliedAndOffersRetry()

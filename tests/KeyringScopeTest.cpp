@@ -356,6 +356,7 @@ private Q_SLOTS:
     void aCopyThatCannotBeWrittenStillReadsTheSharedItem();
     void aCopyInterruptedPartWayKeepsReadingOneWholeSession();
     void aRefusedCopyIsNotRetriedOnEveryRead();
+    void aReplacementStoreRetriesARefusedCopy();
     void anOlderBuildSigningInAgainIsNeverHandedTheStaleToken();
     void signingOutLeavesASharedItemHoldingAnotherToken();
     void aStoreInsideOneInstallIsNotScoped();
@@ -787,6 +788,38 @@ void KeyringScopeTest::aRefusedCopyIsNotRetriedOnEveryRead()
     QVERIFY(flatpak->updateSessionTokens(kUser, QStringLiteral("rotated-access"),
                                          QStringLiteral("rotated-refresh")));
     QCOMPARE(flatpak->accessTokenFor(kUser), QStringLiteral("rotated-access"));
+    QCOMPARE(flatpak->oauthClientIdFor(kUser), QStringLiteral("legacy-client"));
+}
+
+void KeyringScopeTest::aReplacementStoreRetriesARefusedCopy()
+{
+    FakeKeyring keyring;
+    seedOlderRecord(QStringLiteral("keyring-flatpak"), kUser,
+                    QStringLiteral("FLATPAKDEV"), QStringLiteral("oauth"));
+    olderBuildSignsIn(keyring, kUser, QStringLiteral("legacy-access"),
+                      QStringLiteral("legacy-refresh"),
+                      QStringLiteral("legacy-client"));
+    SharedKeyringStore store(&keyring);
+    store.failStores = true;
+    auto flatpak = openInstall(QStringLiteral("keyring-flatpak"), &store);
+    QCOMPARE(flatpak->accessTokenFor(kUser), QStringLiteral("legacy-access"));
+    QCOMPARE(keyring.withSchema(kScopedSchema).size(), 0);
+
+    SharedKeyringStore workingStore(&keyring);
+    flatpak->setSecretStore(&workingStore);
+
+    QCOMPARE(keyring.withSchema(kScopedSchema).size(), 3);
+    QCOMPARE(keyring.value(scopedAttrs(kUser, QStringLiteral("accessToken"),
+                                       workingStore.installScope())),
+             QStringLiteral("legacy-access"));
+    QCOMPARE(keyring.value(scopedAttrs(kUser, QStringLiteral("refreshToken"),
+                                       workingStore.installScope())),
+             QStringLiteral("legacy-refresh"));
+    QCOMPARE(keyring.value(scopedAttrs(kUser, QStringLiteral("oauthClientId"),
+                                       workingStore.installScope())),
+             QStringLiteral("legacy-client"));
+    QCOMPARE(flatpak->accessTokenFor(kUser), QStringLiteral("legacy-access"));
+    QCOMPARE(flatpak->refreshTokenFor(kUser), QStringLiteral("legacy-refresh"));
     QCOMPARE(flatpak->oauthClientIdFor(kUser), QStringLiteral("legacy-client"));
 }
 

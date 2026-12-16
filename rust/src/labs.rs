@@ -634,6 +634,7 @@ const CLASSES: &[(&str, EventClass)] = {
         ("knock_cancel_result", UiOnly),
         ("latest_event_watch_report", UiOnly),
         ("local_search_result", UiOnly),
+        ("login_rate_limited", UiOnly),
         ("media_cache_cleared", UiOnly),
         ("media_failed", UiOnly),
         ("operation_cancelled", UiOnly),
@@ -653,6 +654,7 @@ const CLASSES: &[(&str, EventClass)] = {
         ("oauth_failed", UiOnly),
         ("oauth_management_url", UiOnly),
         ("oauth_ok", UiOnly),
+        ("oauth_rate_limited", UiOnly),
         ("oauth_registration_retry", UiOnly),
         ("oauth_url", UiOnly),
         ("own_avatar_result", UiOnly),
@@ -748,6 +750,7 @@ const CLASSES: &[(&str, EventClass)] = {
         ("room_pinned", UiOnly),
         ("room_pinned_changed", UiOnly),
         ("room_pin_result", UiOnly),
+        ("room_polls", UiOnly),
         ("room_power_level_result", UiOnly),
         ("room_power_matrix_result", UiOnly),
         ("space_community_result", UiOnly),
@@ -1109,6 +1112,7 @@ mod tests {
         "d_four",
         "fixture_update",
         "fixture_legacy_terminal",
+        "offer",
     ];
 
     fn type_literals(text: &str) -> Vec<String> {

@@ -214,6 +214,7 @@ public:
     void beginOAuthLogin(const QString &homeserver) override;
     void beginOAuthSignUp(const QString &homeserver) override;
     void cancelOAuthLogin() override;
+    void cancelPasswordLogin() override;
     bool supportsSsoLogin() const override { return true; }
     void requestSsoProviders(const QString &homeserver) override;
     void beginSsoLogin(const QString &homeserver, const QString &idpId) override;
@@ -347,6 +348,7 @@ public:
     /// The strict-trust policy this handle captured when it was built.
     bool strictDeviceTrustEffective() const;
     static void setKeepMediaOnDevice(bool enabled);
+    static void setEventCacheRetentionDays(int days);
     void setRoomMarkedUnread(const QString &roomId, bool unread) override;
     bool supportsRoomFavourites() const override { return true; }
     void setRoomFavourite(const QString &roomId, bool favourite) override;
@@ -765,6 +767,9 @@ public:
                                   bool allowRemote) override;
     quint64 setEventPinned(const QString &roomId, const QString &eventId,
                            bool pin) override;
+    bool supportsRoomPolls() const override { return true; }
+    quint64 requestRoomPolls(const QString &roomId,
+                             int windowDays) override;
     bool supportsRoomDiscovery() const override { return true; }
     quint64 resolveRoomTarget(const QString &input) override;
     quint64 searchPublicRooms(const QString &query, const QString &server,
@@ -1199,6 +1204,8 @@ private:
     void applySignInRoute(void *handle, const QString &homeserver,
                           const QString &userId = QString());
     void startOAuthAttempt(const QString &homeserver, bool createAccount);
+    QString recordedBrowserResumeDevice(const QString &homeserver,
+                                          const QString &authType) const;
     void releaseAuthHandle();
     void drainAuthEvents();
     void completeOAuthLogin(const QString &userId,
@@ -1297,6 +1304,9 @@ private:
     };
     void *m_whoamiHandle = nullptr;
     AdoptedSessionCheck m_adoptedSessionCheck;
+    QString m_oauthAdoptedAnswer;
+    QString m_oauthAdoptedAnsweredDevice;
+    bool m_oauthAdoptedAnswered = false;
     QSet<QString> m_adoptedSessionsChecked;
     bool startAdoptedSessionCheck(const matrix::app_data::AccountIdentity &identity,
                                   const QString &userId, const QString &deviceId,
@@ -1306,6 +1316,7 @@ private:
     void releaseProvidersHandle();
     class OAuthCallbackServer *m_oauthCallback = nullptr;
     QString m_oauthHomeserver;
+    QString m_browserResumeDeviceId;
     bool m_oauthInFlight = false;
     class OAuthCallbackServer *m_ssoCallback = nullptr;
     QString m_ssoHomeserver;

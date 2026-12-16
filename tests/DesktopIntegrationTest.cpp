@@ -137,6 +137,61 @@ private Q_SLOTS:
         }
     }
 
+    void windowsAndMacosPinTheirRendererAndSkipTheGlProbe()
+    {
+        const QString main =
+            readAll(QStringLiteral(SOURCE_DIR "/src/main.cpp"));
+        QVERIFY2(!main.isEmpty(), "src/main.cpp missing");
+        const int d3d = main.indexOf(QStringLiteral(
+            "QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);"));
+        const int metal = main.indexOf(QStringLiteral(
+            "QQuickWindow::setGraphicsApi(QSGRendererInterface::Metal);"));
+        const int probe = main.indexOf(QStringLiteral("QOpenGLContext probe;"));
+        const int software = main.indexOf(QStringLiteral(
+            "QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);"));
+        QVERIFY2(d3d > 0 && metal > 0 && probe > 0 && software > 0,
+                 "a graphics-API pin or the GL probe is gone");
+        QCOMPARE(main.count(QStringLiteral("QOpenGLContext probe;")), 1);
+        QVERIFY2(d3d < metal && metal < probe && probe < software,
+                 "the GL probe is not confined to the branch after the "
+                 "Windows and macOS pins, so a throwaway context can still "
+                 "be created there");
+        const int winDir = main.lastIndexOf(
+            QStringLiteral("#if defined(Q_OS_WIN)"), d3d);
+        const QString winBranch = main.mid(winDir, d3d - winDir);
+        QVERIFY2(winDir > 0 && !winBranch.contains(QStringLiteral("glUsable"))
+                     && !winBranch.contains(
+                         QStringLiteral("qEnvironmentVariableIsEmpty")),
+                 "the Direct3D 11 pin is conditional, not unconditional");
+        const int macDir = main.lastIndexOf(
+            QStringLiteral("#elif defined(Q_OS_MACOS)"), metal);
+        const QString macBranch = main.mid(macDir, metal - macDir);
+        QVERIFY2(macDir > d3d && !macBranch.contains(QStringLiteral("glUsable"))
+                     && !macBranch.contains(
+                         QStringLiteral("qEnvironmentVariableIsEmpty")),
+                 "the Metal pin is conditional, not unconditional");
+        const int elseAt = main.indexOf(QStringLiteral("#else"), metal);
+        QVERIFY2(elseAt > metal && elseAt < probe,
+                 "the GL probe is not in the non-Windows/macOS #else branch");
+        const QString probeBranch = main.mid(elseAt, probe - elseAt);
+        for (const char *exempt : { "qEnvironmentVariableIsEmpty(\"QSG_RHI_BACKEND\")",
+                                    "qEnvironmentVariableIsEmpty(\"QT_QUICK_BACKEND\")",
+                                    "QLatin1String(\"offscreen\")",
+                                    "QLatin1String(\"minimal\")" }) {
+            QVERIFY2(probeBranch.contains(QLatin1String(exempt)),
+                     qPrintable(QStringLiteral(
+                         "the probe lost its %1 exemption").arg(QLatin1String(exempt))));
+        }
+        QVERIFY2(main.mid(probe, software - probe)
+                     .contains(QStringLiteral("if (!glUsable)")),
+                 "the software fallback is no longer tied to the probe failing");
+        const int endifAt = main.indexOf(QStringLiteral("#endif"), software);
+        const int zoomAt =
+            main.indexOf(QStringLiteral("if (zoomEnvSetHere)"), software);
+        QVERIFY2(endifAt > software && endifAt < zoomAt,
+                 "the platform branch is not closed before startup continues");
+    }
+
     // The binary and CMake target are `lightning-matrix`, but the persistent
     // identity (QSettings names, store roots) must not follow: renaming it
     // would sign every existing install out. Both halves are pinned.
@@ -243,9 +298,7 @@ private Q_SLOTS:
                  "AppImage or source run would lose its app id entirely");
 
         const int sites = main.count(QStringLiteral("setDesktopFileName("));
-        QVERIFY2(sites >= 2,
-                 "the app-id call sites vanished, so this case would pass on "
-                 "a build that never sets a desktop file name at all");
+        QCOMPARE(sites, 1);
         QCOMPARE(main.count(QStringLiteral(
                      "setDesktopFileName(resolvedAppId())")), sites);
 
@@ -262,6 +315,30 @@ private Q_SLOTS:
             "kept.append(QStringLiteral(\"Icon=\") + kAppId);")));
         QVERIFY(main.contains(QStringLiteral(
             "kept.append(QStringLiteral(\"StartupWMClass=\") + kWmClass);")));
+    }
+
+    void theDesktopFileNameIsSetBeforeAnyApplicationIsConstructed()
+    {
+        const QString main =
+            readAll(QStringLiteral(SOURCE_DIR "/src/main.cpp"));
+        QVERIFY(!main.isEmpty());
+        const int mainAt = main.indexOf(
+            QStringLiteral("int main(int argc, char *argv[])"));
+        QVERIFY2(mainAt > 0, "main() not found");
+        const int setAt = main.indexOf(
+            QStringLiteral("setDesktopFileName(resolvedAppId())"), mainAt);
+        QVERIFY2(setAt > mainAt, "main() never sets the desktop file name");
+        static const QRegularExpression appCtor(QStringLiteral(
+            "(QGuiApplication|QCoreApplication|QApplication) \\w+\\(argc, argv\\)"
+            "|make_unique<QGuiApplication>\\(argc, argv\\)"));
+        const auto match = appCtor.match(main, mainAt + 1);
+        QVERIFY2(match.hasMatch(),
+                 "the scan found no application construction in main()");
+        QVERIFY2(setAt < match.capturedStart(),
+                 "the desktop file name is set after an application object "
+                 "exists: Qt's host-portal registration is then queued "
+                 "behind the platform theme's portal call, which fixes an "
+                 "empty app id for the connection and gets Register refused");
     }
 
     void anAppImageRunPublishesItsOwnLauncherEntry()

@@ -435,8 +435,12 @@ Item {
                 objectName: "mediaBrowserResultsScope"
                 anchors.fill: parent
                 activeFocusOnTab: true
-                onActiveFocusChanged: if (activeFocus)
-                    (root.gridMode ? grid : list).forceActiveFocus()
+                onActiveFocusChanged: if (activeFocus) {
+                    var view = root.gridMode ? grid : list
+                    if (view.count > 0 && view.currentIndex < 0)
+                        view.currentIndex = 0
+                    view.forceActiveFocus()
+                }
 
                 GridView {
                     id: grid
@@ -457,7 +461,9 @@ Item {
                     cellWidth: Math.max(96, Math.floor(width / Math.max(1,
                         Math.floor(width / 116))))
                     cellHeight: cellWidth
-                    ScrollBar.vertical: AppScrollBar {}
+                    onCountChanged: if (count > 0 && currentIndex < 0)
+                        currentIndex = 0
+                    ScrollBar.vertical: AppScrollBar { focusPolicy: Qt.NoFocus }
                     SmoothWheelArea {}
                     onContentYChanged: {
                         if (contentY + height > contentHeight - cellHeight * 2)
@@ -487,7 +493,9 @@ Item {
                     Keys.onSpacePressed: root.activate(currentIndex)
                     Keys.onMenuPressed: if (currentItem) currentItem.openMenu()
                     Keys.onPressed: (event) => root.navigate(this, event)
-                    ScrollBar.vertical: AppScrollBar {}
+                    onCountChanged: if (count > 0 && currentIndex < 0)
+                        currentIndex = 0
+                    ScrollBar.vertical: AppScrollBar { focusPolicy: Qt.NoFocus }
                     SmoothWheelArea {}
                     onContentYChanged: {
                         if (contentY + height > contentHeight - height)

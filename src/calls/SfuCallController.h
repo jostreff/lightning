@@ -897,6 +897,7 @@ private Q_SLOTS:
     void onShareAudioRebuildWanted(const QString &cid);
     void onEngineTransportState(int target, const QString &state);
     void onSignalResumed();
+    void onSubscriberSignalResumed(int id);
     void onEnginePublishFailed(const QString &cid, const QString &category);
     void onCameraChoiceChanged();
     void onCameraCaptureReleased(const QString &cid);
@@ -1135,8 +1136,10 @@ private:
     void startKeyLane();
     void distributeKeyIfNeeded();
     void rotateMediaKey(const QList<KeyTarget> &targets, const char *reason);
-    void sendNewestKeyTo(const QList<KeyTarget> &targets);
-    void startUseKeyDelay(quint64 serial, bool reachesKeyInUse);
+    bool sendNewestKeyTo(const QList<KeyTarget> &targets);
+    void startUseKeyDelay(quint64 serial);
+    bool allPresentTargetsAnswered() const;
+    void onUseKeyDelayExpired();
     bool keySwitchPending() const;
     void adoptNewestKey();
     void installNewestKey();
@@ -1200,6 +1203,7 @@ private:
     CaptionStreamId m_captionStream;
 #endif
     QHash<int, QHash<QString, QVariantMap>> m_subscriberParticipants;
+    QSet<int> m_subscriberResumeSnapshotPending;
     QHash<QString, QVariantMap> m_publisherParticipants;
     QHash<int, QString> m_connectionOwnIdentity;
     QStringList m_connectionFocusUrls;
@@ -1531,7 +1535,10 @@ private:
     int m_adoptedKeyIndex = -1;
     QHash<QString, QString> m_keyRecipients;
     QHash<QString, QString> m_keyHolders;
-    QSet<QString> m_adoptedKeyRecipients;
+    QHash<QString, QString> m_answeredKeyRecipients;
+    QHash<QString, QString> m_adoptedKeyRecipients;
+    bool m_keySwitchConfirming = false;
+    bool m_keySwitchConfirmed = false;
     struct KeyResendBackoff {
         int failures = 0;
         qint64 notBeforeMs = 0;
@@ -1561,7 +1568,6 @@ private:
     struct KeySend {
         quint64 serial = 0;
         QStringList devices;
-        QStringList keyInUseHolders;
         QHash<QString, QString> instances;
     };
     void onMediaKeySent(quint64 op, bool ok, const QString &category,

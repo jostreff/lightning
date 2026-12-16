@@ -101,3 +101,90 @@ async fn crypto_store_identical_next_batch_token_save_does_not_grow_wal() {
     drop(store);
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// The persisted token only advances when a to-device event arrived.
+#[tokio::test]
+async fn empty_syncs_do_not_advance_the_persisted_next_batch_token() {
+    use std::{collections::BTreeMap, sync::Arc};
+
+    use matrix_sdk::ruma::{
+        OwnedDeviceId, OwnedUserId, UInt,
+        api::client::sync::sync_events::DeviceLists,
+        events::AnyToDeviceEvent,
+        serde::Raw,
+    };
+    use matrix_sdk_base::crypto::{
+        DecryptionSettings, EncryptionSyncChanges, OlmMachineBuilder, TrustRequirement,
+    };
+
+    let dir = store_dir("machine");
+    let store =
+        Arc::new(SqliteCryptoStore::open(&dir, None).await.expect("crypto store opens"));
+    let user_id = OwnedUserId::try_from("@idle:example.org").expect("user id");
+    let device_id = OwnedDeviceId::from("IDLEWAL01");
+    let machine = OlmMachineBuilder::new(&user_id, &device_id)
+        .with_crypto_store(Arc::clone(&store))
+        .build()
+        .await
+        .expect("olm machine");
+
+    let settings = DecryptionSettings {
+        sender_device_trust_requirement: TrustRequirement::Untrusted,
+    };
+    let dummy_event: Raw<AnyToDeviceEvent> =
+        Raw::from_json_string(r#"{"type":"m.lightning.idle_test","content":{}}"#.to_owned())
+            .expect("event");
+    let changed = DeviceLists::default();
+    let counts: BTreeMap<matrix_sdk::ruma::OneTimeKeyAlgorithm, UInt> = BTreeMap::new();
+
+    let sync = |events: Vec<Raw<AnyToDeviceEvent>>, token: &str| {
+        EncryptionSyncChanges {
+            to_device_events: events,
+            changed_devices: &changed,
+            one_time_keys_counts: &counts,
+            unused_fallback_keys: None,
+            next_batch_token: Some(token.to_owned()),
+        }
+    };
+
+    machine
+        .receive_sync_changes(sync(vec![dummy_event.clone()], "tok1"), &settings)
+        .await
+        .expect("first sync");
+    assert_eq!(
+        store.next_batch_token().await.unwrap().as_deref(),
+        Some("tok1"),
+        "a sync carrying a to-device event did not persist its token",
+    );
+    let before = wal_len(&dir, "matrix-sdk-crypto.sqlite3");
+    assert!(before > 0, "the first token save left nothing in the WAL");
+
+    for token in ["tok2", "tok3", "tok4", "tok5"] {
+        machine.receive_sync_changes(sync(vec![], token), &settings).await.expect("empty sync");
+    }
+    assert_eq!(
+        store.next_batch_token().await.unwrap().as_deref(),
+        Some("tok1"),
+        "an empty sync advanced the persisted next-batch token",
+    );
+    assert_eq!(
+        wal_len(&dir, "matrix-sdk-crypto.sqlite3"),
+        before,
+        "empty syncs appended to the WAL",
+    );
+
+    machine
+        .receive_sync_changes(sync(vec![dummy_event], "tok6"), &settings)
+        .await
+        .expect("sync with an event");
+    assert_eq!(
+        store.next_batch_token().await.unwrap().as_deref(),
+        Some("tok6"),
+        "a sync carrying a to-device event did not persist its token",
+    );
+
+    drop(machine);
+    store.close().await.unwrap();
+    drop(store);
+    let _ = fs::remove_dir_all(&dir);
+}

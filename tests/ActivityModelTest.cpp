@@ -2,6 +2,7 @@
 #include "matrix/MatrixClient.h"
 #include "models/ActivityModel.h"
 
+#include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QtTest/QtTest>
 #include <algorithm>
@@ -32,7 +33,17 @@ public:
     void stopSync() override {}
     ConnectionState connectionState() const override { return Syncing; }
     QList<RoomInfo> rooms() const override { return roomSet; }
-    QList<TimelineEvent> timeline(const QString &) const override { return {}; }
+    QHash<QString, QList<TimelineEvent>> timelines;
+    mutable int timelineCalls = 0;
+    QStringList threadQueries;
+    QList<TimelineEvent> timeline(const QString &roomId) const override
+    {
+        ++timelineCalls;
+        return timelines.value(roomId);
+    }
+    void queryThreadSubscription(const QString &roomId,
+                                 const QString &rootEventId) override
+    { threadQueries << roomId + QLatin1Char('|') + rootEventId; }
     QHash<QString, QString> displayNames;
     QString displayNameFor(const QString &, const QString &id) const override
     { return displayNames.value(id, id); }
@@ -2949,6 +2960,290 @@ private Q_SLOTS:
         Q_EMIT h.client.threadSubscriptionState(kRoom, QStringLiteral("$root"), true,
                                                 false, false);
         QCOMPARE(h.model.threadCoverage(QStringLiteral("following")), QString());
+    }
+
+    // Perf sweep (notifications-activity): threadActivity used to preview
+    // every event of every room timeline it touched, and rescan a room's
+    // timeline once per personal thread. Only the roots it actually shows
+    // need a preview, and each room's timeline may be read once.
+    void threadActivityScansEachTimelineOnceForOnlyTheRootsItShows()
+    {
+        Harness h;
+        const int rooms = 24;
+        const int perRoom = 300;
+        QVariantList entries;
+        for (int r = 0; r < rooms; ++r) {
+            const QString roomId = QStringLiteral("!room%1:mock.local").arg(r);
+            QList<TimelineEvent> timeline;
+            for (int i = 0; i < perRoom; ++i) {
+                TimelineEvent e;
+                e.eventId = QStringLiteral("$noise%1-%2").arg(r).arg(i);
+                e.roomId = roomId;
+                e.sender = QStringLiteral("@bob:mock.local");
+                e.type = TimelineEvent::TextMessage;
+                e.body = QStringLiteral("filler text %1").arg(i);
+                e.formattedBody = QStringLiteral("<p><strong>filler</strong> %1 %2</p>")
+                                      .arg(i).arg(QString(400, QLatin1Char('x')));
+                e.timestamp = QDateTime::fromMSecsSinceEpoch(1000 + i);
+                timeline.append(e);
+            }
+            for (int k = 0; k < 3; ++k) {
+                TimelineEvent root = timeline.at(50 + k * 7);
+                root.eventId = QStringLiteral("$root%1-%2").arg(r).arg(k);
+                root.formattedBody =
+                    QStringLiteral("<strong>Root %1-%2</strong>").arg(r).arg(k);
+                root.body = QStringLiteral("Root %1-%2").arg(r).arg(k);
+                timeline[50 + k * 7] = root;
+            }
+            h.client.timelines.insert(roomId, timeline);
+            for (int k = 0; k < 3; ++k)
+                entries.append(QVariantMap{
+                    { QStringLiteral("eventId"),
+                      QStringLiteral("$reply%1-%2").arg(r).arg(k) },
+                    { QStringLiteral("roomId"), roomId },
+                    { QStringLiteral("threadRootId"),
+                      QStringLiteral("$root%1-%2").arg(r).arg(k) },
+                    { QStringLiteral("senderId"), QStringLiteral("@bob:mock.local") },
+                    { QStringLiteral("kind"), QStringLiteral("mention") },
+                    { QStringLiteral("preview"), QStringLiteral("reply") },
+                    { QStringLiteral("timestampMs"), qint64(5000 + r * 10 + k) } });
+        }
+        h.model.seed(entries);
+        QList<ActivityModel::PersonalThread> personal;
+        for (int i = 0; i < 10; ++i) {
+            ActivityModel::PersonalThread p;
+            p.roomId = QStringLiteral("!room0:mock.local");
+            p.rootId = QStringLiteral("$noise0-%1").arg(100 + i);
+            p.eventId = p.rootId;
+            p.saved = true;
+            personal.append(p);
+        }
+        for (int i = 0; i < 5; ++i) {
+            ActivityModel::PersonalThread p;
+            p.roomId = QStringLiteral("!room1:mock.local");
+            p.rootId = QStringLiteral("$noise1-%1").arg(120 + i);
+            p.eventId = p.rootId;
+            p.needsReply = true;
+            personal.append(p);
+        }
+        h.model.setPersonalThreadSource([&] { return personal; });
+
+        h.client.timelineCalls = 0;
+        QElapsedTimer timer;
+        timer.start();
+        const QVariantList rows = h.model.threadActivity(QStringLiteral("all"));
+        qWarning() << "threadActivity(all) rows=" << rows.size()
+                << "timelineCalls=" << h.client.timelineCalls
+                << "ms=" << timer.elapsed();
+        QCOMPARE(rows.size(), rooms * 3 + 15);
+        QCOMPARE(h.client.timelineCalls, rooms);
+        QVERIFY(timer.elapsed() < 2000);
+        bool rootPreviewKept = false;
+        for (const QVariant &v : rows) {
+            const QVariantMap row = v.toMap();
+            if (row.value(QStringLiteral("rootEventId")).toString()
+                    == QLatin1String("$root0-0"))
+                rootPreviewKept = row.value(QStringLiteral("rootPreview")).toString()
+                                  == QLatin1String("Root 0-0");
+        }
+        QVERIFY(rootPreviewKept);
+    }
+
+    // Perf sweep: opening the Threads tab used to run a full threadActivity
+    // (timeline scans and previews for every room) just to learn the
+    // (room, root) pairs whose subscription to ask about.
+    void refreshThreadFollowingAsksRootsWithoutScanningTimelines()
+    {
+        Harness h;
+        QVariantList entries;
+        for (int r = 0; r < 3; ++r) {
+            const QString roomId = QStringLiteral("!room%1:mock.local").arg(r);
+            QList<TimelineEvent> timeline;
+            for (int i = 0; i < 200; ++i) {
+                TimelineEvent e;
+                e.eventId = QStringLiteral("$n%1-%2").arg(r).arg(i);
+                e.roomId = roomId;
+                e.sender = QStringLiteral("@bob:mock.local");
+                e.type = TimelineEvent::TextMessage;
+                e.body = QStringLiteral("filler");
+                e.formattedBody = QStringLiteral("<p>%1</p>")
+                                      .arg(QString(400, QLatin1Char('x')));
+                e.timestamp = QDateTime::fromMSecsSinceEpoch(1000 + i);
+                timeline.append(e);
+            }
+            h.client.timelines.insert(roomId, timeline);
+            for (int k = 0; k < 2; ++k)
+                entries.append(QVariantMap{
+                    { QStringLiteral("eventId"),
+                      QStringLiteral("$reply%1-%2").arg(r).arg(k) },
+                    { QStringLiteral("roomId"), roomId },
+                    { QStringLiteral("threadRootId"),
+                      QStringLiteral("$root%1-%2").arg(r).arg(k) },
+                    { QStringLiteral("senderId"), QStringLiteral("@bob:mock.local") },
+                    { QStringLiteral("kind"), QStringLiteral("thread") },
+                    { QStringLiteral("preview"), QStringLiteral("reply") },
+                    { QStringLiteral("timestampMs"), qint64(2000 + r * 10 + k) } });
+        }
+        h.model.seed(entries);
+        QList<ActivityModel::PersonalThread> personal;
+        ActivityModel::PersonalThread p;
+        p.roomId = QStringLiteral("!room0:mock.local");
+        p.rootId = QStringLiteral("$root0-0");
+        p.eventId = QStringLiteral("$reply0-0");
+        p.saved = true;
+        personal.append(p);
+        ActivityModel::PersonalThread q = p;
+        q.roomId = QStringLiteral("!room9:mock.local");
+        q.rootId = QStringLiteral("$extra");
+        personal.append(q);
+        h.model.setPersonalThreadSource([&] { return personal; });
+
+        h.client.timelineCalls = 0;
+        h.client.threadQueries.clear();
+        QElapsedTimer timer;
+        timer.start();
+        h.model.refreshThreadFollowing();
+        qWarning() << "refreshThreadFollowing queries=" << h.client.threadQueries.size()
+                << "timelineCalls=" << h.client.timelineCalls
+                << "ms=" << timer.elapsed();
+        QCOMPARE(h.client.timelineCalls, 0);
+        QCOMPARE(h.client.threadQueries.size(), 7);
+        QVERIFY(h.client.threadQueries.contains(
+            QStringLiteral("!room9:mock.local|$extra")));
+        h.model.refreshThreadFollowing();
+        QCOMPARE(h.client.threadQueries.size(), 7);
+    }
+
+    void refreshThreadFollowingHonoursTheActiveSearchQuery()
+    {
+        Harness h;
+        const auto entry = [](const QString &id, const QString &root, const QString &preview,
+                              qint64 ts) {
+            return QVariantMap{
+                { QStringLiteral("eventId"), id },
+                { QStringLiteral("roomId"), kRoom },
+                { QStringLiteral("threadRootId"), root },
+                { QStringLiteral("senderId"), QStringLiteral("@bob:mock.local") },
+                { QStringLiteral("kind"), QStringLiteral("mention") },
+                { QStringLiteral("preview"), preview },
+                { QStringLiteral("timestampMs"), ts } };
+        };
+        h.model.seed({ entry(QStringLiteral("$needle"), QStringLiteral("$rootNeedle"),
+                             QStringLiteral("a needle in here"), 300),
+                       entry(QStringLiteral("$other"), QStringLiteral("$rootOther"),
+                             QStringLiteral("something else entirely"), 200) });
+        h.model.setProperty("searchQuery", QStringLiteral("needle"));
+        h.client.threadQueries.clear();
+        h.model.refreshThreadFollowing();
+        QCOMPARE(h.client.threadQueries,
+                 QStringList{ kRoom + QLatin1Char('|') + QStringLiteral("$rootNeedle") });
+    }
+
+    // Perf sweep: every read receipt used to reset the whole activity model
+    // (countChanged + thread revision) even when no row enters or leaves.
+    // With unseen-only off, marking rows seen is a data change, not a reset.
+    void markRoomReadUpToSignalsRowsWithoutResettingTheModel()
+    {
+        Harness h;
+        const auto entry = [](const QString &id, qint64 ts) {
+            return QVariantMap{
+                { QStringLiteral("eventId"), id },
+                { QStringLiteral("roomId"), kRoom },
+                { QStringLiteral("senderId"), QStringLiteral("@bob:mock.local") },
+                { QStringLiteral("kind"), QStringLiteral("mention") },
+                { QStringLiteral("preview"), QStringLiteral("hi") },
+                { QStringLiteral("timestampMs"), ts } };
+        };
+        h.model.seed({ entry(QStringLiteral("$a"), 100), entry(QStringLiteral("$b"), 200),
+                       entry(QStringLiteral("$c"), 300) });
+        QCOMPARE(h.model.unseenCount(), 3);
+        QSignalSpy resets(&h.model, &QAbstractItemModel::modelReset);
+        QSignalSpy changed(&h.model, &QAbstractItemModel::dataChanged);
+        h.model.markRoomReadUpTo(kRoom, 250);
+        QCOMPARE(resets.size(), 0);
+        QVERIFY(changed.size() >= 1);
+        QCOMPARE(h.model.unseenCount(), 1);
+        QCOMPARE(h.model.rowCount(), 3);
+        QVERIFY(!h.row(0).value(QStringLiteral("seen")).toBool());
+        QVERIFY(h.row(1).value(QStringLiteral("seen")).toBool());
+
+        h.model.setUnseenOnly(true);
+        QCOMPARE(h.model.rowCount(), 1);
+        h.model.markRoomReadUpTo(kRoom, 1000);
+        QCOMPARE(h.model.rowCount(), 0);
+    }
+
+    // Perf sweep measurement table at the model's caps (400 entries, large
+    // timelines): numbers are reported, bounds are sanity ceilings only.
+    void perfSweepReportsInteractionCosts()
+    {
+        Harness h;
+        const int rooms = 30;
+        for (int r = 0; r < rooms; ++r) {
+            const QString roomId = QStringLiteral("!room%1:mock.local").arg(r);
+            RoomInfo info;
+            info.id = roomId;
+            info.name = QStringLiteral("Room %1").arg(r);
+            info.unreadCount = 3;
+            info.highlightCount = 1000;
+            h.client.roomSet.append(info);
+            QList<TimelineEvent> timeline;
+            for (int i = 0; i < 400; ++i) {
+                TimelineEvent e;
+                e.eventId = QStringLiteral("$n%1-%2").arg(r).arg(i);
+                e.roomId = roomId;
+                e.sender = QStringLiteral("@bob:mock.local");
+                e.type = TimelineEvent::TextMessage;
+                e.body = QStringLiteral("filler %1").arg(i);
+                e.formattedBody = QStringLiteral("<p><strong>filler</strong> %1</p>")
+                                      .arg(QString(300, QLatin1Char('x')));
+                e.timestamp = QDateTime::fromMSecsSinceEpoch(1000 + i);
+                timeline.append(e);
+            }
+            h.client.timelines.insert(roomId, timeline);
+        }
+        QVariantList entries;
+        for (int i = 0; i < 400; ++i) {
+            const int r = i % rooms;
+            const QString roomId = QStringLiteral("!room%1:mock.local").arg(r);
+            entries.append(QVariantMap{
+                { QStringLiteral("eventId"), QStringLiteral("$e%1").arg(i) },
+                { QStringLiteral("roomId"), roomId },
+                { QStringLiteral("threadRootId"),
+                  i % 3 == 0 ? QStringLiteral("$n%1-%2").arg(r).arg(i % 400)
+                             : QString() },
+                { QStringLiteral("senderId"), QStringLiteral("@bob:mock.local") },
+                { QStringLiteral("kind"),
+                  i % 4 == 0 ? QStringLiteral("dm")
+                             : i % 3 == 0 ? QStringLiteral("thread")
+                                          : QStringLiteral("mention") },
+                { QStringLiteral("preview"), QStringLiteral("hello there") },
+                { QStringLiteral("timestampMs"), qint64(10000 + i) } });
+        }
+        h.model.seed(entries);
+        QCOMPARE(h.model.rowCount(), 400);
+
+        const auto measure = [this](const char *name, const std::function<void()> &fn) {
+            QElapsedTimer timer;
+            timer.start();
+            fn();
+            qWarning() << "perfSweep" << name << "ms=" << timer.elapsed();
+            QVERIFY2(timer.elapsed() < 5000, name);
+        };
+        measure("threadActivity(all)", [&] { h.model.threadActivity(QStringLiteral("all")); });
+        measure("threadActivity(unread)", [&] { h.model.threadActivity(QStringLiteral("unread")); });
+        measure("catchUp", [&] { h.model.catchUp(); });
+        measure("unseenCount x20", [&] {
+            for (int i = 0; i < 20; ++i)
+                h.model.unseenCount();
+        });
+        measure("open($e399)", [&] { h.model.open(QStringLiteral("$e399")); });
+        measure("refreshThreadFollowing", [&] { h.model.refreshThreadFollowing(); });
+        measure("markAllSeen", [&] { h.model.markAllSeen(); });
+        measure("setSearchQuery", [&] { h.model.setSearchQuery(QStringLiteral("hello")); });
+        measure("markRoomReadNow", [&] {
+            h.model.markRoomReadNow(QStringLiteral("!room0:mock.local"));
+        });
     }
 };
 

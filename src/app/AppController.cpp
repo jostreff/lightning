@@ -707,6 +707,9 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     connect(m_settings.get(), &SettingsManager::keepMediaOnDeviceChanged, this,
             [this] { applyKeepMediaOnDevice(); });
     applyKeepMediaOnDevice();
+    connect(m_settings.get(), &SettingsManager::eventCacheRetentionDaysChanged, this,
+            [this] { applyEventCacheRetentionDays(); });
+    applyEventCacheRetentionDays();
     connect(m_settings.get(), &SettingsManager::labsProtectFreshStoresChanged, this,
             [this] {
                 applyStoreProtectionPreference();
@@ -3296,6 +3299,7 @@ true, ringSeconds, acceptOffered,
                 }
             });
     primaryPane()->pinned()->setClient(m_client.get());
+    primaryPane()->roomPolls()->setClient(m_client.get());
     m_savedMessages->setClient(m_client.get());
     m_reminders->setClient(m_client.get());
     m_messageExpiry->setClient(m_client.get());
@@ -5278,6 +5282,14 @@ void AppController::applyKeepMediaOnDevice()
 #endif
 }
 
+void AppController::applyEventCacheRetentionDays()
+{
+#ifdef ENABLE_RUST_SDK_BACKEND
+    RustSdkMatrixClient::setEventCacheRetentionDays(
+        m_settings->eventCacheRetentionDays());
+#endif
+}
+
 void AppController::applyStoreProtectionPreference()
 {
     // Request only: the next store open decides, toggling never reopens one.
@@ -5589,6 +5601,7 @@ void AppController::wireExtraPane(ConversationPane *pane)
     });
 
     pane->pinned()->setClient(m_client.get());
+    pane->roomPolls()->setClient(m_client.get());
     pane->openRoomPermissions()->setClient(m_client.get());
     connect(pane->openRoomPermissions(), &OpenRoomPermissions::answerReceived,
             this, &AppController::notifyCallResultChanged);
@@ -8921,6 +8934,7 @@ ConversationPane *AppController::createDetachedPaneForTest()
     pane->readReceipts()->setClient(m_client.get());
     pane->readReceipts()->setTimelineModel(timeline);
     pane->pinned()->setClient(m_client.get());
+    pane->roomPolls()->setClient(m_client.get());
     pane->openRoomPermissions()->setClient(m_client.get());
     pane->timelineScroll()->setWheelSpeedValue(m_settings->timelineWheelSpeed());
     pane->threadScroll()->setWheelSpeedValue(m_settings->timelineWheelSpeed());
@@ -9571,6 +9585,8 @@ void AppController::registerMainWindow(QObject *window)
         disconnect(m_mainWindow, nullptr, this, nullptr);
     }
     m_mainWindow = quick;
+    if (m_panes)
+        m_panes->setRenderWindow(quick);
     quick->installEventFilter(this);
     connect(quick, &QWindow::activeChanged, this,
             &AppController::refreshMainWindowState);
@@ -9624,6 +9640,7 @@ bool AppController::focusBelongsToMainWindow(const QWindow *main,
 
 void AppController::refreshMainWindowState()
 {
+    refreshAnimationsSuspended();
     if (!primaryPane()->readReceipts())
         return;
     QQuickWindow *window = mainWindow();
@@ -10720,6 +10737,28 @@ void AppController::cancelVerification()
 #ifdef ENABLE_RUST_SDK_BACKEND
     if (m_backend != RustBackend || !m_client)
         return;
+    const bool terminal = m_verificationState == QLatin1String("done")
+        || m_verificationState == QLatin1String("cancelled")
+        || m_verificationState.startsWith(QLatin1String("failed"));
+    if (!terminal && !m_verificationState.isEmpty()
+        && !m_verificationFlowId.isEmpty()) {
+        const QString flowId = m_verificationFlowId;
+        if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get()))
+            rust->cancelVerification(flowId);
+        // The SDK may answer synchronously; keep its terminal state.
+        if (m_verificationFlowId != flowId
+            || m_verificationState == QLatin1String("done")
+            || m_verificationState == QLatin1String("cancelled")
+            || m_verificationState.startsWith(QLatin1String("failed")))
+            return;
+        m_verificationCancelReason = QStringLiteral("cancelled_local");
+        m_verificationFailureCategory.clear();
+        m_verificationStartAttempt = 0;
+        m_verificationState = QStringLiteral("cancelled");
+        clearVerificationQr();
+        Q_EMIT verificationStateChanged();
+        return;
+    }
     if (!m_verificationFlowId.isEmpty() || m_verificationStartAttempt != 0) {
         if (auto *rust = qobject_cast<RustSdkMatrixClient *>(m_client.get()))
             rust->cancelVerification(m_verificationFlowId);
@@ -11689,9 +11728,12 @@ void AppController::setCurrentScreen(Screen s)
         return;
     qCInfo(lcApp) << "screen change" << int(m_currentScreen) << "->" << int(s)
                   << "(0=Login, 1=Main, 2=Settings, 3=Boot)";
+    const Screen previous = m_currentScreen;
     m_currentScreen = s;
     if (m_panes)
-        m_panes->setMainScreenShown(s == MainScreen);
+        m_panes->setScreenVisibility(
+            s == MainScreen || (s == SettingsScreen && previous == MainScreen),
+            s == SettingsScreen);
     Q_EMIT currentScreenChanged();
     if (s == MainScreen)
         scheduleStartupComposerFocus();

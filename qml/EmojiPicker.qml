@@ -261,11 +261,12 @@ AnchoredPopup {
         if (!anchorItem)
             placeAtPoint()
         search.text = ""
-        app.emojiCatalog.searchText = ""
         if (reactionMode) {
-            app.emojiCatalog.category = "Recently Used"
+            app.emojiCatalog.prepareForPickerOpen("Recently Used")
             if (app.emojiCatalog.count === 0)
                 app.emojiCatalog.category = "Smileys & Emotion"
+        } else {
+            app.emojiCatalog.prepareForPickerOpen("")
         }
         previewEmoji = ""
         previewName = ""

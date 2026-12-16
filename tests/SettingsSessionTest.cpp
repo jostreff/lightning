@@ -159,6 +159,7 @@ private Q_SLOTS:
     void normalizedIdentityClearsLegacyKey();
     void reportsSecretCleanupFailureButClearsMetadata();
     void clearingAnAccountRemovesEveryStoreKeyFromTheSharedLegacyCopy();
+    void signingOutAnAdoptedAccountRemovesItsPreRotationLegacyTokens();
     void clearingWithoutALegacyTokenStillRemovesOwnStoreKeys();
     void aPartlyFailedLegacyDeletionKeepsTheCurrentSecretsForARetry();
     void aPendingSignOutJournalRecordsTheVaultAndCleanupInventory();
@@ -206,7 +207,7 @@ private Q_SLOTS:
     void uiFontPersistsPerAccountAndValidates();
     void forwardingPreferencesPersistWithoutChangingAnotherAccountsDefaults();
     void loginHomeserverPrefillIsAccountIndependent();
-    void hiddenImagesPersistPerAccountAndSurviveSigningOut();
+    void hiddenImagesAreSessionOnlyPerAccount();
     void hidingPastTheCapacityKeepsEarlierPreferences();
     void selectiveUnhideAtCapacityKeepsNeighboursAndStaysInItsAccount();
     void pickerSizeIsWhitelistedBoundedAndForgettable();
@@ -224,6 +225,8 @@ private Q_SLOTS:
     void strictDeviceTrustDefaultsOffAndPersists();
     void noiseSuppressionDefaultsToOffPersistsAndFallsBack();
     void keepMediaOnDeviceDefaultsOnAndPersists();
+    void eventCacheRetentionDefaultsToThirtyDaysPersistsAndClamps();
+    void theEventCacheRetentionComboLivesOutsideLabs();
     void developerToolsDefaultOffAndPersist();
     void theKeepMediaCheckboxSaysWhereEncryptedMediaIsKept();
     void switchingAccountsReAnnouncesEveryAccountScopedAppearanceValue();
@@ -627,6 +630,83 @@ void SettingsSessionTest::clearingAnAccountRemovesEveryStoreKeyFromTheSharedLega
     QVERIFY(secrets.hasLegacy(bob, QStringLiteral("accessToken")));
     QVERIFY(secrets.hasLegacy(bob, QStringLiteral("stateStoreKey")));
     QVERIFY(settings.hasSavedAccount(bob));
+}
+
+void SettingsSessionTest::signingOutAnAdoptedAccountRemovesItsPreRotationLegacyTokens()
+{
+    const QString alice = QStringLiteral("@alice:matrix.example");
+    const QString bob = QStringLiteral("@bob:matrix.example");
+    const QString carol = QStringLiteral("@carol:matrix.example");
+    seedAccountRecord(alice, QStringLiteral("https://matrix.example"));
+    seedAccountRecord(bob, QStringLiteral("https://matrix.example"));
+    seedAccountRecord(carol, QStringLiteral("https://matrix.example"));
+
+    FakeSecretStore secrets;
+    secrets.setShared(true);
+    secrets.seedLegacy(alice, QStringLiteral("accessToken"),
+                       QStringLiteral("alice-access-adopted"));
+    secrets.seedLegacy(alice, QStringLiteral("refreshToken"),
+                       QStringLiteral("alice-refresh-adopted"));
+    secrets.seedLegacy(bob, QStringLiteral("accessToken"),
+                       QStringLiteral("bob-access-adopted"));
+    secrets.seedLegacy(bob, QStringLiteral("refreshToken"),
+                       QStringLiteral("bob-refresh-adopted"));
+    secrets.seedLegacy(carol, QStringLiteral("accessToken"),
+                       QStringLiteral("carol-access-adopted"));
+    secrets.seedLegacy(carol, QStringLiteral("refreshToken"),
+                       QStringLiteral("carol-refresh-adopted"));
+
+    {
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        QCOMPARE(secrets.readSecret(alice, QStringLiteral("accessToken")),
+                 QStringLiteral("alice-access-adopted"));
+        QVERIFY(settings.keyringItemsAdoptedUnverified(alice));
+
+        const QByteArray onDisk =
+            settingsFileBytes(QSettings().fileName());
+        QVERIFY2(!onDisk.contains("alice-access-adopted")
+                     && !onDisk.contains("alice-refresh-adopted"),
+                 "an adopted token reached the settings file in clear");
+
+        QVERIFY(settings.updateSessionTokens(
+            alice, QStringLiteral("alice-access-rotated"),
+            QStringLiteral("alice-refresh-rotated")));
+        QVERIFY(settings.updateSessionTokens(
+            bob, QStringLiteral("bob-access-rotated"),
+            QStringLiteral("bob-refresh-rotated")));
+        QVERIFY(settings.updateSessionTokens(
+            carol, QStringLiteral("carol-access-rotated"),
+            QStringLiteral("carol-refresh-rotated")));
+    }
+    secrets.seedLegacy(bob, QStringLiteral("accessToken"),
+                       QStringLiteral("bob-access-other-install"));
+    secrets.seedLegacy(bob, QStringLiteral("refreshToken"),
+                       QStringLiteral("bob-refresh-other-install"));
+    secrets.seedLegacy(carol, QStringLiteral("accessToken"),
+                       QStringLiteral("carol-access-other-install"));
+
+    SettingsManager reopened;
+    reopened.setSecretStore(&secrets);
+
+    QVERIFY(reopened.clearSessionForAccount(alice));
+    QVERIFY2(!secrets.hasLegacy(alice, QStringLiteral("accessToken")),
+             "the pre-rotation legacy access token survived sign-out");
+    QVERIFY2(!secrets.hasLegacy(alice, QStringLiteral("refreshToken")),
+             "the pre-rotation legacy refresh token survived sign-out");
+    QVERIFY(secrets.readSecret(alice, QStringLiteral("accessToken")).isEmpty());
+
+    QVERIFY(reopened.clearSessionForAccount(bob));
+    QCOMPARE(secrets.readLegacySecret(bob, QStringLiteral("accessToken")),
+             QStringLiteral("bob-access-other-install"));
+    QCOMPARE(secrets.readLegacySecret(bob, QStringLiteral("refreshToken")),
+             QStringLiteral("bob-refresh-other-install"));
+
+    QVERIFY(reopened.clearSessionForAccount(carol));
+    QCOMPARE(secrets.readLegacySecret(carol, QStringLiteral("accessToken")),
+             QStringLiteral("carol-access-other-install"));
+    QVERIFY2(!secrets.hasLegacy(carol, QStringLiteral("refreshToken")),
+             "an adopted legacy refresh token survived on its own proof");
 }
 
 void SettingsSessionTest::aPendingSignOutJournalRecordsTheVaultAndCleanupInventory()
@@ -2222,7 +2302,7 @@ void SettingsSessionTest::windowGeometryRoundTripsAndRefusesAnUnrestorableSize()
     }
 }
 
-void SettingsSessionTest::hiddenImagesPersistPerAccountAndSurviveSigningOut()
+void SettingsSessionTest::hiddenImagesAreSessionOnlyPerAccount()
 {
     const QString key = QStringLiteral("$evt-persist:example.org");
 
@@ -2254,20 +2334,27 @@ void SettingsSessionTest::hiddenImagesPersistPerAccountAndSurviveSigningOut()
         store.setSettings(&settings);
         store.hide(key);
         QVERIFY2(settings.hiddenMediaKeys().contains(key),
-                 "hiding did not persist");
+                 "hiding did not persist within the session");
 
         store.resetForSession();
         QVERIFY(!store.isHidden(key));
         QVERIFY2(settings.hiddenMediaKeys().contains(key),
-                 "signing out ERASED the account's hidden images");
+                 "resetForSession erased this session's stored list");
+
+        MediaVisibilityStore restarted;
+        restarted.setSettings(&settings);
+        QVERIFY2(!restarted.isHidden(key),
+                 "the image stayed hidden across a restart");
+        QVERIFY2(settings.hiddenMediaKeys().isEmpty(),
+                 "a restart left the stored hidden list behind");
     }
 
     {
         SettingsManager settings;
         MediaVisibilityStore store;
         store.setSettings(&settings);
-        QVERIFY2(store.isHidden(key),
-                 "the image did not stay hidden across a restart");
+        QVERIFY2(!store.isHidden(key),
+                 "the image stayed hidden across a restart");
 
         store.clear();
         QVERIFY(!store.isHidden(key));
@@ -2316,13 +2403,10 @@ void SettingsSessionTest::selectiveUnhideAtCapacityKeepsNeighboursAndStaysInItsA
 
     SettingsManager settings;
     QCOMPARE(settings.activeAccountUserId(), QStringLiteral("@alice:example.org"));
-    QStringList seeded;
-    seeded.reserve(MediaVisibilityStore::kMaxHidden);
-    for (int i = 0; i < MediaVisibilityStore::kMaxHidden; ++i)
-        seeded << QStringLiteral("$evt-%1:example.org").arg(i);
-    settings.setHiddenMediaKeys(seeded);
     MediaVisibilityStore store;
     store.setSettings(&settings);
+    for (int i = 0; i < MediaVisibilityStore::kMaxHidden; ++i)
+        store.hide(QStringLiteral("$evt-%1:example.org").arg(i));
     QCOMPARE(store.hiddenCount(), MediaVisibilityStore::kMaxHidden);
     QCOMPARE(settings.hiddenMediaKeys().size(), MediaVisibilityStore::kMaxHidden);
 
@@ -2479,6 +2563,59 @@ void SettingsSessionTest::keepMediaOnDeviceDefaultsOnAndPersists()
     }
     SettingsManager reopened;
     QVERIFY(!reopened.keepMediaOnDevice());
+}
+
+void SettingsSessionTest::eventCacheRetentionDefaultsToThirtyDaysPersistsAndClamps()
+{
+    {
+        SettingsManager settings;
+        QCOMPARE(settings.eventCacheRetentionDays(), 30);
+
+        QSignalSpy spy(&settings, &SettingsManager::eventCacheRetentionDaysChanged);
+        settings.setEventCacheRetentionDays(90);
+        QCOMPARE(settings.eventCacheRetentionDays(), 90);
+        QCOMPARE(spy.count(), 1);
+        settings.setEventCacheRetentionDays(90);
+        QCOMPARE(spy.count(), 1);
+
+        settings.setEventCacheRetentionDays(0);
+        QCOMPARE(settings.eventCacheRetentionDays(), 1);
+        settings.setEventCacheRetentionDays(999999);
+        QCOMPARE(settings.eventCacheRetentionDays(), 3650);
+    }
+    SettingsManager reopened;
+    QCOMPARE(reopened.eventCacheRetentionDays(), 3650);
+
+    {
+        QSettings raw;
+        raw.setValue(QStringLiteral("privacy/eventCacheRetentionDays"),
+                     QStringLiteral("bogus"));
+        raw.sync();
+    }
+    SettingsManager fallback;
+    QCOMPARE(fallback.eventCacheRetentionDays(), 30);
+}
+
+void SettingsSessionTest::theEventCacheRetentionComboLivesOutsideLabs()
+{
+    QFile file(QStringLiteral(REPO_ROOT "/qml/SettingsScreen.qml"));
+    QVERIFY2(file.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(file.errorString()));
+    const QString qml = QString::fromUtf8(file.readAll());
+    const qsizetype combo = qml.indexOf(
+        QLatin1String("objectName: \"eventCacheRetentionCombo\""));
+    QVERIFY2(combo >= 0, "the event cache retention combo is missing");
+    QVERIFY2(qml.contains(QLatin1String("id: eventCacheRetentionCombo")),
+             "the retention combo has no id for its settings connection");
+    QVERIFY(qml.contains(QLatin1String(
+        "app.settings.eventCacheRetentionDays = currentValue")));
+    QVERIFY(qml.contains(QLatin1String(
+        "{ label: qsTr(\"30 days\"), value: 30 }")));
+    const qsizetype labs = qml.indexOf(QLatin1String("root.sectionLive(\"labs\")"));
+    QVERIFY2(labs > combo, "the retention combo must not sit in the Labs section");
+    const qsizetype privacy = qml.lastIndexOf(
+        QLatin1String("root.sectionLive(\"privacy\")"), combo);
+    QVERIFY2(privacy >= 0, "the retention combo is not in a privacy loader");
 }
 
 void SettingsSessionTest::theKeepMediaCheckboxSaysWhereEncryptedMediaIsKept()

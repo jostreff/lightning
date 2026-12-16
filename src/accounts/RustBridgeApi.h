@@ -181,7 +181,7 @@ public:
         const QByteArray a = hs.toUtf8(), b = user.toUtf8(), c = device.toUtf8(),
                          d = clientId.toUtf8(), e = access.toUtf8(), f = refresh.toUtf8();
         return take(mx_rust_oauth_restore(h, a.constData(), b.constData(), c.constData(),
-                                          d.constData(), e.constData(), f.constData()));
+                                          d.constData(), e.constData(), f.constData(), 0));
     }
     void startSync(void *h) override { mx_rust_start_sync(h); }
     bool stopSync(void *h) override { return mx_rust_stop_sync(h) == 1; }

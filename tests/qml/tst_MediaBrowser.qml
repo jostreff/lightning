@@ -65,6 +65,23 @@ TestCase {
             height: 700
         }
     }
+    // Mirrors the pane slot's focus scope (WorkspacePanes): focus bound to a bool.
+    Component {
+        id: hostedBrowserComponent
+        FocusScope {
+            id: wrap
+            property var model: null
+            property bool paneFocused: true
+            focus: wrap.paneFocused
+            width: 300
+            height: 700
+            MediaBrowser {
+                objectName: "mediaBrowserHosted"
+                anchors.fill: parent
+                model: wrap.model
+            }
+        }
+    }
 
     function fillModel(m, n, kind) {
         for (var i = 0; i < n; ++i)
@@ -238,6 +255,54 @@ TestCase {
         tryVerify(function() {
             return grid.currentItem !== null && grid.currentItem.eventId === "$e4"
         }, 2000)
+    }
+
+    function test_tabLandingAfterRefillInHostedScopeShowsRingAndOpens() {
+        var m = createTemporaryObject(modelComponent, test)
+        var wrap = createTemporaryObject(hostedBrowserComponent, test)
+        verify(wrap)
+        var b = find(wrap, "mediaBrowserHosted")
+        verify(b, "hosted browser")
+        var grid = findAll(b, function(i) { return i.objectName === "" && i.cellWidth !== undefined }, [])[0]
+        verify(grid, "grid")
+        wrap.model = m
+        fillModel(m, 12, "image")
+        m.clear()
+        fillModel(m, 12, "image")
+        // A reset refill can leave the current index cleared; landing must reselect.
+        grid.currentIndex = -1
+        var search = find(b, "mediaBrowserSearch")
+        verify(search, "search field")
+        var opened = []
+        b.openImagesRequested.connect(function(entries, index) { opened.push(index) })
+        search.forceActiveFocus()
+        verify(search.activeFocus)
+        var reached = false
+        for (var tab = 0; tab < 9 && !reached; ++tab) {
+            keyClick(Qt.Key_Tab)
+            reached = grid.activeFocus
+        }
+        verify(reached, "Tab from the search field never reached the grid in a hosted scope")
+        compare(grid.currentIndex, 0, "landing on the grid must select a tile")
+        verify(grid.currentItem !== null, "the current tile must exist")
+        var ring = find(grid.currentItem, "focusRing")
+        verify(ring && ring.visible, "the current tile shows a focus ring on landing")
+        keyClick(Qt.Key_Right)
+        compare(grid.currentIndex, 1)
+        keyClick(Qt.Key_Down)
+        verify(grid.currentIndex > 1, "Down must move to the tile below")
+        var at = grid.currentIndex
+        keyClick(Qt.Key_Return)
+        compare(opened.length, 1)
+        compare(opened[0], at)
+        keyClick(Qt.Key_Space)
+        compare(opened.length, 2)
+        compare(opened[1], at)
+        var bars = findAll(b, function(i) { return i.policy !== undefined }, [])
+        verify(bars.length >= 1, "media view scrollbars")
+        for (var k = 0; k < bars.length; ++k)
+            compare(bars[k].focusPolicy, Qt.NoFocus,
+                    "pin: media scrollbars take no keyboard focus")
     }
 
     function test_middleClickScrollerIsPresentOverTheResults() {

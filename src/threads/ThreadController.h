@@ -146,6 +146,7 @@ public:
                                 const QString &rootEventId);
     Q_INVOKABLE void reopen();
     Q_INVOKABLE void close();
+    void closeNow();
     void setOutgoingEmoji(
         std::function<void(QString &body, QVariantMap &bodySpec)> apply)
     { m_outgoingEmoji = std::move(apply); }
@@ -163,6 +164,7 @@ public:
     Q_INVOKABLE void beginReply(const QString &eventId);
     Q_INVOKABLE void cancelReply();
     Q_INVOKABLE void addAttachment(const QUrl &fileUrl);
+    Q_INVOKABLE void addAttachments(const QVariantList &fileUrls);
     Q_INVOKABLE void addDroppedAttachments(const QList<QUrl> &urls,
                                            const QString &portalKey);
     Q_INVOKABLE bool pasteFromClipboard();
@@ -247,6 +249,7 @@ private Q_SLOTS:
                                    bool ok, const QString &category);
 
 private:
+    void closeInternal(bool clearModelNow);
     void traceState(const char *reason) const;
     void setState(State state, const QString &failureCategory = QString());
     void onEventRedacted(const QString &roomId, const QString &eventId);
@@ -288,6 +291,23 @@ private:
     QString m_roomId;
     QString m_rootEventId;
     quint64 m_dropGeneration = 0;
+    int m_pasteEncodePending = 0;
+    bool m_pasteSendPending = false;
+    // Reply target captured when send-pending was recorded: the send itself
+    // may cancel the live reply before the encode lands.
+    QString m_pasteReplyToEventId;
+    void clearPasteSendPending()
+    {
+        m_pasteSendPending = false;
+        m_pasteReplyToEventId.clear();
+    }
+    void recordPasteSendPending()
+    {
+        if (m_pasteEncodePending <= 0)
+            return;
+        m_pasteSendPending = true;
+        m_pasteReplyToEventId = m_replyToEventId;
+    }
     QString m_failureCategory;
     QString m_replyToEventId;
     QString m_replyToSender;
@@ -317,7 +337,7 @@ private:
     void clearNavigation(bool clearMessage);
     void setNavigationHighlight(const QString &eventId);
     bool navigationStale() const;
-    bool threadUnreadHint(const QString &rootEventId) const;
+    bool unreadForEvent(const QString &roomId, const TimelineEvent &event) const;
     static QString threadReadKey(const QString &roomId, const QString &rootEventId);
     void noteThreadReadThrough(const QString &roomId, const QString &rootEventId,
                                qint64 timestampMs);

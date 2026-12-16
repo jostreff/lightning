@@ -74,7 +74,9 @@ int framesFromASingleCaptureBuffer(const QString &rateStage, int waitMs)
 {
     const QString description =
         QStringLiteral("appsrc name=src is-live=true format=time "
-                       "do-timestamp=true ! videoconvert ! videoscale ! %1 "
+                       "do-timestamp=true ! videoconvert ! videoscale "
+                       "! video/x-raw,width=(int)[1,1920],"
+                       "height=(int)[1,1080] ! %1 "
                        "! video/x-raw,width=(int)[1,1920],"
                        "height=(int)[1,1080],framerate=(fraction)30/1 "
                        "! fakesink name=sink sync=false async=false")
@@ -1068,6 +1070,26 @@ QByteArray opusSilenceFrame()
 QByteArray roomTrailer()
 {
     return QByteArray("k3P9dQ2mZ7xW4vB8nT1cY6hJ0fL5sG2aE9rU3oKqXiR");
+}
+
+QByteArray vp8BlankFrame(const QByteArray &trailer)
+{
+    return QByteArray::fromHex(
+               "1002009d012a080008000047088585888584880202000c0d6000feffab5080")
+        + trailer;
+}
+
+QByteArray h264BlankFrame(const QByteArray &trailer, bool withTrailerNal)
+{
+    const QByteArray startCode("\x00\x00\x00\x01", 4);
+    QByteArray frame = startCode
+        + QByteArray::fromHex(
+              "6742c01f0fd91f888884000003000400000300c83c60c920")
+        + startCode + QByteArray::fromHex("6887cb83cb20") + startCode
+        + QByteArray::fromHex("6588840af2628000a7be");
+    if (withTrailerNal)
+        frame += startCode + trailer.mid(2);
+    return frame;
 }
 
 struct ScriptedListing {
@@ -4166,9 +4188,18 @@ true,-1, fds[0]);
         QCOMPARE(disagreements, 0);
     }
 
+    void ourPayloaderEmitsTheDescriptorLibwebrtcExpects_data()
+    {
+        QTest::addColumn<int>("seed");
+        QTest::newRow("random seed") << -1;
+        QTest::newRow("wrap at 32767") << 0x7ffe;
+    }
+
     void ourPayloaderEmitsTheDescriptorLibwebrtcExpects()
     {
+        QFETCH(int, seed);
         lightning::rtp::registerVp8Payloader();
+        lightning::rtp::setNextVp8PictureIdForTest(seed);
         const QString desc =
             QStringLiteral("videotestsrc num-buffers=6 is-live=false "
                            "! video/x-raw,width=320,height=240,framerate=15/1 "
@@ -4182,8 +4213,10 @@ true,-1, fds[0]);
         if (error) {
             const QString why = QString::fromUtf8(error->message);
             g_error_free(error);
+            lightning::rtp::setNextVp8PictureIdForTest(-1);
             QSKIP(qPrintable(QStringLiteral("no vp8 encoder: %1").arg(why)));
         }
+        lightning::rtp::setNextVp8PictureIdForTest(-1);
         QVERIFY(pipeline);
         gst_element_set_state(pipeline, GST_STATE_PLAYING);
         GstElement *sink = gst_bin_get_by_name(GST_BIN(pipeline), "pkts");
@@ -4193,6 +4226,7 @@ true,-1, fds[0]);
         int starts = 0;
         int markers = 0;
         QSet<int> pictureIds;
+        QList<int> framePictureIds;
         QList<quint32> frameTimestamps;
         quint32 lastTimestamp = 0;
         bool haveTimestamp = false;
@@ -4213,9 +4247,11 @@ true,-1, fds[0]);
                 QVERIFY2((p[0] & 0x80) != 0, "the X (extended) bit is not set");
                 QVERIFY2((p[1] & 0x80) != 0, "the I (picture id) bit is not set");
                 QVERIFY2((p[2] & 0x80) != 0, "the picture id is not 15-bit (M)");
-                pictureIds.insert(((p[2] & 0x7f) << 8) | p[3]);
+                const int pictureId = ((p[2] & 0x7f) << 8) | p[3];
+                pictureIds.insert(pictureId);
                 if ((p[0] & 0x10) != 0) {
                     ++starts;
+                    framePictureIds.append(pictureId);
                     frameTimestamps.append(gst_rtp_buffer_get_timestamp(&rtp));
                 }
                 const quint32 ts = gst_rtp_buffer_get_timestamp(&rtp);
@@ -4237,8 +4273,20 @@ true,-1, fds[0]);
         QVERIFY2(packets >= 6, qPrintable(QStringLiteral(
                      "only %1 packets were produced").arg(packets)));
         QCOMPARE(starts, markers);
-        QVERIFY2(!pictureIds.contains(0),
-                 "the picture id sequence started at 0");
+        QVERIFY2(framePictureIds.size() >= 3,
+                 "too few frames to judge the picture ids");
+        if (seed >= 0) {
+            QCOMPARE(framePictureIds.at(0), seed);
+            QCOMPARE(framePictureIds.at(1), 0x7fff);
+            QCOMPARE(framePictureIds.at(2), 0);
+        } else {
+            QVERIFY2(framePictureIds.at(0) != 0,
+                     "the picture id sequence started at 0");
+        }
+        for (int i = 1; i < framePictureIds.size(); ++i) {
+            QCOMPARE(framePictureIds.at(i),
+                     (framePictureIds.at(i - 1) + 1) & 0x7fff);
+        }
         QVERIFY2(pictureIds.size() == starts,
                  qPrintable(QStringLiteral("%1 frames carried %2 distinct "
                                            "picture ids")
@@ -5029,7 +5077,12 @@ true,2147483,
                     "! videoconvert ! videoscale ! %1 "
                     "! video/x-raw,width=[1,1920],height=[1,1080],"
                     "framerate=30/1 ! fakesink name=out")
-                    .arg(stage);
+                    .arg(screenShare
+                             ? QStringLiteral(
+                                   "video/x-raw,width=[1,1920],"
+                                   "height=[1,1080] ! %1")
+                                   .arg(stage)
+                             : stage);
             GError *error = nullptr;
             GstElement *pipeline =
                 gst_parse_launch(desc.toUtf8().constData(), &error);
@@ -5097,15 +5150,24 @@ true,2147483,
         }
     }
 
-    void theOpeningHoldIsStillPresentAndUnfixed()
+    void aStillSharePublishesFromASingleCaptureBuffer()
     {
-        const int frames =
+        const int control =
             framesFromASingleCaptureBuffer(QStringLiteral("videorate"), 800);
-        QVERIFY2(frames >= 0, "the videorate harness did not run");
-        QCOMPARE(frames, 0);
+        QVERIFY2(control >= 0, "the videorate harness did not run");
+        QCOMPARE(control, 0);
+
+        const int frames = framesFromASingleCaptureBuffer(
+            SfuMediaEngine::videoRateStage(true), 800);
+        QVERIFY2(frames >= 1,
+                 qPrintable(QStringLiteral(
+                     "one capture buffer produced %1 frames through the "
+                     "share rate stage — the first frame still waits for a "
+                     "second buffer")
+                     .arg(frames)));
     }
 
-    void theSingleCapsfilterFollowsTheRateStage()
+    void theShareSizeCeilingPrecedesTheRateStage()
     {
         for (const bool screenShare : { true, false }) {
             const QString limits =
@@ -5123,9 +5185,17 @@ true,2147483,
             const int capsAt = desc.indexOf(limits);
             QVERIFY2(rateAt >= 0 && capsAt >= 0,
                      "the rate stage or the limits are missing entirely");
-            QVERIFY2(rateAt < capsAt,
-                     "the size ceiling is applied before the rate stage");
             QCOMPARE(desc.count(limits), 1);
+            if (screenShare) {
+                const int sizeAt = desc.indexOf(QStringLiteral("sharesize"));
+                QVERIFY2(sizeAt >= 0 && sizeAt < rateAt && rateAt < capsAt,
+                         "the size ceiling does not precede the share rate "
+                         "stage, so a compositor would crop the capture");
+            } else {
+                QVERIFY2(rateAt < capsAt && !desc.contains(
+                                               QStringLiteral("sharesize")),
+                         "the camera chain gained a pre-rate-stage ceiling");
+            }
         }
     }
 
@@ -7857,37 +7927,44 @@ true,2147483,
         };
         const auto measure = [](GstClockTime firstPts) {
             const QString stage = SfuMediaEngine::videoRateStage(true);
-            GstElement *pipeline = gst_pipeline_new(nullptr);
-            GstElement *src = gst_element_factory_make("appsrc", "src");
+            const QString desc =
+                QStringLiteral(
+                    "appsrc name=src format=time is-live=true "
+                    "do-timestamp=false "
+                    "! capsfilter name=size caps=\"video/x-raw,"
+                    "width=(int)[1,1920],height=(int)[1,1080]\" ! %1 "
+                    "! capsfilter name=caps "
+                    "caps=\"video/x-raw,framerate=(fraction)30/1\" "
+                    "! fakesink name=sink sync=false async=false")
+                    .arg(stage);
             GError *error = nullptr;
-            GstElement *rate = gst_parse_bin_from_description(
-                stage.toUtf8().constData(), TRUE, &error);
-            GstElement *caps = gst_element_factory_make("capsfilter", "caps");
-            GstElement *sink = gst_element_factory_make("fakesink", "sink");
+            GstElement *pipeline =
+                gst_parse_launch(desc.toUtf8().constData(), &error);
             if (error) {
                 g_error_free(error);
+                if (pipeline)
+                    gst_object_unref(pipeline);
                 return -1;
             }
-            if (!pipeline || !src || !rate || !caps || !sink)
+            if (!pipeline)
                 return -1;
+            GstElement *src = gst_bin_get_by_name(GST_BIN(pipeline), "src");
+            GstElement *sink = gst_bin_get_by_name(GST_BIN(pipeline), "sink");
+            if (!src || !sink) {
+                if (src)
+                    gst_object_unref(src);
+                if (sink)
+                    gst_object_unref(sink);
+                gst_object_unref(pipeline);
+                return -1;
+            }
 
             GstCaps *inCaps = gst_caps_new_simple(
                 "video/x-raw", "format", G_TYPE_STRING, "BGRA", "width",
                 G_TYPE_INT, 64, "height", G_TYPE_INT, 64, "framerate",
                 GST_TYPE_FRACTION, 10, 1, nullptr);
-            g_object_set(src, "caps", inCaps, "format", GST_FORMAT_TIME,
-                         "is-live", TRUE, "do-timestamp", FALSE, nullptr);
+            g_object_set(src, "caps", inCaps, nullptr);
             gst_caps_unref(inCaps);
-            GstCaps *outCaps = gst_caps_new_simple(
-                "video/x-raw", "framerate", GST_TYPE_FRACTION, 30, 1, nullptr);
-            g_object_set(caps, "caps", outCaps, nullptr);
-            gst_caps_unref(outCaps);
-            g_object_set(sink, "sync", FALSE, "async", FALSE, nullptr);
-
-            gst_bin_add_many(GST_BIN(pipeline), src, rate, caps, sink,
-                             nullptr);
-            if (!gst_element_link_many(src, rate, caps, sink, nullptr))
-                return -1;
 
             auto *counter = new Counter;
             GstPad *pad = gst_element_get_static_pad(sink, "sink");
@@ -7923,6 +8000,8 @@ true,2147483,
                 gst_message_unref(message);
             gst_object_unref(bus);
             gst_element_set_state(pipeline, GST_STATE_NULL);
+            gst_object_unref(src);
+            gst_object_unref(sink);
             gst_object_unref(pipeline);
             const int frames = counter->frames;
             delete counter;
@@ -7955,37 +8034,43 @@ true,2147483,
         };
         const auto measure = [](bool inject) {
             const QString stage = SfuMediaEngine::videoRateStage(true);
-            GstElement *pipeline = gst_pipeline_new(nullptr);
-            GstElement *src = gst_element_factory_make("appsrc", "src");
+            const QString desc =
+                QStringLiteral(
+                    "appsrc name=src format=time is-live=true "
+                    "do-timestamp=false "
+                    "! capsfilter name=size caps=\"video/x-raw,"
+                    "width=(int)[1,1920],height=(int)[1,1080]\" ! %1 "
+                    "! capsfilter name=caps "
+                    "caps=\"video/x-raw,framerate=(fraction)30/1\" "
+                    "! fakesink name=sink sync=false async=false")
+                    .arg(stage);
             GError *error = nullptr;
-            GstElement *rate = gst_parse_bin_from_description(
-                stage.toUtf8().constData(), TRUE, &error);
-            GstElement *caps = gst_element_factory_make("capsfilter", "caps");
-            GstElement *sink = gst_element_factory_make("fakesink", "sink");
+            GstElement *pipeline =
+                gst_parse_launch(desc.toUtf8().constData(), &error);
             if (error) {
                 g_error_free(error);
+                if (pipeline)
+                    gst_object_unref(pipeline);
                 return -1;
             }
-            if (!pipeline || !src || !rate || !caps || !sink)
+            if (!pipeline)
                 return -1;
+            GstElement *src = gst_bin_get_by_name(GST_BIN(pipeline), "src");
+            GstElement *sink = gst_bin_get_by_name(GST_BIN(pipeline), "sink");
+            if (!src || !sink) {
+                if (src)
+                    gst_object_unref(src);
+                if (sink)
+                    gst_object_unref(sink);
+                gst_object_unref(pipeline);
+                return -1;
+            }
             GstCaps *inCaps = gst_caps_new_simple(
                 "video/x-raw", "format", G_TYPE_STRING, "BGRA", "width",
                 G_TYPE_INT, 64, "height", G_TYPE_INT, 64, "framerate",
                 GST_TYPE_FRACTION, 0, 1, nullptr);
-            g_object_set(src, "caps", inCaps, "format", GST_FORMAT_TIME,
-                         "is-live", TRUE, "do-timestamp", FALSE, nullptr);
+            g_object_set(src, "caps", inCaps, nullptr);
             gst_caps_unref(inCaps);
-            GstCaps *outCaps = gst_caps_new_simple(
-                "video/x-raw", "framerate", GST_TYPE_FRACTION, 30, 1, nullptr);
-            g_object_set(caps, "caps", outCaps, nullptr);
-            gst_caps_unref(outCaps);
-            g_object_set(sink, "sync", FALSE, "async", FALSE, nullptr);
-            gst_bin_add_many(GST_BIN(pipeline), src, rate, caps, sink,
-                             nullptr);
-            if (!gst_element_link_many(src, rate, caps, sink, nullptr)) {
-                gst_object_unref(pipeline);
-                return -1;
-            }
             auto *counter = new Counter;
             GstPad *sinkPad = gst_element_get_static_pad(sink, "sink");
             gst_pad_add_probe(
@@ -8016,6 +8101,8 @@ true,2147483,
                     SfuMediaEngine::keepAliveInjectionPad(pipeline);
                 if (!rateSink) {
                     gst_element_set_state(pipeline, GST_STATE_NULL);
+                    gst_object_unref(src);
+                    gst_object_unref(sink);
                     gst_object_unref(pipeline);
                     delete counter;
                     return -2;
@@ -8039,13 +8126,20 @@ true,2147483,
             }
             const int frames = counter->frames;
             gst_element_set_state(pipeline, GST_STATE_NULL);
+            gst_object_unref(src);
+            gst_object_unref(sink);
             gst_object_unref(pipeline);
             delete counter;
             return frames;
         };
 
         const int alone = measure(false);
-        QCOMPARE(alone, 0);
+        QVERIFY2(alone >= 1,
+                 qPrintable(QStringLiteral(
+                     "one capture buffer produced %1 frames with no "
+                     "injection — the first frame still waits for a second "
+                     "buffer")
+                     .arg(alone)));
 
         const int helped = measure(true);
         QVERIFY2(helped != -2,
@@ -8054,10 +8148,9 @@ true,2147483,
                  "publishes nothing");
         QVERIFY2(helped > 0,
                  qPrintable(QStringLiteral("re-pushing the last picture "
-                                           "produced %1 buffers — videorate "
-                                           "is no longer started by a second "
-                                           "buffer, so the keep-alive no "
-                                           "longer fixes a still screen")
+                                           "produced %1 buffers — the "
+                                           "keep-alive no longer reaches a "
+                                           "still screen")
                                 .arg(helped)));
     }
 
@@ -9385,19 +9478,29 @@ true);
         const auto video = SfuMediaEngine::receiveJitterbuffer(QStringLiteral("video"));
         QVERIFY(video.retransmit);
         QVERIFY(video.latencyMs > 100 + 100);
-        // LiveKit ignores a NACK within 100 ms of the send: retries must
-        // keep coming, several of them past that, inside the latency.
-        QVERIFY(video.retryTimeoutMs > 0 && video.retryTimeoutMs < 100);
+        // LiveKit ignores a NACK within 100 ms of the send: the first NACK
+        // and each retry wait at least that long, then follow the measured
+        // RTT instead of a pinned interval.
+        QCOMPARE(video.retryTimeoutMs, -1);
+        QCOMPARE(video.minDelayMs, SfuMediaEngine::kVideoRtxMinDelayMs);
+        QCOMPARE(video.minRetryTimeoutMs,
+                 SfuMediaEngine::kVideoRtxMinRetryTimeoutMs);
+        QVERIFY(video.minDelayMs >= 100);
+        QVERIFY(video.minRetryTimeoutMs >= 100);
+        QVERIFY(video.minDelayMs < video.latencyMs);
         QVERIFY(video.maxRetries > 0);
-        QVERIFY(video.retryTimeoutMs * video.maxRetries > 100 + 100);
-        QVERIFY(video.retryTimeoutMs * video.maxRetries < video.latencyMs);
         const auto audio = SfuMediaEngine::receiveJitterbuffer(QStringLiteral("audio"));
         QVERIFY(!audio.retransmit);
         QCOMPARE(audio.latencyMs, -1);
         QCOMPARE(audio.retryTimeoutMs, -1);
+        QCOMPARE(audio.minDelayMs, -1);
+        QCOMPARE(audio.minRetryTimeoutMs, -1);
         const auto unknown = SfuMediaEngine::receiveJitterbuffer(QString());
         QVERIFY(unknown.retransmit);
         QCOMPARE(unknown.latencyMs, -1);
+        QCOMPARE(unknown.retryTimeoutMs, -1);
+        QCOMPARE(unknown.minDelayMs, -1);
+        QCOMPARE(unknown.minRetryTimeoutMs, -1);
     }
 
     void aVideoJitterbufferRetransmitsWhenAnAudioSectionFollowsIt()
@@ -9413,13 +9516,14 @@ true);
         QVERIFY(!answerTo(engine, videoThenAudioOffer()).isEmpty());
         GstElement *rtpbin = gst_bin_get_by_name(GST_BIN(engine.m_subscriber.webrtc), "rtpbin");
         QVERIFY(rtpbin);
-        struct Want { guint ssrc; bool retransmit; guint latency; gint retryTimeout; gint maxRetries; };
-        const gint videoRetry = SfuMediaEngine::kVideoRtxRetryTimeoutMs;
+        struct Want { guint ssrc; bool retransmit; guint latency; gint retryTimeout; guint minDelay; gint minRetryTimeout; gint maxRetries; };
+        const gint videoMinDelay = SfuMediaEngine::kVideoRtxMinDelayMs;
+        const gint videoMinRetry = SfuMediaEngine::kVideoRtxMinRetryTimeoutMs;
         const gint videoMax = SfuMediaEngine::kVideoRtxMaxRetries;
-        const QList<Want> wants{{2000, true, SfuMediaEngine::kVideoJitterbufferMs, videoRetry, videoMax},
-                                {3000, true, SfuMediaEngine::kVideoJitterbufferMs, videoRetry, videoMax},
-                                {1000, false, 100, -1, -1}, {4000, false, 100, -1, -1},
-                                {7777, true, 100, -1, -1}};
+        const QList<Want> wants{{2000, true, SfuMediaEngine::kVideoJitterbufferMs, -1, videoMinDelay, videoMinRetry, videoMax},
+                                {3000, true, SfuMediaEngine::kVideoJitterbufferMs, -1, videoMinDelay, videoMinRetry, videoMax},
+                                {1000, false, 100, -1, 0, -1, -1}, {4000, false, 100, -1, 0, -1, -1},
+                                {7777, true, 100, -1, 0, -1, -1}};
         for (const Want &want : wants) {
             GstElement *jitterbuffer = gst_element_factory_make("rtpjitterbuffer", nullptr);
             QVERIFY(jitterbuffer);
@@ -9431,19 +9535,129 @@ true);
             gint retryTimeout = 0;
             gint maxRetries = 0;
             gint minRetryTimeout = 0;
+            guint minDelay = 0;
             g_object_get(jitterbuffer, "do-retransmission", &retransmit,
                          "latency", &latency, "rtx-retry-timeout", &retryTimeout,
+                         "rtx-min-delay", &minDelay,
                          "rtx-min-retry-timeout", &minRetryTimeout,
                          "rtx-max-retries", &maxRetries, nullptr);
             gst_object_unref(jitterbuffer);
-            QVERIFY2(minRetryTimeout == want.retryTimeout, qPrintable(QString::number(want.ssrc)));
+            QVERIFY2(minRetryTimeout == want.minRetryTimeout, qPrintable(QString::number(want.ssrc)));
             QVERIFY2(retryTimeout == want.retryTimeout, qPrintable(QString::number(want.ssrc)));
+            QVERIFY2(minDelay == want.minDelay, qPrintable(QString::number(want.ssrc)));
             QVERIFY2(maxRetries == want.maxRetries, qPrintable(QString::number(want.ssrc)));
             QVERIFY2(bool(retransmit) == want.retransmit, qPrintable(QString::number(want.ssrc)));
             QVERIFY2(latency == want.latency, qPrintable(QString::number(want.ssrc)));
         }
         gst_object_unref(rtpbin);
         engine.stop();
+    }
+
+    void aLatePacketDrawsNoResendButALostOneDoes_data()
+    {
+        QTest::addColumn<bool>("lost");
+        QTest::newRow("reordered") << false;
+        QTest::newRow("lost") << true;
+    }
+
+    void aLatePacketDrawsNoResendButALostOneDoes()
+    {
+        QFETCH(bool, lost);
+        if (!gst_init_check(nullptr, nullptr, nullptr))
+            QSKIP("no GStreamer");
+        const auto restore = qScopeGuard(
+            [] { qunsetenv("LIGHTNING_RECEIVE_VIDEO_CODEC"); });
+        qputenv("LIGHTNING_RECEIVE_VIDEO_CODEC", "vp8");
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        engine.start();
+        QVERIFY(!answerTo(engine, videoThenAudioOffer()).isEmpty());
+        GstElement *rtpbin = gst_bin_get_by_name(GST_BIN(engine.m_subscriber.webrtc), "rtpbin");
+        QVERIFY(rtpbin);
+        GstElement *jitterbuffer = gst_element_factory_make("rtpjitterbuffer", nullptr);
+        QVERIFY(jitterbuffer);
+        gst_object_ref_sink(jitterbuffer);
+        g_signal_emit_by_name(rtpbin, "new-jitterbuffer", jitterbuffer, 0u, 2000u);
+        gst_object_unref(rtpbin);
+
+        GstElement *pipeline = gst_pipeline_new(nullptr);
+        GstElement *src = gst_element_factory_make("appsrc", nullptr);
+        GstElement *sink = gst_element_factory_make("fakesink", nullptr);
+        QVERIFY(pipeline && src && sink);
+        g_object_set(sink, "sync", FALSE, "async", FALSE, nullptr);
+        GstCaps *caps = gst_caps_from_string(
+            "application/x-rtp,media=video,encoding-name=VP8,clock-rate=90000,"
+            "payload=96");
+        g_object_set(src, "format", GST_FORMAT_TIME, "is-live", TRUE,
+                     "caps", caps, nullptr);
+        gst_caps_unref(caps);
+        gst_bin_add_many(GST_BIN(pipeline), src, jitterbuffer, sink, nullptr);
+        gst_object_unref(jitterbuffer);
+        QVERIFY(gst_element_link_many(src, jitterbuffer, sink, nullptr));
+
+        const auto rtxCount = [&jitterbuffer] {
+            GstStructure *stats = nullptr;
+            guint64 count = 0;
+            g_object_get(jitterbuffer, "stats", &stats, nullptr);
+            if (stats) {
+                gst_structure_get_uint64(stats, "rtx-count", &count);
+                gst_structure_free(stats);
+            }
+            return count;
+        };
+
+        QVERIFY(gst_element_set_state(pipeline, GST_STATE_PLAYING)
+                != GST_STATE_CHANGE_FAILURE);
+
+        const auto push = [&src](guint16 seq, guint32 timestamp) {
+            GstBuffer *packet = gst_rtp_buffer_new_allocate(8, 0, 0);
+            GstRTPBuffer rtp = GST_RTP_BUFFER_INIT;
+            if (!gst_rtp_buffer_map(packet, GST_MAP_WRITE, &rtp)) {
+                gst_buffer_unref(packet);
+                return;
+            }
+            gst_rtp_buffer_set_payload_type(&rtp, 96);
+            gst_rtp_buffer_set_seq(&rtp, seq);
+            gst_rtp_buffer_set_timestamp(&rtp, timestamp);
+            gst_rtp_buffer_set_ssrc(&rtp, 2000);
+            memset(gst_rtp_buffer_get_payload(&rtp), 0, 8);
+            gst_rtp_buffer_unmap(&rtp);
+            gst_app_src_push_buffer(GST_APP_SRC(src), packet);
+        };
+
+        // Seq 102 is 60 ms late in the reordered run, absent in the lost one.
+        push(100, 0);
+        QTest::qWait(20);
+        push(101, 1800);
+        QTest::qWait(20);
+        push(103, 5400);
+        QTest::qWait(20);
+        push(104, 7200);
+        QTest::qWait(20);
+        push(105, 9000);
+        if (!lost) {
+            QTest::qWait(20);
+            push(102, 3600);
+        }
+        for (guint16 seq = 106; seq <= 112; ++seq) {
+            QTest::qWait(20);
+            push(seq, 1800u * (seq - 100));
+        }
+
+        if (lost) {
+            const bool asked = QTest::qWaitFor([&] { return rtxCount() > 0; }, 3000);
+            const quint64 requests = rtxCount();
+            gst_element_set_state(pipeline, GST_STATE_NULL);
+            gst_object_unref(pipeline);
+            engine.stop();
+            QVERIFY2(asked && requests > 0, "a lost packet drew no resend request");
+            return;
+        }
+        const quint64 requests = rtxCount();
+        gst_element_set_state(pipeline, GST_STATE_NULL);
+        gst_object_unref(pipeline);
+        engine.stop();
+        QCOMPARE(requests, quint64(0));
     }
 
     void aPublishedCameraOffersRetransmission()
@@ -9876,10 +10090,20 @@ true);
         QSignalSpy failed(&engine, &SfuMediaEngine::failed);
         const QString third = answerTo(
             engine, subscriberOffer({all, all, QList<int>{99}}, 3));
-        QVERIFY2(third.isEmpty(), qPrintable(third));
-        QCOMPARE(failed.count(), 1);
-        QCOMPARE(failed.at(0).at(0).toString(),
-                 QStringLiteral("local_sdp_rejected"));
+        QVERIFY2(!third.isEmpty(),
+                 qPrintable(QStringLiteral(
+                                "the NOSUCH section killed the answer, failed=%1")
+                                .arg(failed.isEmpty()
+                                         ? QStringLiteral("<none>")
+                                         : failed.at(0).at(0).toString())));
+        QCOMPARE(admitted(third, 2), wanted);
+        QCOMPARE(admitted(third, 3), wanted);
+        const QStringList unknown = sdpSection(third, 4);
+        QVERIFY2(unknown.value(0).startsWith(QLatin1String("video 0 "))
+                     || unknown.contains(QStringLiteral("a=inactive")),
+                 qPrintable(third));
+        QTest::qWait(150);
+        QCOMPARE(failed.count(), 0);
         engine.stop();
     }
 
@@ -10365,7 +10589,7 @@ true);
             QSKIP("no encoder here takes GL memory");
         const QString description = SfuMediaEngine::videoPipelineDescription(
             QStringLiteral("gltestsrc is-live=true pattern=snow"),
-            SfuMediaEngine::videoRateStage(true),
+            SfuMediaEngine::videoRateStage(true, true),
             SfuMediaEngine::shareLimitsCaps(1080, 30, true),
             SfuMediaEngine::shareEncoderStage(chosen->candidate, 1080, 30, 0),
             SfuMediaEngine::selfViewBranch(true), 1234u,
@@ -11478,6 +11702,82 @@ true);
         QVERIFY2(log.text().contains(QRegularExpression(
                      QStringLiteral("decrypt histogram final.*sif= 50"))),
                  qPrintable(log.text()));
+    }
+
+    void h264BlankFramesAreDroppedAsServerInjectedNotDecryptFailures()
+    {
+        SfuMediaEngine engine;
+        const QString stream = QStringLiteral("PA_h264sif");
+        engine.setEncryptionRequired(true);
+        engine.setInboundKey(stream, 0, QByteArray(16, 'e'));
+        engine.setServerInjectedTrailer(roomTrailer());
+
+        LogCapture log;
+        DecryptProbeRig rig(engine, stream, true, QStringLiteral("H264"));
+        QVERIFY(rig.ok());
+        for (int i = 0; i < 25; ++i)
+            rig.push(h264BlankFrame(roomTrailer(), true));
+        for (int i = 0; i < 25; ++i)
+            rig.push(h264BlankFrame(roomTrailer(), false));
+        QVERIFY(rig.drain());
+
+        QCOMPARE(engine.framesServerInjected(), quint64(50));
+        QCOMPARE(engine.framesDropped(), quint64(0));
+        QCOMPARE(rig.passed(), 0);
+        QVERIFY2(!log.contains("will not DECRYPT"),
+                 qPrintable(log.text()));
+        QVERIFY(log.contains("SERVER-INJECTED"));
+        rig.finish();
+    }
+
+    void vp8BlankFramesAreDroppedAsServerInjectedNotDecryptFailures()
+    {
+        SfuMediaEngine engine;
+        const QString stream = QStringLiteral("PA_vp8sif");
+        engine.setEncryptionRequired(true);
+        engine.setInboundKey(stream, 0, QByteArray(16, 'e'));
+        engine.setServerInjectedTrailer(roomTrailer());
+
+        LogCapture log;
+        DecryptProbeRig rig(engine, stream, true, QStringLiteral("VP8"));
+        QVERIFY(rig.ok());
+        for (int i = 0; i < 50; ++i)
+            rig.push(vp8BlankFrame(roomTrailer()));
+        QVERIFY(rig.drain());
+
+        QCOMPARE(engine.framesServerInjected(), quint64(50));
+        QCOMPARE(engine.framesDropped(), quint64(0));
+        QCOMPARE(rig.passed(), 0);
+        QVERIFY2(!log.contains("will not DECRYPT"),
+                 qPrintable(log.text()));
+        QVERIFY(log.contains("SERVER-INJECTED"));
+        rig.finish();
+    }
+
+    void aForgedH264BlankFrameIsNotClassifiedAsServerInjected()
+    {
+        SfuMediaEngine engine;
+        const QString stream = QStringLiteral("PA_h264forged");
+        engine.setEncryptionRequired(true);
+        engine.setInboundKey(stream, 0, QByteArray(16, 'e'));
+        engine.setServerInjectedTrailer(roomTrailer());
+
+        QByteArray forged = h264BlankFrame(roomTrailer(), true);
+        forged[forged.size() - 1] = forged.back() == 'A' ? 'B' : 'A';
+
+        LogCapture log;
+        DecryptProbeRig rig(engine, stream, true, QStringLiteral("H264"));
+        QVERIFY(rig.ok());
+        for (int i = 0; i < 50; ++i)
+            rig.push(forged);
+        QVERIFY(rig.drain());
+
+        QCOMPARE(engine.framesServerInjected(), quint64(0));
+        QCOMPARE(engine.framesDropped(), quint64(50));
+        QCOMPARE(rig.passed(), 0);
+        QVERIFY2(log.contains("will not DECRYPT: reason= bad-iv-length"),
+                 qPrintable(log.text()));
+        rig.finish();
     }
 
     void withoutATrailerTheSameFramesStillFailAsBadIvLength()
@@ -13113,6 +13413,132 @@ false, -1, -1);
                            "a=setup:actpass\r\na=sctp-port:5000\r\n"));
         QCOMPARE(engine.subscriberAutoremoveForTest(), 0);
         engine.stop();
+    }
+
+    void rtpSourcePadNamesParseTheirSessionAndSsrc()
+    {
+        quint32 session = 9;
+        quint32 ssrc = 9;
+        QVERIFY(SfuMediaEngine::parseRtpSrcPadName(
+            QStringLiteral("recv_rtp_src_2_305419896_111"), &session, &ssrc));
+        QCOMPARE(session, 2u);
+        QCOMPARE(ssrc, 305419896u);
+        QVERIFY(!SfuMediaEngine::parseRtpSrcPadName(
+            QStringLiteral("recv_rtp_src_2"), &session, &ssrc));
+        QVERIFY(!SfuMediaEngine::parseRtpSrcPadName(QStringLiteral("src_0"),
+                                                    &session, &ssrc));
+        QVERIFY(!SfuMediaEngine::parseRtpSrcPadName(
+            QStringLiteral("recv_rtp_src_x_1_2"), &session, &ssrc));
+        QVERIFY(!SfuMediaEngine::parseRtpSrcPadName(
+            QStringLiteral("recv_rtp_src_1_-2_3"), &session, &ssrc));
+    }
+
+    void rtpSourcesAreReadThroughTheGhostPad()
+    {
+        if (!gst_init_check(nullptr, nullptr, nullptr))
+            QSKIP("no GStreamer");
+        GstElement *fakeRtpbin =
+            gst_element_factory_make("queue", "rtpbin");
+        QVERIFY(fakeRtpbin);
+        GstPad *srcPad =
+            gst_pad_new("recv_rtp_src_3_4242_111", GST_PAD_SRC);
+        QVERIFY(srcPad);
+        QVERIFY(gst_element_add_pad(fakeRtpbin, srcPad));
+        GstPad *ghost = gst_ghost_pad_new("src_0", srcPad);
+        QVERIFY(ghost);
+        const auto sources = SfuMediaEngine::rtpSourcesOfPad(
+            ghost, QList<quint32>{4242, 4343});
+        gst_object_unref(ghost);
+        gst_object_unref(fakeRtpbin);
+        QVERIFY(sources == (QList<QPair<quint32, quint32>>{{3, 4242},
+                                                            {3, 4343}}));
+    }
+
+    void ssrcsAreGroupedByMidFromSdp()
+    {
+        const QString sdp =
+            QStringLiteral("m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
+                           "a=mid:0\r\n"
+                           "a=ssrc:1000 cname:a\r\n"
+                           "m=video 9 UDP/TLS/RTP/SAVPF 96 97\r\n"
+                           "a=mid:1\r\n"
+                           "a=ssrc:2000 cname:b\r\n"
+                           "a=ssrc-group:FID 2000 3000\r\n"
+                           "a=ssrc:3000 cname:b\r\n");
+        const QHash<QString, QList<quint32>> byMid =
+            SfuMediaEngine::ssrcsByMidFromSdp(sdp);
+        QCOMPARE(byMid.value(QStringLiteral("0")), QList<quint32>{1000});
+        QCOMPARE(byMid.value(QStringLiteral("1")),
+                 (QList<quint32>{2000, 3000}));
+        QVERIFY(!byMid.contains(QStringLiteral("9")));
+    }
+
+    void aSignalledLeaveReclaimsTheDepartedRtpSource()
+    {
+        SfuMediaEngine sender;
+        SfuMediaEngine receiver;
+        sender.setTestSourceMode(true);
+        receiver.setTestSourceMode(true);
+        QString failure;
+        wireLoopback(sender, receiver, this, &failure);
+        QStringList arrived;
+        connect(&receiver, &SfuMediaEngine::remoteTrackAdded, this,
+                [&](const QString &streamId, const QString &,
+                    const QString &) { arrived << streamId; });
+        QSignalSpy removed(&receiver, &SfuMediaEngine::remoteTrackRemoved);
+        const auto jitterbuffers = [&receiver] {
+            return receiver.m_subscriber.webrtc
+                ? SfuMediaEngine::subscriberJitterbufferCount(
+                      receiver.m_subscriber.webrtc)
+                : -1;
+        };
+
+        sender.start();
+        receiver.start();
+        sender.publishAudio(QStringLiteral("first"));
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            arrived.size() >= 1,
+            qPrintable(QStringLiteral("no track arrived; failure=%1")
+                           .arg(failure)),
+            45000);
+        QTRY_VERIFY_WITH_TIMEOUT(jitterbuffers() >= 1, 10000);
+        const int withTrack = jitterbuffers();
+        QCOMPARE(receiver.receiveBinsForTest(), 1);
+
+        sender.unpublish(QStringLiteral("first"));
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            receiver.receiveBinsForTest() == 0,
+            qPrintable(QStringLiteral("a retired track still holds %1 "
+                                      "receive bin(s); failure=%2")
+                           .arg(receiver.receiveBinsForTest())
+                           .arg(failure)),
+            15000);
+        QTRY_COMPARE_WITH_TIMEOUT(removed.count(), 1, 5000);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            jitterbuffers() == 0,
+            qPrintable(QStringLiteral("the departed track left %1 rtpbin "
+                                      "source(s) behind (was %2); failure=%3")
+                           .arg(jitterbuffers())
+                           .arg(withTrack)
+                           .arg(failure)),
+            15000);
+        QCOMPARE(receiver.subscriberAutoremoveForTest(), 0);
+
+        sender.publishAudio(QStringLiteral("second"));
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            arrived.size() >= 2,
+            qPrintable(QStringLiteral("the second track never arrived "
+                                      "after the reclaim; failure=%1")
+                           .arg(failure)),
+            45000);
+        QCOMPARE(receiver.receiveBinsForTest(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(jitterbuffers() == withTrack, 10000);
+        QCOMPARE(receiver.subscriberAutoremoveForTest(), 0);
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+
+        sender.stop();
+        receiver.stop();
+        QCOMPARE(receiver.receiveBinsForTest(), 0);
     }
 
     void aMicrophoneCaptureThatFailsIsRestartedAndKeepsItsTrack()

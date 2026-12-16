@@ -15,6 +15,7 @@ use std::{
         atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex,
     },
+    time::Duration,
 };
 
 #[cfg(unix)]
@@ -147,6 +148,7 @@ mod pagewalk;
 mod opoutcome;
 mod optprobe;
 mod pinned;
+mod roompolls;
 mod purge;
 mod search;
 mod sso;
@@ -183,6 +185,7 @@ mod rtc;
 mod handoff;
 mod sticky;
 mod aboutinfo;
+mod eventcachecap;
 mod serveradmin;
 mod sfu;
 mod spoiler;
@@ -880,6 +883,7 @@ struct RustClient {
     document_events: document_events::DocumentEvents<document_events::WorkerSink>,
     events: Arc<Mutex<VecDeque<String>>>,
     sync_task: Mutex<Option<SyncTask>>,
+    adopted_reset_generation: Arc<AtomicU64>,
     sync_mode: Arc<Mutex<SyncMode>>,
     runtime: Arc<tokio::runtime::Runtime>,
     timelines: Arc<timeline::TimelineRegistry>,
@@ -928,6 +932,9 @@ struct RustClient {
     // sign-in can call `OAuth::abort_login(state)`. Scoped to this handle.
     // Never logged.
     oauth_state: Arc<Mutex<Option<matrix_sdk::authentication::oauth::CsrfToken>>>,
+    login_generation: Arc<AtomicU64>,
+    login_cancel_generation: Arc<AtomicU64>,
+    oauth_finish_client: Arc<Mutex<Option<Client>>>,
     token_task: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
     token_ledger: Arc<sessiontokens::TokenLedger>,
     active_qr: Arc<Mutex<Option<(String, QrVerification)>>>,
@@ -1003,6 +1010,23 @@ impl RustClient {
         register_terminal_delivery(&command_events);
         let serial = labs::next_handle_serial();
         let sticky = Arc::new(Mutex::new(sticky::StickyStore::new(serial)));
+        let call_media_capable = Arc::new(
+            std::sync::atomic::AtomicBool::new(false));
+        let room_list_service: Arc<Mutex<Option<Arc<RoomListService>>>> =
+            Arc::new(Mutex::new(None));
+        let active_room_subscription =
+            Arc::new(Mutex::new(warm_rooms::SubscriptionSet::default()));
+        let timelines = {
+            let registry = timeline::TimelineRegistry::new(Arc::clone(&events));
+            registry.set_call_media_capable(Arc::clone(&call_media_capable));
+            registry.set_call_room_subscription(
+                Arc::clone(&active_room_subscription),
+                Arc::clone(&room_list_service),
+            );
+            registry.set_call_send_lock(Arc::new(tokio::sync::Mutex::new(())));
+            registry.set_background_profile(profile.is_some());
+            Arc::new(registry)
+        };
         Ok(Self {
             store_path,
             serial,
@@ -1027,15 +1051,15 @@ impl RustClient {
             document_events: Default::default(),
             events: Arc::clone(&events),
             sync_task: Mutex::new(None),
+            adopted_reset_generation: Arc::new(AtomicU64::new(0)),
             sync_mode: Arc::new(Mutex::new(SyncMode::Stopped)),
             runtime: Arc::new(runtime),
-            timelines: Arc::new(timeline::TimelineRegistry::new(events)),
+            timelines,
             dm_creates: Arc::new(rooms::DmCreateRegistry::default()),
-            call_media_capable: Arc::new(
-                std::sync::atomic::AtomicBool::new(false)),
-            room_list_service: Arc::new(Mutex::new(None)),
+            call_media_capable,
+            room_list_service,
             room_list_entries: Arc::new(Mutex::new(None)),
-            active_room_subscription: Arc::new(Mutex::new(Default::default())),
+            active_room_subscription,
             uia_pending: Arc::new(Mutex::new(None)),
             import_task: Mutex::new(None),
             room_action_tasks: Mutex::new(Vec::new()),
@@ -1055,6 +1079,9 @@ impl RustClient {
             active_request: Arc::new(Mutex::new(None)),
             active_sas: Arc::new(Mutex::new(None)),
             oauth_state: Arc::new(Mutex::new(None)),
+            login_generation: Arc::new(AtomicU64::new(0)),
+            login_cancel_generation: Arc::new(AtomicU64::new(0)),
+            oauth_finish_client: Arc::new(Mutex::new(None)),
             token_task: Arc::new(Mutex::new(None)),
             token_ledger: sessiontokens::TokenLedger::new(),
             active_qr: Arc::new(Mutex::new(None)),
@@ -2796,6 +2823,52 @@ fn retire_bridge_tagged(
     released
 }
 
+const LOGIN_MAX_ATTEMPTS: u32 = 3;
+
+fn login_cancel_requested(generation: u64, cancelled: &AtomicU64) -> bool {
+    cancelled.load(Ordering::SeqCst) >= generation
+}
+
+async fn login_wait_cancelled(generation: u64, cancelled: &AtomicU64) {
+    loop {
+        if login_cancel_requested(generation, cancelled) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+// True when the wait was cancelled.
+async fn sleep_login_wait(
+    wait: Duration,
+    generation: u64,
+    cancelled: &AtomicU64,
+) -> bool {
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        if login_cancel_requested(generation, cancelled) {
+            return true;
+        }
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            return login_cancel_requested(generation, cancelled);
+        }
+        tokio::time::sleep(left.min(Duration::from_millis(100))).await;
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_cancel_login(ptr: *mut c_void) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let generation = bridge.login_generation.load(Ordering::SeqCst);
+        bridge
+            .login_cancel_generation
+            .store(generation, Ordering::SeqCst);
+        Ok(String::new())
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_login(
     ptr: *mut c_void,
@@ -2835,11 +2908,16 @@ pub unsafe extern "C" fn mx_rust_login(
         let outbox_timelines = Arc::clone(&bridge.timelines);
         let open_context = bridge.open_context();
         let snapshot = trust_snapshot(bridge, false);
+        let login_cancel_generation = Arc::clone(&bridge.login_cancel_generation);
+        let login_generation =
+            bridge.login_generation.fetch_add(1, Ordering::SeqCst) + 1;
         spawn_session_thread(bridge.op_thread_name(), move || {
             let runtime_events = Arc::clone(&events);
             run_async_on(shared_runtime, runtime_events, "login",
                 labs::scope_open(open_context, async move {
-                match build_client(&homeserver, &store_path).await {
+                let hook =
+                    rate_limit_retry_hook(Arc::clone(&events), "login_rate_limited", None);
+                match build_client_with_retry_hook(&homeserver, &store_path, hook).await {
                     Ok(client) => {
                         token_sink.install_on(&client);
                         install_event_handlers(
@@ -2852,16 +2930,43 @@ pub unsafe extern "C" fn mx_rust_login(
                             Arc::clone(&active_start),
                             Arc::clone(&sync_notify),
                         );
-                        let mut builder = client
-                            .matrix_auth()
-                            .login_username(&user, &password)
-                            .initial_device_display_name("Lightning");
-                        if !device_id.is_empty() {
-                            builder = builder.device_id(&device_id);
-                        }
-                        let login = builder.send().await;
-                        match login {
-                            Ok(response) => {
+                        let mut attempt = 0u32;
+                        loop {
+                            attempt += 1;
+                            let mut builder = client
+                                .matrix_auth()
+                                .login_username(&user, &password)
+                                .initial_device_display_name("Lightning")
+                                .request_config(
+                                    matrix_sdk::config::RequestConfig::new().disable_retry(),
+                                );
+                            if !device_id.is_empty() {
+                                builder = builder.device_id(&device_id);
+                            }
+                            let outcome = tokio::select! {
+                                biased;
+                                _ = login_wait_cancelled(
+                                    login_generation,
+                                    &login_cancel_generation,
+                                ) => None,
+                                reply = builder.send() => Some(reply),
+                            };
+                            match outcome {
+                            None => {
+                                drop(client);
+                                enqueue(
+                                    &events,
+                                    json!({
+                                        "type": "login_failed",
+                                        "stage": "password",
+                                        "reason": "cancelled",
+                                        "message": "Matrix Rust SDK login failed: cancelled",
+                                    }),
+                                );
+                                break;
+                            }
+                            Some(Ok(response)) => {
+                                client.http_client().set_retry_hook(None);
                                 let session = MatrixSession::from(&response);
                                 crate::resume_unsent_requests(&client).await;
                                 if let Some(path) = configured_session_file(&session_file) {
@@ -2912,8 +3017,45 @@ pub unsafe extern "C" fn mx_rust_login(
                                         "trust_snapshot": snapshot,
                                     }),
                                 );
+                                break;
                             }
-                            Err(err) => {
+                            Some(Err(err)) => {
+                                if attempt < LOGIN_MAX_ATTEMPTS {
+                                    if let Some(hint) =
+                                        oauth::sdk_rate_limit_retry_after_ms(&err)
+                                    {
+                                        let wait_ms = hint
+                                            .unwrap_or_else(|| 1000u64 << (attempt - 1));
+                                        enqueue(
+                                            &events,
+                                            json!({
+                                                "type": "login_rate_limited",
+                                                "stage": "password",
+                                                "retry_after_ms": wait_ms,
+                                            }),
+                                        );
+                                        let cancelled = sleep_login_wait(
+                                            Duration::from_millis(wait_ms),
+                                            login_generation,
+                                            &login_cancel_generation,
+                                        )
+                                        .await;
+                                        if cancelled {
+                                            drop(client);
+                                            enqueue(
+                                                &events,
+                                                json!({
+                                                    "type": "login_failed",
+                                                    "stage": "password",
+                                                    "reason": "cancelled",
+                                                    "message": "Matrix Rust SDK login failed: cancelled",
+                                                }),
+                                            );
+                                            break;
+                                        }
+                                        continue;
+                                    }
+                                }
                                 // Release SDK/store ownership before C++ reacts to login_failed with a
                                 // local reset.
                                 drop(client);
@@ -2936,6 +3078,8 @@ pub unsafe extern "C" fn mx_rust_login(
                                         "message": format_matrix_error("Matrix Rust SDK login failed", err),
                                     }),
                                 );
+                                break;
+                            }
                             }
                         }
                     }
@@ -3360,6 +3504,7 @@ pub unsafe extern "C" fn mx_rust_start_sync(ptr: *mut c_void) {
         let sync_sticky_generation = bridge.sticky_generation;
         let sync_bridge_id = bridge.bridge_id;
         let sync_trust = bridge.trust;
+        let sync_persist_handle = bridge.runtime.handle().clone();
         let bg_slot = bridge.bg.as_ref().map(|bg| bg.profile.slot.clone());
         let thread = spawn_session_thread(
             bg_slot.as_deref().map(|slot| labs::thread_name("sync", slot)),
@@ -3373,6 +3518,9 @@ pub unsafe extern "C" fn mx_rust_start_sync(ptr: *mut c_void) {
                 let lost_rooms = membership_lost::run_membership_reconciler(
                     sync_client.clone(), Arc::clone(&events), membership_list_slot,
                 );
+                let pending_deletes = serveradmin::run_pending_admin_deletes(
+                    sync_client.clone(), Arc::clone(&events),
+                );
                 tokio::select! {
                     _ = switchtrace::sync_scope(switch_trace_started, run_authoritative_sync(
                         sync_client, events, sync_search_index, sync_search_open, sync_index_all,
@@ -3380,10 +3528,11 @@ pub unsafe extern "C" fn mx_rust_start_sync(ptr: *mut c_void) {
                         entries_slot, active_subscription, sync_timelines,
                         sync_media_capable, sync_rtc_call, sync_verification_live,
                         sync_notify, sync_sticky, sync_sticky_generation,
-                        sync_bridge_id, sync_trust, cancel_rx,
+                        sync_bridge_id, sync_trust, sync_persist_handle, cancel_rx,
                     )) => {}
                     _ = stale_invites => {}
                     _ = lost_rooms => {}
+                    _ = pending_deletes => {}
                 }
             });
         });
@@ -3866,7 +4015,7 @@ async fn run_crypto_bootstrap_observer(
                         let ids: Vec<String> =
                             resolved.iter().map(|id| id.to_string()).collect();
                         let missing = timelines
-                            .redecrypted_replies_missing_from_open_thread(
+                            .insert_resolved_replies_into_open_threads(
                                 &client, room_id.as_str(), &ids,
                             )
                             .await;
@@ -3986,7 +4135,7 @@ async fn run_crypto_bootstrap_observer(
                     let sessions: Vec<(String, Vec<String>)> =
                         by_room.into_iter().collect();
                     timelines
-                        .retry_decryption_after_import(&sessions)
+                        .retry_decryption_after_import(&client, &sessions)
                         .await;
                 }
             }
@@ -6035,6 +6184,14 @@ enum VerificationClaim {
     Occupied,
 }
 
+enum IncomingAdmission<R> {
+    Claimed,
+    AlreadyClaimed,
+    Superseded(R),
+    Busy,
+    Finished,
+}
+
 impl VerificationStartGate {
     fn begin(
         &self,
@@ -6075,14 +6232,49 @@ impl VerificationStartGate {
         self.attempt.fetch_add(1, Ordering::SeqCst);
     }
 
-    fn claim_incoming<T>(&self, slot: &Mutex<Option<T>>, value: T) -> bool {
-        let _guard = self.gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let Ok(mut guard) = slot.lock() else { return false };
-        if guard.is_some() {
-            return false;
+    fn admit_incoming<R>(
+        &self,
+        slot: &Mutex<Option<R>>,
+        value: R,
+        method_live: bool,
+    ) -> IncomingAdmission<R>
+    where
+        R: PendingRequestView + FlowLiveness,
+    {
+        if value.is_finished() {
+            return IncomingAdmission::Finished;
         }
-        *guard = Some(value);
-        true
+        if method_live {
+            return IncomingAdmission::Busy;
+        }
+        let _guard = self.gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Ok(mut guard) = slot.lock() else {
+            return IncomingAdmission::Busy;
+        };
+        match guard.as_ref() {
+            Some(old)
+                if !old.is_finished()
+                    && old.flow_key() == value.flow_key()
+                    && old.peer_key() == value.peer_key() =>
+            {
+                IncomingAdmission::AlreadyClaimed
+            }
+            Some(old)
+                if !old.is_finished()
+                    && !old.we_started()
+                    && old.peer_key() == value.peer_key()
+                    && old.pending() == PendingRequest::Waiting =>
+            {
+                let old = guard.take().expect("occupant checked");
+                *guard = Some(value);
+                IncomingAdmission::Superseded(old)
+            }
+            Some(old) if !old.is_finished() => IncomingAdmission::Busy,
+            _ => {
+                *guard = Some(value);
+                IncomingAdmission::Claimed
+            }
+        }
     }
 
     fn publish(
@@ -6167,6 +6359,27 @@ fn verification_cancelled_event(
         "attempt": owner_attempt,
         "we_started": we_started,
     })
+}
+
+// A gate-current local cancel came from the SDK, not the user: the cancel FFI invalidates the gate and emits its own terminal.
+fn peer_wait_terminal_event(
+    flow_id: &str,
+    lifecycle: u64,
+    category: VerificationFailureCategory,
+    owner_attempt: u64,
+    we_started: bool,
+) -> serde_json::Value {
+    if category == VerificationFailureCategory::CancelledLocal {
+        verification_failure_event(
+            flow_id,
+            lifecycle,
+            VerificationFailureCategory::Unknown,
+            owner_attempt,
+            we_started,
+        )
+    } else {
+        verification_cancelled_event(flow_id, lifecycle, category, owner_attempt, we_started)
+    }
 }
 
 #[no_mangle]
@@ -7300,7 +7513,7 @@ fn start_own_verification_inner(
             if !timelines.lifecycle_current(lifecycle) {
                 return;
             }
-            let request = match identity
+            let mut request = match identity
                 .request_verification_with_methods(advertised_verification_methods())
                 .await
             {
@@ -7310,6 +7523,20 @@ fn start_own_verification_inner(
                     return;
                 }
             };
+            // Send the doomed request's cancel before recreating it so the peer sees request, cancel, retry in order.
+            if request.is_cancelled() {
+                let _ = request.cancel().await;
+                request = match identity
+                    .request_verification_with_methods(advertised_verification_methods())
+                    .await
+                {
+                    Ok(r) => r,
+                    Err(err) => {
+                        fail(classify_verification_request_error(&err));
+                        return;
+                    }
+                };
+            }
             if !timelines.lifecycle_current(lifecycle) {
                 let _ = request.cancel().await;
                 return;
@@ -7402,14 +7629,12 @@ fn start_own_verification_inner(
                 } else {
                     VerificationFailureCategory::Timeout
                 };
-                if category != VerificationFailureCategory::CancelledLocal {
-                    starts.publish(
-                        attempt, &timelines, lifecycle, &events,
-                        verification_cancelled_event(
-                            &flow_id, lifecycle, category, owner_attempt, true,
-                        ),
-                    );
-                }
+                starts.publish(
+                    attempt, &timelines, lifecycle, &events,
+                    peer_wait_terminal_event(
+                        &flow_id, lifecycle, category, owner_attempt, true,
+                    ),
+                );
                 return;
             }
 
@@ -8020,9 +8245,10 @@ pub unsafe extern "C" fn mx_rust_import_room_keys_op(
                             Ok(import) => {
                                 if registry.lifecycle_current(lifecycle) {
                                     let sessions = timeline::sessions_by_room_from_import(&import.keys);
+                                    let import_client = client.clone();
                                     tokio::spawn(async move {
                                         if registry.lifecycle_current(lifecycle) {
-                                            registry.retry_decryption_after_import(&sessions).await;
+                                            registry.retry_decryption_after_import(&import_client, &sessions).await;
                                         }
                                     });
                                     let backup_client = client.clone();
@@ -11522,8 +11748,6 @@ fn unread_tail(
     out
 }
 
-const UNREAD_FETCH_PAGES: [u32; 3] = [30, 85, 85];
-
 /// A pending UTD pushed past the cap is terminal for its producer; say so.
 fn enqueue_evicted_utd(
     events: &Arc<Mutex<VecDeque<String>>>,
@@ -11619,15 +11843,24 @@ async fn unread_gap_events(
     current: &(dyn Fn() -> bool + Send + Sync),
 ) -> Vec<matrix_sdk::deserialized_responses::TimelineEvent> {
     use matrix_sdk::room::MessagesOptions;
-    let receipt = room.read_receipts().latest_active.map(|r| r.event_id);
+    let counts = room.read_receipts();
+    // Client counts cover delivered events alone and would cut a gap short; the server count can also lag the tail (it counts only notifying events), so keep the old 200-event floor under it.
+    let server_counts = room.unread_notification_counts();
+    let unread_bound = server_counts.notification_count.max(server_counts.highlight_count);
+    let stop_after = unread_bound.max(200);
+    let receipt = counts.latest_active.map(|r| r.event_id);
     let now_ms = push_verdict::now_ms();
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
     let mut newest_first = Vec::new();
     let mut from = None;
-    for limit in UNREAD_FETCH_PAGES {
+    let mut previous_first_id: Option<OwnedEventId> = None;
+    let mut limit = 30u32;
+    loop {
         let mut options = MessagesOptions::backward();
-        options.from = from.take();
+        let request_from = from.take();
+        options.from = request_from.clone();
         options.limit = limit.into();
+        limit = 85;
         options.filter = previewbackfill::conversation_filter();
         let Ok(Ok(messages)) = tokio::time::timeout_at(deadline, room.messages(options)).await
         else {
@@ -11639,9 +11872,17 @@ async fn unread_gap_events(
         }
         let reached = messages.chunk.last().is_none_or(|oldest| sent_before(oldest, since_ms, now_ms))
             || messages.chunk.iter().any(|event| is_unread_stop(event, receipt.as_deref(), room.own_user_id()));
+        let first_id = messages.chunk.first().and_then(|event| event.event_id()).map(|id| id.to_owned());
+        let no_progress = (request_from.is_some() && messages.end == request_from)
+            || (first_id.is_some() && first_id == previous_first_id);
+        previous_first_id = first_id;
         newest_first.extend(messages.chunk);
         from = messages.end;
-        if reached || from.is_none() {
+        if reached
+            || no_progress
+            || from.is_none()
+            || newest_first.len() as u64 >= stop_after
+        {
             break;
         }
     }
@@ -11874,18 +12115,43 @@ struct UpdateMarks {
 
 impl UpdateMarks {
     fn starting(persisted: Option<u64>, now_ms: u64) -> Self {
-        let mark = persisted.unwrap_or(now_ms);
-        Self { since: mark, newest: mark }
+        Self { since: persisted.unwrap_or(0), newest: persisted.unwrap_or(now_ms) }
     }
 
     /// True when the newest mark moved and wants persisting.
-    fn note(&mut self, now_ms: u64) -> bool {
-        if now_ms.saturating_sub(self.newest) < ROOM_UPDATE_MARK_MS {
+    fn note(&mut self, now_ms: u64, had_update: bool) -> bool {
+        if !had_update || now_ms.saturating_sub(self.newest) < ROOM_UPDATE_MARK_MS {
             return false;
         }
         self.since = self.newest;
         self.newest = now_ms;
         true
+    }
+}
+
+/// An aborted watch never reaches its final write, so the drop writes it instead.
+struct MarkPersistOnDrop {
+    client: Client,
+    handle: tokio::runtime::Handle,
+    newest: Arc<AtomicU64>,
+    armed: Arc<AtomicBool>,
+}
+
+impl Drop for MarkPersistOnDrop {
+    fn drop(&mut self) {
+        if self.armed.swap(false, Ordering::SeqCst) {
+            let client = self.client.clone();
+            let newest = self.newest.load(Ordering::SeqCst);
+            self.handle.spawn(async move {
+                let _ = client
+                    .state_store()
+                    .set_custom_value_no_read(
+                        LAST_ROOM_UPDATE_KEY,
+                        newest.to_string().into_bytes(),
+                    )
+                    .await;
+            });
+        }
     }
 }
 
@@ -11907,6 +12173,7 @@ fn spawn_unread_gap_watch(
     events: &Arc<Mutex<VecDeque<String>>>,
     notify: &Arc<syncnotify::SyncNotify>,
     timelines: &Arc<timeline::TimelineRegistry>,
+    persist_handle: tokio::runtime::Handle,
 ) -> tokio::task::JoinHandle<()> {
     let lifecycle = timelines.lifecycle();
     let alive = Arc::clone(timelines);
@@ -11917,6 +12184,7 @@ fn spawn_unread_gap_watch(
         Arc::clone(notify),
         lifecycle,
         move || alive.lifecycle_current(lifecycle),
+        persist_handle,
     )
 }
 
@@ -11950,6 +12218,7 @@ fn spawn_unread_gap_watch_on(
     notify: Arc<syncnotify::SyncNotify>,
     lifecycle: u64,
     current: impl Fn() -> bool + Send + Sync + 'static,
+    persist_handle: tokio::runtime::Handle,
 ) -> tokio::task::JoinHandle<()> {
     use tokio::sync::broadcast::error::RecvError;
     use tokio::time::Instant;
@@ -11976,10 +12245,18 @@ fn spawn_unread_gap_watch_on(
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .and_then(|text| text.parse().ok());
         let mut marks = UpdateMarks::starting(persisted, push_verdict::now_ms());
+        let newest_seen = Arc::new(AtomicU64::new(marks.newest));
+        let persist_armed = Arc::new(AtomicBool::new(true));
+        let _persist_on_drop = MarkPersistOnDrop {
+            client: client.clone(),
+            handle: persist_handle,
+            newest: Arc::clone(&newest_seen),
+            armed: Arc::clone(&persist_armed),
+        };
         let mut pending: HashMap<OwnedRoomId, PendingGap> = HashMap::new();
-        loop {
+        'watch: loop {
             if !current() {
-                return;
+                break 'watch;
             }
             let next = pending.values().map(|gap| gap.due).min();
             let rooms: Vec<Room> = tokio::select! {
@@ -12000,7 +12277,7 @@ fn spawn_unread_gap_watch_on(
                         }));
                         rooms_to_sweep(&client).await
                     }
-                    Err(RecvError::Closed) => return,
+                    Err(RecvError::Closed) => break 'watch,
                 },
                 _ = tokio::time::sleep_until(next.unwrap_or_else(Instant::now)), if next.is_some() => {
                     let now = Instant::now();
@@ -12011,7 +12288,7 @@ fn spawn_unread_gap_watch_on(
                         .collect();
                     for gap in due.iter().filter_map(|room_id| pending.remove(room_id)) {
                         if !current() {
-                            return;
+                            break 'watch;
                         }
                         let _ = settled.try_send(gap);
                     }
@@ -12019,9 +12296,11 @@ fn spawn_unread_gap_watch_on(
                 }
             };
             if !current() {
-                return;
+                break 'watch;
             }
-            if marks.note(push_verdict::now_ms()) {
+            let batch_ms = push_verdict::now_ms();
+            newest_seen.fetch_max(batch_ms, Ordering::SeqCst);
+            if marks.note(batch_ms, !rooms.is_empty()) {
                 let _ = client
                     .state_store()
                     .set_custom_value_no_read(LAST_ROOM_UPDATE_KEY, marks.newest.to_string().into_bytes())
@@ -12030,7 +12309,7 @@ fn spawn_unread_gap_watch_on(
             let now = Instant::now();
             for room in rooms {
                 if !current() {
-                    return;
+                    break 'watch;
                 }
                 let room_id = room.room_id().to_owned();
                 if pending.len() >= GAP_FETCH_PENDING_MAX && !pending.contains_key(&room_id) {
@@ -12046,6 +12325,12 @@ fn spawn_unread_gap_watch_on(
                 gap.due = (now + localsearch::gap_settle()).min(gap.first + GAP_FETCH_MAX_WAIT);
             }
         }
+        let newest = newest_seen.load(Ordering::SeqCst).max(marks.newest);
+        let _ = client
+            .state_store()
+            .set_custom_value_no_read(LAST_ROOM_UPDATE_KEY, newest.to_string().into_bytes())
+            .await;
+        persist_armed.store(false, Ordering::SeqCst);
     })
 }
 
@@ -12851,12 +13136,18 @@ pub unsafe extern "C" fn mx_rust_local_search(
             eprintln!("local search: index unavailable: {err}");
             return Err(err);
         }
-        let guard = admit_correlated_read(bridge, opoutcome::Family::Search, op_id)?;
-        let lifecycle = guard.lifecycle();
+        let index = Arc::clone(&bridge.search_index);
+        let terminal = Arc::clone(&bridge.command_events);
+        let timelines = Arc::clone(&bridge.timelines);
+        let lifecycle = timelines.lifecycle();
         if !bridge.timelines.lifecycle_current(lifecycle) {
             return Ok(String::new());
         }
-
+        // The query runs on a worker: its cost grows with the index, the caller's thread is the GUI's.
+        if !bridge.spawn_correlated_action_emitting(
+            opoutcome::Family::Search,
+            op_id,
+            async move {
         let result = if !localsearch::query_is_long_enough(&query) {
             json!({
                 "type": "local_search_result", "op_id": op_id,
@@ -12867,7 +13158,7 @@ pub unsafe extern "C" fn mx_rust_local_search(
             })
         } else {
             let searched = (|| -> Result<Vec<localsearch::Hit>, String> {
-                let guard = bridge.search_index.lock()
+                let guard = index.lock()
                     .map_err(|_| "search index unavailable".to_owned())?;
                 let index = guard.as_ref()
                     .ok_or_else(|| "search index unavailable".to_owned())?;
@@ -12901,11 +13192,14 @@ pub unsafe extern "C" fn mx_rust_local_search(
                 }
             }
         };
-        if !bridge.timelines.lifecycle_current(lifecycle) {
-            return Ok(String::new());
+        if !timelines.lifecycle_current(lifecycle) {
+            return;
         }
-        enqueue_terminal_routed(&bridge.command_events, None, None, result);
-        drop(guard);
+        enqueue_terminal_routed(&terminal, None, None, result);
+            },
+        ) {
+            return Err("the operation queue is busy".to_owned());
+        }
         Ok(String::new())
     })
 }
@@ -13865,6 +14159,21 @@ pub unsafe extern "C" fn mx_rust_set_room_pinned(
         let room_id = unsafe { cstr_arg(room_id) }?;
         let event_id = unsafe { cstr_arg(event_id) }?;
         pinned::set_pinned(bridge, room_id, event_id, pin != 0, op_id)
+            .map(|_| String::new())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_room_polls(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    window_days: u32,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        roompolls::fetch_room_polls(bridge, room_id, window_days, op_id)
             .map(|_| String::new())
     })
 }
@@ -15779,6 +16088,44 @@ pub unsafe extern "C" fn mx_rust_bg_set_send_queue_enabled(
     })
 }
 
+fn adopted_snapshot_registry()
+-> &'static std::sync::RwLock<HashMap<usize, std::sync::Weak<AtomicU64>>> {
+    static REGISTRY: std::sync::OnceLock<
+        std::sync::RwLock<HashMap<usize, std::sync::Weak<AtomicU64>>>,
+    > = std::sync::OnceLock::new();
+    REGISTRY.get_or_init(|| std::sync::RwLock::new(HashMap::new()))
+}
+
+fn register_adopted_snapshot(
+    events: &Arc<Mutex<VecDeque<String>>>,
+    generation: &Arc<AtomicU64>,
+) {
+    if let Ok(mut map) = adopted_snapshot_registry().write() {
+        map.retain(|_, gen| gen.upgrade().is_some());
+        map.insert(Arc::as_ptr(events) as usize, Arc::downgrade(generation));
+    }
+}
+
+// Bumps under the events lock so the snapshot's check-and-push, also under
+// that lock, either lands before this or sees the bump and drops.
+fn invalidate_adopted_snapshot(events: &Arc<Mutex<VecDeque<String>>>) {
+    if bgsession::for_queue(events).is_some() {
+        return;
+    }
+    let generation = adopted_snapshot_registry()
+        .read()
+        .ok()
+        .and_then(|map| {
+            map.get(&(Arc::as_ptr(events) as usize))
+                .and_then(|gen| gen.upgrade())
+        });
+    if let Some(generation) = generation {
+        if let Ok(_guard) = events.lock() {
+            generation.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_bg_promote(ptr: *mut c_void) -> *mut c_char {
     ffi_string(|| {
@@ -15796,6 +16143,26 @@ pub unsafe extern "C" fn mx_rust_bg_promote(ptr: *mut c_void) -> *mut c_char {
             .ok_or_else(|| "the background handle has no signed-in user".to_owned())?;
         let device_id = client.device_id().map(|device| device.to_string()).unwrap_or_default();
         bridge.stop_sync_and_wait();
+        let snapshot_rooms: Vec<_> = client
+            .rooms()
+            .into_iter()
+            .filter(|room| {
+                !matches!(
+                    room.state(),
+                    matrix_sdk::RoomState::Left | matrix_sdk::RoomState::Banned
+                )
+            })
+            .collect();
+        let snapshot_generation = {
+            let _queue = bridge.events.lock();
+            let captured =
+                bridge.adopted_reset_generation.fetch_add(1, Ordering::SeqCst) + 1;
+            register_adopted_snapshot(
+                &bridge.events,
+                &bridge.adopted_reset_generation,
+            );
+            captured
+        };
         bridge.identities.clear(&bridge.events);
         {
             let mut jobs = bridge.index_jobs.lock()
@@ -15836,6 +16203,31 @@ pub unsafe extern "C" fn mx_rust_bg_promote(ptr: *mut c_void) -> *mut c_char {
             "handle_profile": bg.handle_profile(),
             "trust_snapshot": trust_snapshot(bridge, true),
         }));
+        // The adopted handle already knows its rooms; publish them now so the
+        // foreground need not wait for a fresh sync to open one.
+        if !snapshot_rooms.is_empty() {
+            let events = Arc::clone(&bridge.events);
+            let resets = Arc::clone(&bridge.adopted_reset_generation);
+            bridge.spawn_room_action(async move {
+                let mut rooms = Vec::with_capacity(snapshot_rooms.len());
+                for room in &snapshot_rooms {
+                    rooms.push(room_payload(room).await);
+                }
+                if let Ok(serialized) = serde_json::to_string(
+                    &json!({
+                        "type": "room_list_reset",
+                        "rooms": rooms,
+                        "adopted_snapshot": true,
+                    }),
+                ) {
+                    if let Ok(mut queue) = events.lock() {
+                        if resets.load(Ordering::SeqCst) == snapshot_generation {
+                            queue.push_back(serialized);
+                        }
+                    }
+                }
+            });
+        }
         Ok(String::new())
     })
 }
@@ -16149,6 +16541,14 @@ pub unsafe extern "C" fn mx_rust_set_keep_media(enabled: c_int) -> *mut c_char {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn mx_rust_set_event_cache_retention_days(days: c_int) -> *mut c_char {
+    ffi_string(|| {
+        eventcachecap::set_retention_days(days);
+        Ok(String::new())
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn mx_rust_media_cache_clear(
     ptr: *mut c_void,
     op_id: u64,
@@ -16258,17 +16658,20 @@ fn resolved_homeserver_path(store_path: &Path) -> PathBuf {
     store_path.join(RESOLVED_HOMESERVER_FILE)
 }
 
+fn parse_http_homeserver_url(text: &str) -> Option<String> {
+    let url = url::Url::parse(text.trim()).ok()?;
+    if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
+        return None;
+    }
+    Some(url.to_string())
+}
+
 fn read_resolved_homeserver(store_path: &Path) -> Option<String> {
     if store_path.as_os_str().is_empty() {
         return None;
     }
     let text = std::fs::read_to_string(resolved_homeserver_path(store_path)).ok()?;
-    let text = text.trim();
-    let url = url::Url::parse(text).ok()?;
-    if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
-        return None;
-    }
-    Some(url.to_string())
+    parse_http_homeserver_url(&text)
 }
 
 fn record_resolved_homeserver(store_path: &Path, url: &str) {
@@ -16302,8 +16705,59 @@ async fn build_client(homeserver: &str, store_path: &Path) -> Result<Client, Str
     build_client_with(HomeserverInput::Discover(homeserver), store_path).await
 }
 
+async fn build_client_with_retry_hook(
+    homeserver: &str,
+    store_path: &Path,
+    hook: matrix_sdk::RetryHook,
+) -> Result<Client, String> {
+    build_client_full(
+        HomeserverInput::Discover(homeserver),
+        store_path,
+        store_path,
+        Some(hook),
+    )
+    .await
+}
+
 pub(crate) async fn build_memory_client(homeserver: &str, route_of: &Path) -> Result<Client, String> {
-    build_client_full(HomeserverInput::Discover(homeserver), Path::new(""), route_of).await
+    build_client_full(HomeserverInput::Discover(homeserver), Path::new(""), route_of, None).await
+}
+
+pub(crate) async fn build_memory_client_with_retry_hook(
+    homeserver: &str,
+    route_of: &Path,
+    hook: matrix_sdk::RetryHook,
+) -> Result<Client, String> {
+    build_client_full(
+        HomeserverInput::Discover(homeserver),
+        Path::new(""),
+        route_of,
+        Some(hook),
+    )
+    .await
+}
+
+pub(crate) fn rate_limit_retry_hook(
+    events: Arc<Mutex<VecDeque<String>>>,
+    event_type: &'static str,
+    homeserver: Option<String>,
+) -> matrix_sdk::RetryHook {
+    Arc::new(move |notice| {
+        if !notice.rate_limited {
+            return;
+        }
+        let mut event = json!({
+            "type": event_type,
+            "delay_ms": notice.delay.as_millis() as u64,
+        });
+        if let Some(retry_after) = notice.retry_after {
+            event["retry_after_ms"] = json!(retry_after.as_millis() as u64);
+        }
+        if let Some(homeserver) = &homeserver {
+            event["homeserver"] = json!(homeserver);
+        }
+        enqueue(&events, event);
+    })
 }
 
 fn encryption_settings() -> matrix_sdk::encryption::EncryptionSettings {
@@ -16319,7 +16773,7 @@ async fn build_client_with(
     homeserver: HomeserverInput<'_>,
     store_path: &Path,
 ) -> Result<Client, String> {
-    build_client_full(homeserver, store_path, store_path).await
+    build_client_full(homeserver, store_path, store_path, None).await
 }
 
 #[cfg(test)]
@@ -16352,6 +16806,7 @@ async fn build_client_full(
     homeserver: HomeserverInput<'_>,
     store_path: &Path,
     route_of: &Path,
+    retry_hook: Option<matrix_sdk::RetryHook>,
 ) -> Result<Client, String> {
     #[cfg(test)]
     build_count::note(store_path);
@@ -16432,6 +16887,9 @@ async fn build_client_full(
                 .retry_limit(retry_limit)
                 .max_retry_time(std::time::Duration::from_millis(max_retry_ms)),
         );
+    }
+    if let Some(hook) = retry_hook {
+        builder = builder.http_retry_hook(hook);
     }
     // The handle captured this at construction; only an unscoped discovery
     // client reads the setting now, and it owns no persistent session.
@@ -16543,15 +17001,22 @@ async fn build_client_for_restore(
             RESTORE_BUILD_BUDGET.as_secs()
         ),
     };
-    let Some(url) = read_resolved_homeserver(store_path) else {
+    if reason == route::ROUTE_UNAVAILABLE {
         return Err(reason);
+    }
+    let (url, source) = match read_resolved_homeserver(store_path) {
+        Some(url) => (url, "the recorded homeserver URL"),
+        None => match parse_http_homeserver_url(homeserver) {
+            Some(url) => (url, "the typed homeserver URL"),
+            None => return Err(reason),
+        },
     };
     let client = switchtrace::timed(
         Some(switchtrace::RestoreStep::FallbackBuild),
         build_client_with(HomeserverInput::Url(&url), store_path),
     )
         .await
-        .map_err(|fallback| format!("{reason}; restoring from the recorded homeserver URL failed too: {fallback}"))?;
+        .map_err(|fallback| format!("{reason}; restoring from {source} failed too: {fallback}"))?;
     enqueue(events, json!({ "type": "session_restored_offline" }));
     switchtrace::note_offline_fallback();
     Ok(client)
@@ -16903,6 +17368,7 @@ fn hide_spoiler_caption(event: &mut serde_json::Value, raw_json: &str) {
     event["body"] = "".into();
     event["formatted_body"] = "".into();
     event["new_body"] = "".into();
+    event["media_spoiler"] = true.into();
 }
 
 fn trace_remote_edit(stage: &str, event_id: &str, target: &str, encrypted: bool) {
@@ -17331,11 +17797,19 @@ fn install_event_handlers(
                     return;
                 }
 
-                if flow_slots_are_live(&slot, &sas_slot, &qr_slot)
-                    || !starts.claim_incoming(&slot, request.clone())
-                {
-                    let _ = request.cancel().await;
-                    return;
+                let method_live =
+                    keyed_slot_is_live(&sas_slot) || keyed_slot_is_live(&qr_slot);
+                match starts.admit_incoming(&slot, request.clone(), method_live) {
+                    IncomingAdmission::Finished => return,
+                    IncomingAdmission::AlreadyClaimed => return,
+                    IncomingAdmission::Busy => {
+                        let _ = request.cancel().await;
+                        return;
+                    }
+                    IncomingAdmission::Superseded(old) => {
+                        let _ = old.cancel().await;
+                    }
+                    IncomingAdmission::Claimed => {}
                 }
 
                 enqueue(
@@ -17768,6 +18242,7 @@ async fn run_authoritative_sync(
     sticky_generation: u64,
     bridge_id: u64,
     trust: labs::TrustPolicy,
+    persist_handle: tokio::runtime::Handle,
     mut cancel: tokio::sync::oneshot::Receiver<()>,
 ) {
     let background = bgsession::for_queue(&events);
@@ -17817,11 +18292,10 @@ async fn run_authoritative_sync(
             .abort_handle(),
         )
     });
-    let _unread_gap_watch = background
-        .is_none()
-        .then(|| AbortOnDrop(
-            spawn_unread_gap_watch(&client, &events, &sync_notify, &timelines).abort_handle(),
-        ));
+    let _unread_gap_watch = AbortOnDrop(
+        spawn_unread_gap_watch(&client, &events, &sync_notify, &timelines, persist_handle.clone())
+            .abort_handle(),
+    );
     let _key_watch = background.is_none().then(|| {
         AbortOnDrop(tokio::spawn(watch_room_keys_for_index_all(
             client.clone(), Arc::clone(&index_all))).abort_handle())
@@ -17877,7 +18351,7 @@ async fn run_authoritative_sync(
         if let Some(cancel) = run_modern_sync(
             client.clone(), Arc::clone(&events), Arc::clone(&sync_mode),
             room_list_slot, entries_slot, active_subscription,
-            Arc::clone(&sync_notify), cancel
+            Arc::clone(&timelines), Arc::clone(&sync_notify), cancel
         ).await {
             set_sync_mode(
                 &sync_mode, &events, SyncMode::ClassicSyncFallback, Some("unsupported")
@@ -17891,7 +18365,11 @@ async fn run_authoritative_sync(
                     "supported": false,
                 }));
             }
-            run_classic_sync(client, events, verification_live, sync_notify, cancel).await;
+            run_classic_sync(
+                client, events, verification_live, sync_notify,
+                Arc::clone(&timelines), cancel,
+            )
+            .await;
         }
     } else {
         set_sync_mode(
@@ -17907,7 +18385,11 @@ async fn run_authoritative_sync(
             push_verdict::now_ms(),
         )
         .await;
-        run_classic_sync(client, events, verification_live, sync_notify, cancel).await;
+        run_classic_sync(
+            client, events, verification_live, sync_notify,
+            Arc::clone(&timelines), cancel,
+        )
+        .await;
     }
 }
 
@@ -18004,6 +18486,7 @@ async fn run_modern_sync(
     room_list_slot: Arc<Mutex<Option<Arc<RoomListService>>>>,
     entries_slot: Arc<Mutex<Option<Arc<RoomListDynamicEntriesController>>>>,
     active_subscription: Arc<Mutex<warm_rooms::SubscriptionSet>>,
+    timelines: Arc<timeline::TimelineRegistry>,
     sync_notify: Arc<syncnotify::SyncNotify>,
     mut cancel: tokio::sync::oneshot::Receiver<()>,
 ) -> Option<tokio::sync::oneshot::Receiver<()>> {
@@ -18335,6 +18818,17 @@ async fn run_modern_sync(
                             first_response.store(false, Ordering::SeqCst);
                             optprobe::settle(&client).await;
                             enqueue(&events, json!({ "type": "initial_sync_done" }));
+                            let report =
+                                eventcachecap::trim_after_first_sync(&client, &timelines).await;
+                            if report.cleared > 0 {
+                                enqueue(&events, json!({
+                                    "type": "rust_trace",
+                                    "line": format!(
+                                        "event cache trimmed: {} room(s) cleared",
+                                        report.cleared
+                                    ),
+                                }));
+                            }
                         }
                     }
                 }
@@ -18699,10 +19193,17 @@ async fn run_classic_sync(
     events: Arc<Mutex<VecDeque<String>>>,
     verification_live: VerificationLive,
     sync_notify: Arc<syncnotify::SyncNotify>,
+    timelines: Arc<timeline::TimelineRegistry>,
     cancel: tokio::sync::oneshot::Receiver<()>,
 ) {
-    run_classic_sync_with(
-        client, events, verification_live, sync_notify, cancel, CLASSIC_SYNC_SILENCE,
+    run_classic_sync_with_timelines(
+        client,
+        events,
+        verification_live,
+        sync_notify,
+        cancel,
+        CLASSIC_SYNC_SILENCE,
+        timelines,
     )
     .await;
 }
@@ -18712,8 +19213,24 @@ async fn run_classic_sync_with(
     events: Arc<Mutex<VecDeque<String>>>,
     verification_live: VerificationLive,
     sync_notify: Arc<syncnotify::SyncNotify>,
+    cancel: tokio::sync::oneshot::Receiver<()>,
+    silence: ClassicSilenceBudget,
+) {
+    let timelines = Arc::new(crate::timeline::TimelineRegistry::new(Arc::clone(&events)));
+    run_classic_sync_with_timelines(
+        client, events, verification_live, sync_notify, cancel, silence, timelines,
+    )
+    .await;
+}
+
+async fn run_classic_sync_with_timelines(
+    client: Client,
+    events: Arc<Mutex<VecDeque<String>>>,
+    verification_live: VerificationLive,
+    sync_notify: Arc<syncnotify::SyncNotify>,
     mut cancel: tokio::sync::oneshot::Receiver<()>,
     silence: ClassicSilenceBudget,
+    timelines: Arc<timeline::TimelineRegistry>,
 ) {
     enqueue(&events, json!({ "type": "room_list_sync_state", "state": "starting" }));
     sync_notify.catchup.begin(syncnotify::mono_ms());
@@ -18754,6 +19271,7 @@ async fn run_classic_sync_with(
         let callback_progress = progress.clone();
         let callback_notify = Arc::clone(&sync_notify);
         let callback_background = background.clone();
+        let callback_timelines = Arc::clone(&timelines);
         progress.touch();
         let wedged = {
         let callback = move |result: Result<matrix_sdk::sync::SyncResponse, matrix_sdk::Error>| {
@@ -18767,6 +19285,7 @@ async fn run_classic_sync_with(
             let progress = callback_progress.clone();
             let notify = Arc::clone(&callback_notify);
             let background = callback_background.clone();
+            let timelines = Arc::clone(&callback_timelines);
             async move {
                 progress.touch();
                 let answered_ms = syncnotify::mono_ms();
@@ -18923,6 +19442,17 @@ async fn run_classic_sync_with(
                 if first_response.swap(false, Ordering::SeqCst) {
                     optprobe::settle(&client).await;
                     enqueue(&events, json!({ "type": "initial_sync_done" }));
+                    let report =
+                        eventcachecap::trim_after_first_sync(&client, &timelines).await;
+                    if report.cleared > 0 {
+                        enqueue(&events, json!({
+                            "type": "rust_trace",
+                            "line": format!(
+                                "event cache trimmed: {} room(s) cleared",
+                                report.cleared
+                            ),
+                        }));
+                    }
                 }
                 progress.touch();
                 Ok::<LoopCtrl, matrix_sdk::Error>(LoopCtrl::Continue)
@@ -19036,8 +19566,10 @@ async fn forward_room_list_diffs(
     }
 
     for diff in batches {
+        let mut invalidates_snapshot = false;
         let value = match diff {
             VectorDiff::Reset { values } => {
+                invalidates_snapshot = true;
                 let trace_started = switchtrace::first_reset_serialize_start();
                 let mut rooms = Vec::with_capacity(values.len());
                 order.clear();
@@ -19130,6 +19662,9 @@ async fn forward_room_list_diffs(
                 json!({ "type": "room_list_clear" })
             }
         };
+        if invalidates_snapshot {
+            invalidate_adopted_snapshot(events);
+        }
         enqueue(events, value);
     }
 }
@@ -19664,6 +20199,51 @@ pub(crate) const CONVERSATION_EVENT_TYPES: &[&str] = &[
     "org.matrix.msc3381.poll.start",
 ];
 
+/// Decrypted call signaling previews as started/ended; never raises activity.
+pub(crate) const CALL_PREVIEW_EVENT_TYPES: &[&str] = &[
+    "m.call.invite",
+    "m.call.hangup",
+    "m.call.reject",
+    "m.rtc.notification",
+    "org.matrix.msc4075.rtc.notification",
+    "m.rtc.decline",
+    "org.matrix.msc4310.rtc.decline",
+];
+
+const CALL_ENDED_EVENT_TYPES: &[&str] = &[
+    "m.call.hangup",
+    "m.call.reject",
+    "m.rtc.decline",
+    "org.matrix.msc4310.rtc.decline",
+];
+
+pub(crate) fn call_preview_line(
+    raw: &matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::AnySyncTimelineEvent>,
+) -> Option<String> {
+    if raw.get_field::<serde_json::Value>("state_key").ok().flatten().is_some() {
+        return None;
+    }
+    let kind = raw.get_field::<String>("type").ok().flatten()?;
+    if !CALL_PREVIEW_EVENT_TYPES.contains(&kind.as_str()) {
+        return None;
+    }
+    let state = if CALL_ENDED_EVENT_TYPES.contains(&kind.as_str()) { "ended" } else { "started" };
+    Some(kind_preview("call", state))
+}
+
+pub(crate) fn call_preview_stamp_ms(
+    event: &matrix_sdk::deserialized_responses::TimelineEvent,
+) -> Option<u64> {
+    let raw = event.raw();
+    call_preview_line(raw)?;
+    let ts = u64::from(raw.get_field::<UInt>("origin_server_ts").ok().flatten()?);
+    if ts == 0 {
+        return None;
+    }
+    let own = event.timestamp_raw().map(|t| u64::from(t.get())).filter(|t| *t != 0);
+    Some(own.map_or(ts, |t| t.min(ts)))
+}
+
 pub(crate) fn conversation_timestamp_ms(
     raw: &matrix_sdk::ruma::serde::Raw<
         matrix_sdk::ruma::events::AnySyncTimelineEvent,
@@ -20163,6 +20743,7 @@ async fn enqueue_rooms_stamped(
             out.push(payload);
         }
     }
+    invalidate_adopted_snapshot(events);
     enqueue(events, json!({ "type": "room_snapshot", "rooms": out }));
 }
 
@@ -20303,6 +20884,7 @@ pub(crate) fn preview_english(line: &str) -> String {
         "audio" => "Audio".to_owned(),
         "voice" => "Voice message".to_owned(),
         "sticker" => "Sticker".to_owned(),
+        "call" => if arg == "ended" { "Call ended".to_owned() } else { "Call started".to_owned() },
         "poll" | "poll_question" => format!("Poll: {arg}"),
         "images" => format!("{arg} images"),
         "attachments" => format!("{arg} attachments"),
@@ -20336,6 +20918,9 @@ pub(crate) fn raw_event_preview_line(
             .join(" ")
     }
 
+    if let Some(line) = call_preview_line(raw) {
+        return line;
+    }
     let Ok(deserialized) = raw.deserialize() else {
         return String::new();
     };
@@ -23644,6 +24229,7 @@ mod tests {
         );
         assert_eq!(image["body"], "");
         assert_eq!(image["new_body"], "");
+        assert_eq!(image["media_spoiler"], true);
     }
 
     #[test]
@@ -23701,12 +24287,23 @@ mod tests {
     #[test]
     fn a_catch_up_keeps_the_update_mark_from_before_it() {
         let mut marks = super::UpdateMarks::starting(Some(1_000), 500_000);
-        assert!(marks.note(500_000));
-        assert!(!marks.note(500_500));
+        assert!(marks.note(500_000, true));
+        assert!(!marks.note(500_500, true));
         assert_eq!(marks.since, 1_000);
-        assert!(marks.note(560_000));
+        assert!(marks.note(560_000, true));
         assert_eq!((marks.since, marks.newest), (500_000, 560_000));
-        assert_eq!(super::UpdateMarks::starting(None, 9_000).since, 9_000);
+        assert_eq!(super::UpdateMarks::starting(None, 9_000).since, 0);
+        assert_eq!(super::UpdateMarks::starting(None, 9_000).newest, 9_000);
+    }
+
+    #[test]
+    fn an_empty_broadcast_never_advances_the_update_marks() {
+        let mut marks = super::UpdateMarks::starting(Some(1_000), 500_000);
+        assert!(!marks.note(560_000, false));
+        assert!(!marks.note(9_000_000, false));
+        assert_eq!((marks.since, marks.newest), (1_000, 1_000));
+        assert!(marks.note(9_000_001, true));
+        assert_eq!((marks.since, marks.newest), (1_000, 9_000_001));
     }
 
     #[test]
@@ -24267,20 +24864,59 @@ mod tests {
     mod flow_slots {
         use std::sync::{Arc, Mutex};
 
-        use crate::{FlowIdentity, FlowLiveness, FlowSlotGuard};
+        use crate::{
+            FlowIdentity, FlowLiveness, FlowSlotGuard, IncomingAdmission, PendingRequest,
+            PendingRequestView,
+        };
 
         #[derive(Debug)]
         struct FakeFlow {
             flow_id: String,
+            peer: String,
             finished: bool,
+            started: bool,
+            answered: bool,
         }
 
         impl FakeFlow {
             fn live(flow_id: &str) -> Self {
-                Self { flow_id: flow_id.to_owned(), finished: false }
+                Self::live_from(flow_id, "@peer:example.org")
+            }
+            fn live_from(flow_id: &str, peer: &str) -> Self {
+                Self {
+                    flow_id: flow_id.to_owned(),
+                    peer: peer.to_owned(),
+                    finished: false,
+                    started: false,
+                    answered: false,
+                }
+            }
+            fn live_outgoing(flow_id: &str) -> Self {
+                Self {
+                    flow_id: flow_id.to_owned(),
+                    peer: "@peer:example.org".to_owned(),
+                    finished: false,
+                    started: true,
+                    answered: false,
+                }
+            }
+            fn answered(flow_id: &str) -> Self {
+                Self {
+                    flow_id: flow_id.to_owned(),
+                    peer: "@peer:example.org".to_owned(),
+                    finished: false,
+                    started: false,
+                    answered: true,
+                }
             }
             fn finished(flow_id: &str) -> Self {
-                Self { flow_id: flow_id.to_owned(), finished: true }
+                Self {
+                    flow_id: flow_id.to_owned(),
+                    peer: "@peer:example.org".to_owned(),
+                    finished: true,
+                    started: false,
+                    answered: false,
+                }
             }
         }
 
@@ -24293,6 +24929,26 @@ mod tests {
         impl FlowIdentity for FakeFlow {
             fn flow_key(&self) -> &str {
                 &self.flow_id
+            }
+        }
+
+        impl PendingRequestView for FakeFlow {
+            fn peer_key(&self) -> &str {
+                &self.peer
+            }
+
+            fn pending(&self) -> PendingRequest {
+                if self.finished {
+                    PendingRequest::Cancelled(crate::VerificationFailureCategory::Unknown)
+                } else if self.answered {
+                    PendingRequest::Answered
+                } else {
+                    PendingRequest::Waiting
+                }
+            }
+
+            fn we_started(&self) -> bool {
+                self.started
             }
         }
 
@@ -24346,7 +25002,7 @@ mod tests {
         }
 
         #[test]
-        fn incoming_admission_cannot_overwrite_a_concurrent_outgoing_request() {
+        fn verification_incoming_admission_cannot_overwrite_a_concurrent_outgoing_request() {
             let (request, sas, qr) = slots();
             let gate = crate::VerificationStartGate::default();
             let events: crate::EventQueueRef = Arc::new(Mutex::new(Default::default()));
@@ -24355,28 +25011,111 @@ mod tests {
             assert_eq!(
                 gate.claim(
                     attempt, &request, |slot| slot.is_none(),
-                    FakeFlow::live("outgoing"),
+                    FakeFlow::live_outgoing("outgoing"),
                 ),
                 crate::VerificationClaim::Claimed,
             );
             assert!(crate::flow_slots_are_live(&request, &sas, &qr));
-            assert!(!gate.claim_incoming(&request, FakeFlow::live("incoming")));
+            assert!(matches!(
+                gate.admit_incoming(&request, FakeFlow::live("incoming"), false),
+                IncomingAdmission::Busy
+            ));
             assert_eq!(request_flow(&request).as_deref(), Some("outgoing"));
         }
 
         #[test]
-        fn incoming_admission_reserves_the_slot_before_delivery() {
+        fn verification_incoming_admission_reserves_the_slot_before_delivery() {
             let (request, sas, qr) = slots();
             let gate = crate::VerificationStartGate::default();
             let events: crate::EventQueueRef = Arc::new(Mutex::new(Default::default()));
             *request.lock().unwrap() = Some(FakeFlow::finished("old"));
             assert!(!crate::flow_slots_are_live(&request, &sas, &qr));
-            assert!(gate.claim_incoming(&request, FakeFlow::live("incoming")));
+            assert!(matches!(
+                gate.admit_incoming(&request, FakeFlow::live("incoming"), false),
+                IncomingAdmission::Claimed
+            ));
             assert!(gate
                 .begin(&events, || crate::flow_slots_are_live(&request, &sas, &qr))
                 .is_none());
-            assert!(!gate.claim_incoming(&request, FakeFlow::live("second-incoming")));
             assert_eq!(request_flow(&request).as_deref(), Some("incoming"));
+        }
+
+        #[test]
+        fn verification_newer_incoming_supersedes_an_unanswered_one() {
+            let (request, _, _) = slots();
+            let gate = crate::VerificationStartGate::default();
+            *request.lock().unwrap() = Some(FakeFlow::live("first-incoming"));
+            let superseded =
+                gate.admit_incoming(&request, FakeFlow::live("second-incoming"), false);
+            match superseded {
+                IncomingAdmission::Superseded(old) => {
+                    assert_eq!(old.flow_id, "first-incoming");
+                }
+                _ => panic!("expected superseded"),
+            }
+            assert_eq!(request_flow(&request).as_deref(), Some("second-incoming"));
+        }
+
+        #[test]
+        fn verification_redelivered_incoming_is_already_claimed() {
+            let (request, _, _) = slots();
+            let gate = crate::VerificationStartGate::default();
+            *request.lock().unwrap() = Some(FakeFlow::live("incoming"));
+            assert!(matches!(
+                gate.admit_incoming(&request, FakeFlow::live("incoming"), false),
+                IncomingAdmission::AlreadyClaimed
+            ));
+            assert_eq!(request_flow(&request).as_deref(), Some("incoming"));
+        }
+
+        #[test]
+        fn verification_live_method_flow_blocks_incoming_admission() {
+            let (request, _, _) = slots();
+            let gate = crate::VerificationStartGate::default();
+            assert!(matches!(
+                gate.admit_incoming(&request, FakeFlow::live("incoming"), true),
+                IncomingAdmission::Busy
+            ));
+            assert_eq!(request_flow(&request), None);
+        }
+
+        #[test]
+        fn verification_answered_incoming_is_not_superseded() {
+            let (request, _, _) = slots();
+            let gate = crate::VerificationStartGate::default();
+            *request.lock().unwrap() = Some(FakeFlow::answered("answered-incoming"));
+            assert!(matches!(
+                gate.admit_incoming(&request, FakeFlow::live("second-incoming"), false),
+                IncomingAdmission::Busy
+            ));
+            assert_eq!(request_flow(&request).as_deref(), Some("answered-incoming"));
+        }
+
+        #[test]
+        fn verification_incoming_from_another_peer_does_not_supersede_a_waiting_one() {
+            let (request, _, _) = slots();
+            let gate = crate::VerificationStartGate::default();
+            *request.lock().unwrap() = Some(FakeFlow::live("first-incoming"));
+            assert!(matches!(
+                gate.admit_incoming(
+                    &request,
+                    FakeFlow::live_from("second-incoming", "@other:example.org"),
+                    false
+                ),
+                IncomingAdmission::Busy
+            ));
+            assert_eq!(request_flow(&request).as_deref(), Some("first-incoming"));
+        }
+
+        #[test]
+        fn verification_finished_incoming_is_not_claimed() {
+            let (request, _, _) = slots();
+            let gate = crate::VerificationStartGate::default();
+            assert!(matches!(
+                gate.admit_incoming(&request, FakeFlow::finished("dead-incoming"), false),
+                IncomingAdmission::Finished
+            ));
+            assert_eq!(request_flow(&request), None);
         }
 
         #[test]
@@ -24935,6 +25674,33 @@ mod latest_event_preview_tests {
                 "m.room.message",
             );
             assert_eq!(latest_event_preview_text(&value), "a caption", "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_captioned_media_previews_its_caption_not_its_filename() {
+        for (msgtype, filename) in [
+            ("m.image", "photo.png"),
+            ("m.video", "clip.mp4"),
+            ("m.audio", "song.ogg"),
+            ("m.file", "report.pdf"),
+        ] {
+            let captioned = remote(
+                json!({
+                    "msgtype": msgtype, "body": "a caption", "filename": filename,
+                    "url": "mxc://example.org/i",
+                }),
+                "m.room.message",
+            );
+            assert_eq!(latest_event_preview_text(&captioned), "a caption", "{msgtype}");
+            let uncaptioned = remote(
+                json!({
+                    "msgtype": msgtype, "body": filename,
+                    "url": "mxc://example.org/i",
+                }),
+                "m.room.message",
+            );
+            assert_eq!(latest_event_preview_text(&uncaptioned), filename, "{msgtype}");
         }
     }
 
@@ -31508,6 +32274,107 @@ mod delegation_tests {
     }
 
     #[test]
+    fn a_first_offline_restore_reuses_a_typed_homeserver_url() {
+        let (homeserver, stop) = serve_stoppable(versions_body());
+        let store = StoreDir::new("offline-restore-first-start");
+        let typed = format!("http://{homeserver}");
+        let events: Arc<Mutex<VecDeque<String>>> =
+            Arc::new(Mutex::new(VecDeque::new()));
+
+        runtime().block_on(async {
+            let resolved = {
+                let online = build_client(&typed, store.path())
+                    .await
+                    .expect("the server is up; this must build");
+                online.homeserver().to_string()
+            };
+            std::fs::remove_file(
+                store.path().join(super::RESOLVED_HOMESERVER_FILE),
+            )
+            .expect("remove the recorded homeserver");
+            assert!(
+                read_resolved_homeserver(store.path()).is_none(),
+                "the recorded homeserver is still there; the rest proves nothing"
+            );
+
+            stop_serving(&homeserver, &stop);
+
+            assert!(
+                build_client(&typed, store.path()).await.is_err(),
+                "the test server is still answering; the rest proves nothing"
+            );
+
+            let offline = build_client_for_restore(&typed, store.path(), &events)
+                .await
+                .expect("a first offline restore must reuse the typed URL");
+            assert_eq!(
+                offline.homeserver().to_string(),
+                resolved,
+                "the offline client is pointed somewhere else than the account is"
+            );
+            let said: Vec<String> =
+                events.lock().expect("events").iter().cloned().collect();
+            assert!(
+                said.iter().any(|e| e.contains("session_restored_offline")),
+                "the app was never told this session came off the disk: {said:?}"
+            );
+            assert_eq!(
+                read_resolved_homeserver(store.path()).as_deref(),
+                Some(resolved.as_str()),
+                "a successful fallback build did not record the homeserver"
+            );
+        });
+    }
+
+    #[test]
+    fn a_bare_server_name_is_not_reused_as_a_restore_url() {
+        for junk in [
+            "",
+            "   ",
+            "matrix.example.org",
+            "matrix.example.org:8448",
+            "127.0.0.1:8008",
+            "ftp://example.org",
+            "https://",
+        ] {
+            assert!(
+                super::parse_http_homeserver_url(junk).is_none(),
+                "a bare or non-http homeserver was accepted as a URL: {junk:?}"
+            );
+        }
+        assert_eq!(
+            super::parse_http_homeserver_url("  http://127.0.0.1:8008  ").as_deref(),
+            Some("http://127.0.0.1:8008/")
+        );
+        assert_eq!(
+            super::parse_http_homeserver_url("https://matrix.example.org").as_deref(),
+            Some("https://matrix.example.org/")
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let closed = listener.local_addr().expect("addr").to_string();
+        drop(listener);
+        let store = StoreDir::new("offline-restore-bare-name");
+        let events: Arc<Mutex<VecDeque<String>>> =
+            Arc::new(Mutex::new(VecDeque::new()));
+        let result = runtime().block_on(build_client_for_restore(
+            &closed,
+            store.path(),
+            &events,
+        ));
+        assert!(
+            result.is_err(),
+            "an offline restore from a bare server name must still fail"
+        );
+        let said: Vec<String> =
+            events.lock().expect("events").iter().cloned().collect();
+        assert!(
+            !said.iter().any(|e| e.contains("session_restored_offline")),
+            "a failed restore was reported as offline: {said:?}"
+        );
+    }
+
+    #[test]
     fn a_traced_restore_records_what_the_build_actually_did() {
         use crate::switchtrace;
         use serde_json::{json, Value};
@@ -32640,7 +33507,7 @@ mod conversation_recency_tests {
     use matrix_sdk::ruma::OwnedEventId;
     use serde_json::json;
 
-    use super::conversation_timestamp_ms;
+    use super::{conversation_timestamp_ms, preview_english, raw_event_preview_line};
 
     fn raw(value: serde_json::Value) -> Raw<AnySyncTimelineEvent> {
         Raw::from_json_string(value.to_string()).expect("valid raw event")
@@ -32781,6 +33648,30 @@ mod conversation_recency_tests {
             }));
             assert_eq!(conversation_timestamp_ms(&event), None, "{kind}");
         }
+    }
+
+    #[test]
+    fn a_decrypted_call_event_previews_as_a_call() {
+        let call = |kind: &str, content: serde_json::Value| {
+            let event = raw(json!({
+                "type": kind,
+                "event_id": "$call",
+                "sender": "@a:example.org",
+                "origin_server_ts": 1_700_000_000_007u64,
+                "content": content,
+            }));
+            preview_english(&raw_event_preview_line(&event))
+        };
+        assert_eq!(call("m.call.invite", json!({})), "Call started");
+        assert_eq!(call("m.rtc.notification", json!({ "notification_type": "ring" })), "Call started");
+        assert_eq!(
+            call("org.matrix.msc4075.rtc.notification", json!({ "notification_type": "ring" })),
+            "Call started"
+        );
+        assert_eq!(call("m.call.hangup", json!({})), "Call ended");
+        assert_eq!(call("m.call.reject", json!({})), "Call ended");
+        assert_eq!(call("m.rtc.decline", json!({})), "Call ended");
+        assert_eq!(call("org.matrix.msc4310.rtc.decline", json!({})), "Call ended");
     }
 
     #[test]
@@ -33208,6 +34099,70 @@ mod labs_tests {
         format!("http://{}:{}", addr.ip(), addr.port())
     }
 
+    fn serve_rate_limited_login() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("addr");
+        let base_url = format!("http://{}:{}", addr.ip(), addr.port());
+        std::thread::spawn(move || {
+            static LOGIN_ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let base_url = base_url.clone();
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 8192];
+                    let read = stream.read(&mut buf).unwrap_or(0);
+                    let request = String::from_utf8_lossy(&buf[..read]).into_owned();
+                    let line = request.lines().next().unwrap_or("");
+                    let target = line.split_whitespace().nth(1).unwrap_or("");
+                    let path = target.split('?').next().unwrap_or("");
+                    let (status, body) =
+                        if path.starts_with("/.well-known/matrix/client") {
+                            (
+                                "200 OK",
+                                format!(r#"{{"m.homeserver":{{"base_url":"{base_url}"}}}}"#),
+                            )
+                        } else if path.starts_with("/_matrix/client/versions") {
+                            (
+                                "200 OK",
+                                r#"{"versions":["v1.1","v1.11"],"unstable_features":{}}"#
+                                    .to_owned(),
+                            )
+                        } else if path == "/_matrix/client/v3/login" {
+                            let attempt = LOGIN_ATTEMPTS.fetch_add(1, Ordering::SeqCst) + 1;
+                            if attempt <= 2 {
+                                (
+                                    "429 Too Many Requests",
+                                    r#"{"errcode":"M_LIMIT_EXCEEDED","error":"slow down","retry_after_ms":100}"#
+                                        .to_owned(),
+                                )
+                            } else {
+                                (
+                                    "200 OK",
+                                    r#"{"user_id":"@labs:localhost","access_token":"fixture-token","device_id":"LABSDEVICE","refresh_token":"fixture-refresh"}"#
+                                        .to_owned(),
+                                )
+                            }
+                        } else if path == "/_matrix/client/v3/sync" {
+                            ("200 OK", r#"{"next_batch":"b1"}"#.to_owned())
+                        } else {
+                            (
+                                "404 Not Found",
+                                r#"{"errcode":"M_UNRECOGNIZED","error":"test"}"#.to_owned(),
+                            )
+                        };
+                    let response = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+                         Connection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.flush();
+                });
+            }
+        });
+        format!("http://{}:{}", addr.ip(), addr.port())
+    }
+
     struct StoreDir(PathBuf);
 
     impl StoreDir {
@@ -33345,6 +34300,56 @@ mod labs_tests {
             assert!(report.starts_with("store_closed=true "), "{report}");
         }
         assert_eq!(storeclose::reserve_calls(), before);
+    }
+
+    #[test]
+    fn a_rate_limited_login_reports_the_wait_before_it_succeeds() {
+        let _labs = labs_off();
+        let homeserver = serve_rate_limited_login();
+        let store = StoreDir::new("login-rate-limited");
+        let mut seen = Vec::new();
+        unsafe {
+            let handle = super::mx_rust_create(store.c().as_ptr());
+            assert!(!handle.is_null());
+            let hs = CString::new(homeserver.as_bytes()).unwrap();
+            let user = CString::new(USER.as_bytes()).unwrap();
+            let password = CString::new("pw").unwrap();
+            let device = CString::new("").unwrap();
+            let started = take(super::mx_rust_login(
+                handle,
+                hs.as_ptr(),
+                user.as_ptr(),
+                password.as_ptr(),
+                device.as_ptr(),
+            ));
+            assert!(started.is_empty(), "login refused to start: {started}");
+            wait_for(handle, &mut seen, "login_ok", |v| v["type"] == "login_ok");
+            let report = retire(handle);
+            assert!(report.starts_with("store_closed=true "), "{report}");
+        }
+        assert!(
+            !seen.iter().any(|v| v["type"] == "login_failed"),
+            "the 429 retries exhausted instead of succeeding: {seen:?}"
+        );
+        let limited: Vec<&Value> =
+            seen.iter().filter(|v| v["type"] == "login_rate_limited").collect();
+        assert_eq!(limited.len(), 2, "one notice per 429 retry: {seen:?}");
+        assert!(
+            limited.iter().all(|v| v["retry_after_ms"] == 100),
+            "the server's wait was not carried to the UI state: {limited:?}"
+        );
+        let ok_at = seen
+            .iter()
+            .position(|v| v["type"] == "login_ok")
+            .expect("login_ok seen");
+        assert!(
+            seen[..ok_at]
+                .iter()
+                .filter(|v| v["type"] == "login_rate_limited")
+                .count()
+                == 2,
+            "the retrying state was not presented before the sign-in completed: {seen:?}"
+        );
     }
 
     #[test]
@@ -33576,6 +34581,162 @@ mod labs_tests {
             let report = retire(background);
             assert!(report.starts_with("store_closed=true "), "{report}");
             assert_eq!(storeclose::any_held_path(&store.0), 0);
+        }
+        labs::disable_for_test();
+    }
+
+    struct SyncLatch {
+        released: Mutex<bool>,
+        changed: std::sync::Condvar,
+    }
+
+    impl SyncLatch {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                released: Mutex::new(false),
+                changed: std::sync::Condvar::new(),
+            })
+        }
+
+        fn release(&self) {
+            if let Ok(mut released) = self.released.lock() {
+                *released = true;
+            }
+            self.changed.notify_all();
+        }
+
+        fn wait(&self) {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut released = self.released.lock().expect("latch lock");
+            while !*released {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                let (guard, _) =
+                    self.changed.wait_timeout(released, remaining).expect("latch wait");
+                released = guard;
+            }
+        }
+    }
+
+    fn serve_with_one_room(latch: Arc<SyncLatch>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("addr");
+        std::thread::spawn(move || {
+            static BATCH: AtomicUsize = AtomicUsize::new(0);
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let latch = Arc::clone(&latch);
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 8192];
+                    let read = stream.read(&mut buf).unwrap_or(0);
+                    let request = String::from_utf8_lossy(&buf[..read]).into_owned();
+                    let line = request.lines().next().unwrap_or("");
+                    let target = line.split_whitespace().nth(1).unwrap_or("");
+                    let path = target.split('?').next().unwrap_or("");
+                    let (status, body) = if path.starts_with("/_matrix/client/versions") {
+                        ("200 OK", r#"{"versions":["v1.1","v1.11"],"unstable_features":{}}"#.to_owned())
+                    } else if path == "/_matrix/client/v3/sync" {
+                        let n = BATCH.fetch_add(1, Ordering::SeqCst);
+                        if n == 0 {
+                            ("200 OK", r#"{"next_batch":"b1","rooms":{"join":{"!warm:localhost":{
+                                "state":{"events":[
+                                    {"type":"m.room.create","sender":"@labs:localhost","event_id":"$create:localhost","origin_server_ts":1,"content":{"creator":"@labs:localhost"}},
+                                    {"type":"m.room.member","sender":"@labs:localhost","state_key":"@labs:localhost","event_id":"$join:localhost","origin_server_ts":2,"content":{"membership":"join"}}
+                                ]},
+                                "timeline":{"events":[],"prev_batch":"t1","limited":false},
+                                "summary":{},"unread_notifications":{}
+                            }}}}"#.to_owned())
+                        } else {
+                            // Held empty answers: a foreground sync starting
+                            // now cannot supply the room itself until released.
+                            latch.wait();
+                            ("200 OK", format!(r#"{{"next_batch":"b{n}"}}"#))
+                        }
+                    } else {
+                        ("404 Not Found",
+                         r#"{"errcode":"M_UNRECOGNIZED","error":"test"}"#.to_owned())
+                    };
+                    let response = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+                         Connection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.flush();
+                });
+            }
+        });
+        format!("http://{}:{}", addr.ip(), addr.port())
+    }
+
+    #[test]
+    fn promotion_publishes_the_known_rooms_without_a_new_sync() {
+        let _labs = labs_on();
+        let latch = SyncLatch::new();
+        let homeserver = serve_with_one_room(Arc::clone(&latch));
+        let store = StoreDir::new("promote-rooms");
+        unsafe {
+            let foreground = super::mx_rust_create(store.c().as_ptr());
+            restore(foreground, &homeserver);
+            let mut fg_seen = Vec::new();
+            wait_for(foreground, &mut fg_seen, "foreground login_ok", |v| {
+                v["type"] == "login_ok"
+            });
+            let report = retire(foreground);
+            assert!(report.starts_with("store_closed=true "), "{report}");
+
+            let background =
+                super::mx_rust_create_background(store.c().as_ptr(), profile(USER, DEVICE).as_ptr());
+            assert!(!background.is_null());
+            restore(background, &homeserver);
+            let mut seen = Vec::new();
+            wait_for(background, &mut seen, "background login_ok", |v| {
+                v["type"] == "login_ok"
+            });
+            super::mx_rust_start_sync(background);
+            let room_id = matrix_sdk::ruma::RoomId::parse("!warm:localhost").expect("room id");
+            let bridge = super::bridge(background).expect("background bridge");
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                let known = bridge
+                    .client
+                    .lock()
+                    .expect("client slot")
+                    .as_ref()
+                    .is_some_and(|client| client.get_room(&room_id).is_some());
+                if known {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "background sync never learned the room: {seen:?}"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+
+            assert_eq!(take(super::mx_rust_bg_promote(background)), "");
+            // Production starts the foreground sync on login_ok, before the
+            // snapshot payloads are built; the snapshot must still land.
+            super::mx_rust_start_sync(background);
+            let mut promoted = Vec::new();
+            let snapshot = wait_for(
+                background,
+                &mut promoted,
+                "promoted room_list_reset",
+                |v| {
+                    v["type"] == "room_list_reset"
+                        && v["adopted_snapshot"] == true
+                        && v["rooms"].as_array().is_some_and(|rooms| {
+                            rooms.iter().any(|room| room["id"] == "!warm:localhost")
+                        })
+                },
+            );
+            assert_eq!(snapshot["type"], "room_list_reset");
+            latch.release();
+            let report = retire(background);
+            assert!(report.starts_with("store_closed=true "), "{report}");
         }
         labs::disable_for_test();
     }
@@ -34411,6 +35572,7 @@ mod modern_sync_auth_tests {
                     Arc::new(Mutex::new(None)),
                     Arc::new(Mutex::new(None)),
                     Arc::new(Mutex::new(Default::default())),
+                    Arc::new(crate::timeline::TimelineRegistry::new(Arc::clone(&events))),
                     Default::default(),
                     cancel_rx,
                 ),
@@ -34560,6 +35722,7 @@ mod modern_sync_auth_tests {
                         Arc::new(Mutex::new(None)),
                         Arc::new(Mutex::new(None)),
                         Arc::new(Mutex::new(Default::default())),
+                        Arc::new(crate::timeline::TimelineRegistry::new(Arc::clone(&events))),
                         Default::default(),
                         cancel_rx,
                     )),
@@ -34856,7 +36019,7 @@ mod sync_probe_selection_tests {
                 let _ = cancel_tx.send(());
             };
             let verification_live: VerificationLive = Arc::new(|| false);
-            let timelines = Arc::new(timeline::TimelineRegistry::new(Arc::clone(&events)));
+            let timelines = Arc::new(crate::timeline::TimelineRegistry::new(Arc::clone(&events)));
             tokio::join!(
                 run_authoritative_sync(
                     client,
@@ -34878,6 +36041,7 @@ mod sync_probe_selection_tests {
                     0,
                     0,
                     crate::labs::TrustPolicy::default(),
+                    runtime.handle().clone(),
                     cancel_rx,
                 ),
                 watcher
@@ -34992,7 +36156,7 @@ mod sync_probe_selection_tests {
                 let _ = cancel_tx.send(());
             };
             let verification_live: VerificationLive = Arc::new(|| false);
-            let timelines = Arc::new(timeline::TimelineRegistry::new(Arc::clone(&events)));
+            let timelines = Arc::new(crate::timeline::TimelineRegistry::new(Arc::clone(&events)));
             tokio::join!(
                 run_authoritative_sync(
                     client,
@@ -35014,6 +36178,7 @@ mod sync_probe_selection_tests {
                     7,
                     0,
                     crate::labs::TrustPolicy::default(),
+                    runtime.handle().clone(),
                     cancel_rx,
                 ),
                 watcher
@@ -35185,6 +36350,7 @@ mod warm_room_expiry_tests {
                     Arc::new(Mutex::new(None)),
                     Arc::new(Mutex::new(None)),
                     Arc::clone(&set),
+                    Arc::new(crate::timeline::TimelineRegistry::new(Arc::clone(&events))),
                     Default::default(),
                     cancel_rx,
                 ),
@@ -38015,7 +39181,8 @@ mod sync_payload_tests {
 mod ignore_preview_wiring_tests {
     use super::{carry_previews_across_ignore_change, room_payload, spawn_preview_looks};
     use crate::previewbackfill::{
-        remembered, set_ignored, Backfill, IgnoreTouched, Remembered, RunGuard,
+        note_shown, remembered, set_ignored, Backfill, IgnoreTouched, LatestSnapshot, Remembered,
+        RunGuard,
     };
     use matrix_sdk::ruma::{owned_device_id, room_id, OwnedRoomId, OwnedUserId};
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
@@ -38152,6 +39319,47 @@ mod ignore_preview_wiring_tests {
         )
         .await;
         assert!(carried.1.is_empty(), "no change, no refresh: {carried:?}");
+        drop(run);
+    }
+
+    #[tokio::test]
+    async fn an_ignore_change_refreshes_a_room_whose_latest_event_shows_no_preview() {
+        let server = MatrixMockServer::new().await;
+        let client = client_as(&server, "@carry-noline:localhost").await;
+        let kept_room =
+            server.sync_joined_room(&client, room_id!("!carry-noline:localhost")).await;
+        let left_room =
+            server.sync_joined_room(&client, room_id!("!carry-noline-left:localhost")).await;
+        let own = client.user_id().unwrap().to_owned();
+        let run = RunGuard::new(own.clone());
+        // No timeline load: the SDK latest is our own join, so the last payload
+        // noted a snapshot with no preview line and no backfill ever looked.
+        // C++ keeps its previous preview on such payloads, so the ignored
+        // sender's cached line survives unless the room is refreshed.
+        note_shown(&own, kept_room.room_id(), LatestSnapshot {
+            preview: String::new(), ts: 40, sender: Some(own.clone()),
+        });
+        note_shown(&own, left_room.room_id(), LatestSnapshot {
+            preview: String::new(), ts: 0, sender: Some(own.clone()),
+        });
+
+        let carried = carry_previews_across_ignore_change(
+            &client,
+            &run,
+            &mut Backfill::default(),
+            &mut IgnoreTouched::default(),
+            &["@bob:localhost".to_string()],
+        )
+        .await;
+        assert!(
+            carried.1.iter().any(|id| id == kept_room.room_id().as_str()),
+            "a no-line latest event must be refreshed: {carried:?}"
+        );
+        assert!(
+            carried.1.iter().any(|id| id == left_room.room_id().as_str()),
+            "a blank latest event must be refreshed: {carried:?}"
+        );
+        assert_eq!(remembered(&own, kept_room.room_id()), Some(Remembered::Place(40)));
         drop(run);
     }
 }
@@ -39569,9 +40777,9 @@ mod verification_failure_categories {
     use serde_json::{json, Value};
 
     use super::{
-        classify_verification_cancel, classify_verification_error, verification_cancelled_event,
-        verification_failure_event, VerificationClaim, VerificationFailureCategory,
-        VerificationStartGate,
+        classify_verification_cancel, classify_verification_error, peer_wait_terminal_event,
+        verification_cancelled_event, verification_failure_event, VerificationClaim,
+        VerificationFailureCategory, VerificationStartGate,
     };
     use matrix_sdk::ruma::api::error::ErrorKind;
     use matrix_sdk::ruma::events::key::verification::cancel::CancelCode;
@@ -39665,6 +40873,42 @@ mod verification_failure_categories {
                 "code={code:?} by_us={by_us}"
             );
         }
+    }
+
+    #[test]
+    fn a_peer_wait_local_cancel_is_a_failed_terminal_not_a_user_cancel() {
+        let local = peer_wait_terminal_event(
+            "flow-a",
+            3,
+            VerificationFailureCategory::CancelledLocal,
+            9,
+            true,
+        );
+        assert_eq!(local["type"], "verification_failed");
+        assert_eq!(local["category"], "unknown");
+        assert_eq!(local["flow_id"], "flow-a");
+        assert_eq!(local["attempt"], 9);
+        assert_eq!(local["we_started"], true);
+
+        let remote = peer_wait_terminal_event(
+            "flow-a",
+            3,
+            VerificationFailureCategory::CancelledRemote,
+            9,
+            true,
+        );
+        assert_eq!(remote["type"], "verification_cancelled");
+        assert_eq!(remote["category"], "cancelled_remote");
+
+        let timeout = peer_wait_terminal_event(
+            "flow-a",
+            3,
+            VerificationFailureCategory::Timeout,
+            0,
+            false,
+        );
+        assert_eq!(timeout["type"], "verification_cancelled");
+        assert_eq!(timeout["category"], "timeout");
     }
 
     #[test]
@@ -39951,6 +41195,170 @@ mod verification_failure_categories {
             .filter(|event| event["type"] == "verification_cancelled")
             .count();
         assert_eq!(cancellations, 0, "cancel reported two terminal results");
+    }
+
+    #[test]
+    fn a_start_survives_a_stale_sdk_verification_request() {
+        use matrix_sdk::ruma::{device_id, user_id};
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let (server, client) = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            server.mock_crypto_endpoints_preset().await;
+            server.mock_versions().ok().mount().await;
+            server
+                .mock_send_to_device()
+                .expect_any_access_token()
+                .ok()
+                .mount()
+                .await;
+            let client = server
+                .client_builder_for_crypto_end_to_end(
+                    user_id!("@alice:example.org"),
+                    device_id!("OWNER"),
+                )
+                .build()
+                .await;
+            client
+                .encryption()
+                .bootstrap_cross_signing(None)
+                .await
+                .expect("own identity");
+            (server, client)
+        });
+        let _server = server;
+
+        let seed_flow = runtime.block_on(async {
+            let own = client.user_id().expect("user").to_owned();
+            let identity = client
+                .encryption()
+                .get_user_identity(&own)
+                .await
+                .expect("own identity lookup")
+                .expect("own identity present");
+            let seeded = identity
+                .request_verification_with_methods(super::advertised_verification_methods())
+                .await
+                .expect("seeded request");
+            assert!(!seeded.is_cancelled(), "seeded request started cancelled");
+            seeded.flow_id().to_owned()
+        });
+
+        let bridge = super::RustClient::new(std::path::PathBuf::new()).expect("bridge");
+        *bridge.client.lock().expect("client slot") = Some(client);
+        let ptr = ptr_of(&bridge);
+        let reply = unsafe { take(super::mx_rust_start_own_verification(ptr)) };
+        assert!(reply.is_empty(), "start dispatch: {reply}");
+
+        let started = wait_for_event(
+            &bridge,
+            |event| event["type"] == "verification_request_started",
+            Duration::from_secs(20),
+        );
+        let flow_id = started["flow_id"].as_str().expect("flow id").to_owned();
+        assert_ne!(flow_id, seed_flow, "the stale seed flow was reused");
+        {
+            let slot = bridge.active_request.lock().expect("request slot");
+            let request = slot.as_ref().expect("claimed request");
+            assert_eq!(request.flow_id(), flow_id.as_str());
+            assert!(
+                !request.is_cancelled(),
+                "the claimed request was cancelled by the SDK at creation"
+            );
+        }
+
+        // The peer must see the doomed flow's cancel before the retry request.
+        let sends: Vec<(String, String)> = {
+            fn transaction_id(value: &Value) -> Option<String> {
+                match value {
+                    Value::Object(map) => {
+                        if let Some(txn) = map.get("transaction_id").and_then(Value::as_str) {
+                            return Some(txn.to_owned());
+                        }
+                        map.values().find_map(transaction_id)
+                    }
+                    Value::Array(items) => items.iter().find_map(transaction_id),
+                    _ => None,
+                }
+            }
+            let requests = runtime
+                .block_on(_server.server().received_requests())
+                .expect("recorded requests");
+            let mut sends = Vec::new();
+            for request in &requests {
+                let path = request.url.path();
+                let Some(kind) = path
+                    .split("/sendToDevice/")
+                    .nth(1)
+                    .and_then(|rest| rest.split('/').next())
+                else {
+                    continue;
+                };
+                if kind != "m.key.verification.request" && kind != "m.key.verification.cancel" {
+                    continue;
+                }
+                let Ok(body) = serde_json::from_slice::<Value>(&request.body) else {
+                    continue;
+                };
+                let Some(txn) = transaction_id(&body) else { continue };
+                sends.push((kind.rsplit('.').next().expect("kind").to_owned(), txn));
+            }
+            sends
+        };
+        assert_eq!(sends.len(), 4, "verification sends so far: {sends:?}");
+        assert_eq!(sends[0], ("request".to_owned(), seed_flow.clone()));
+        assert_eq!(sends[1].0, "request");
+        assert_ne!(sends[1].1, seed_flow);
+        assert_ne!(sends[1].1, flow_id);
+        assert_eq!(sends[2], ("cancel".to_owned(), sends[1].1.clone()));
+        assert_eq!(sends[3], ("request".to_owned(), flow_id.clone()));
+
+        // An SDK-internal cancel (no cancel FFI, so the gate stays current) must still terminate the poll loop visibly.
+        let direct = {
+            let slot = bridge.active_request.lock().expect("request slot");
+            slot.as_ref().expect("claimed request").clone()
+        };
+        runtime
+            .block_on(async { direct.cancel().await })
+            .expect("direct SDK cancel");
+        let mut drained: Vec<Value> = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let failure = loop {
+            let raw = unsafe { take(super::mx_rust_poll_event(ptr)) };
+            if raw.is_empty() {
+                assert!(Instant::now() < deadline, "no failed terminal; drained {drained:?}");
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+            let event: Value = serde_json::from_str(&raw).expect("json");
+            if event["type"] == "verification_failed"
+                && event["flow_id"].as_str() == Some(flow_id.as_str())
+            {
+                break event;
+            }
+            drained.push(event);
+        };
+        let mut all = drained;
+        all.push(failure);
+        all.extend(queued_events(&bridge));
+        let terminals: Vec<&Value> = all
+            .iter()
+            .filter(|event| {
+                event["flow_id"].as_str() == Some(flow_id.as_str())
+                    && matches!(
+                        event["type"].as_str(),
+                        Some("verification_failed" | "verification_cancelled")
+                    )
+            })
+            .collect();
+        assert_eq!(terminals.len(), 1, "terminals for the flow: {terminals:?}");
+        assert_eq!(terminals[0]["type"], "verification_failed");
+        assert_eq!(terminals[0]["category"], "unknown");
+        assert_eq!(terminals[0]["we_started"], true);
     }
 }
 

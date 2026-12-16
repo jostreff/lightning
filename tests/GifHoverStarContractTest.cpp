@@ -137,6 +137,7 @@ private Q_SLOTS:
         QVERIFY(block.contains(QStringLiteral(
             "readonly property bool revealed:\n"
             "                                gifStarHover.hovered || starHover.hovered\n"
+            "                                || imageBox.gifHovered\n"
             "                                || gifStarButton.activeFocus")));
         QVERIFY(block.contains(QStringLiteral(
             "TapHandler {\n"

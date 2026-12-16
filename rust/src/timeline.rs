@@ -66,6 +66,8 @@ use matrix_sdk_ui::{
 use serde_json::json;
 
 use crate::enqueue;
+use crate::warm_rooms::SubscriptionSet;
+use matrix_sdk_ui::room_list_service::RoomListService;
 
 // A blocking filesystem read may survive cancellation of its Tokio future.
 // Closing this per-handle gate waits for such reads and excludes queued readers.
@@ -276,8 +278,25 @@ pub(crate) fn shown_by_filter(
         || (show_hidden && is_unredacted_message_like(event))
 }
 
+/// Encrypted announcements reach the filter still encrypted; the C++ model hides those.
+fn is_ignored_call_announcement(event: &AnySyncTimelineEvent, own_user: &UserId) -> bool {
+    let kind = match event {
+        AnySyncTimelineEvent::MessageLike(msg) => msg.event_type().to_string(),
+        AnySyncTimelineEvent::State(state) => state.event_type().to_string(),
+    };
+    matches!(
+        kind.as_str(),
+        "m.call" | "m.call.video" | "m.call.invite" | "m.rtc.notification"
+            | "org.matrix.msc4075.rtc.notification"
+    ) && crate::previewbackfill::is_ignored(own_user, event.sender())
+}
+
 pub(crate) fn lightning_timeline_builder(room: &matrix_sdk::Room) -> TimelineBuilder {
-    TimelineBuilder::new(room).event_filter(lightning_event_filter)
+    let own_user_id = room.own_user_id().to_owned();
+    TimelineBuilder::new(room).event_filter(move |event, rules| {
+        !is_ignored_call_announcement(event, &own_user_id)
+            && lightning_event_filter(event, rules)
+    })
 }
 
 fn is_poll_response_or_end(event: &AnySyncTimelineEvent) -> bool {
@@ -872,6 +891,11 @@ pub struct TimelineRegistry {
     unthreaded_receipts: AtomicBool,
     stable_poll_tallies: Mutex<HashMap<String, crate::stablepoll::Tally>>,
     poll_reconcile_gen: Mutex<Option<u64>>,
+    call_media_capable: Mutex<Arc<AtomicBool>>,
+    call_subscriptions: Mutex<Option<Arc<Mutex<SubscriptionSet>>>>,
+    call_room_list: Mutex<Option<Arc<Mutex<Option<Arc<RoomListService>>>>>>,
+    call_send_lock: Mutex<Arc<tokio::sync::Mutex<()>>>,
+    background_profile: AtomicBool,
 }
 
 #[derive(Clone, Copy)]
@@ -945,7 +969,77 @@ impl TimelineRegistry {
             unthreaded_receipts: AtomicBool::new(false),
             stable_poll_tallies: Mutex::new(HashMap::new()),
             poll_reconcile_gen: Mutex::new(None),
+            call_media_capable: Mutex::new(Arc::new(AtomicBool::new(false))),
+            call_subscriptions: Mutex::new(None),
+            call_room_list: Mutex::new(None),
+            call_send_lock: Mutex::new(Arc::new(tokio::sync::Mutex::new(()))),
+            background_profile: AtomicBool::new(false),
         }
+    }
+
+    pub(crate) fn set_call_media_capable(&self, capable: Arc<AtomicBool>) {
+        if let Ok(mut slot) = self.call_media_capable.lock() {
+            *slot = capable;
+        }
+    }
+
+    fn call_media_capable(&self) -> Arc<AtomicBool> {
+        self.call_media_capable
+            .lock()
+            .map(|slot| Arc::clone(&*slot))
+            .unwrap_or_else(|_| Arc::new(AtomicBool::new(false)))
+    }
+
+    pub(crate) fn set_call_room_subscription(
+        &self,
+        subscriptions: Arc<Mutex<SubscriptionSet>>,
+        room_list: Arc<Mutex<Option<Arc<RoomListService>>>>,
+    ) {
+        if let Ok(mut slot) = self.call_subscriptions.lock() {
+            *slot = Some(subscriptions);
+        }
+        if let Ok(mut slot) = self.call_room_list.lock() {
+            *slot = Some(room_list);
+        }
+    }
+
+    pub(crate) fn set_call_send_lock(&self, lock: Arc<tokio::sync::Mutex<()>>) {
+        if let Ok(mut slot) = self.call_send_lock.lock() {
+            *slot = lock;
+        }
+    }
+
+    pub(crate) fn call_send_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
+        self.call_send_lock
+            .lock()
+            .map(|slot| Arc::clone(&*slot))
+            .unwrap_or_else(|_| Arc::new(tokio::sync::Mutex::new(())))
+    }
+
+    pub(crate) fn set_background_profile(&self, background: bool) {
+        self.background_profile.store(background, Ordering::Relaxed);
+    }
+
+    fn rescue_late_call_room(&self, room_id: &RoomId) {
+        let subscriptions = self.call_subscriptions.lock().ok()
+            .and_then(|slot| slot.clone());
+        let room_list = self.call_room_list.lock().ok()
+            .and_then(|slot| slot.clone());
+        let (Some(subscriptions), Some(room_list)) = (subscriptions, room_list)
+        else {
+            return;
+        };
+        let send_lock = self.call_send_lock();
+        let room_id = room_id.to_owned();
+        tokio::spawn(async move {
+            crate::calls::subscribe_call_room_forced(
+                &subscriptions,
+                &room_list,
+                &room_id,
+                &send_lock,
+            )
+            .await;
+        });
     }
 
     fn request_hidden_reply_refresh(&self, room_id: &str, root: &str) {
@@ -1180,6 +1274,21 @@ impl TimelineRegistry {
     }
 
     #[cfg(test)]
+    pub(crate) fn set_active_thread_for_test(&self, room_id: &str, root_event_id: &str) {
+        self.reserve_thread_view(room_id, root_event_id).unwrap();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn poison_views_for_test(self: &Arc<Self>) {
+        let registry = Arc::clone(self);
+        let _ = std::thread::spawn(move || {
+            let _guard = registry.views.lock().unwrap();
+            panic!("poison views lock");
+        })
+        .join();
+    }
+
+    #[cfg(test)]
     pub(crate) fn set_active_timeline_for_test(&self, room_id: &str, timeline: Arc<Timeline>) {
         self.set_active_room_for_test(room_id);
         if let Some(view) = self.views.lock().unwrap().get_mut(room_id) {
@@ -1237,6 +1346,30 @@ impl TimelineRegistry {
                     .max_by_key(|view| view.room_gen)
                     .map(|view| view.room_id.clone())
             });
+    }
+
+    /// Rooms whose event cache a retention sweep must not clear: every open
+    /// room view, thread view, thread list and context target. `None` when a
+    /// lock cannot be read: the sweep must fail closed rather than guess.
+    pub(crate) fn protected_event_cache_room_ids(
+        &self,
+    ) -> Option<std::collections::HashSet<String>> {
+        let mut ids = std::collections::HashSet::new();
+        ids.extend(self.views.lock().ok()?.keys().cloned());
+        ids.extend(
+            self.thread_views
+                .lock()
+                .ok()?
+                .keys()
+                .map(|(room, _)| room.clone()),
+        );
+        if let Some(list) = self.active_thread_list.lock().ok()?.as_ref() {
+            ids.insert(list.room_id.clone());
+        }
+        if let Some(ctx) = self.active_context.lock().ok()?.as_ref() {
+            ids.insert(ctx.room_id.clone());
+        }
+        Some(ids)
     }
 
     pub(crate) fn any_view_open(&self) -> bool {
@@ -1660,6 +1793,7 @@ impl TimelineRegistry {
         let Ok(Some((room_gen, lifecycle))) = self.reserve_room_view(&room_id) else {
             return;
         };
+        crate::eventcachecap::record_room_opened(runtime.handle(), &client, &room_id);
         self.spawn_room_view_task(
             runtime, client.clone(), room_id.clone(), room_gen, lifecycle,
             previous_task,
@@ -1710,9 +1844,11 @@ impl TimelineRegistry {
         room_id: String,
     ) -> Result<(), String> {
         let Some((room_gen, lifecycle)) = self.reserve_room_view(&room_id)? else {
+            crate::eventcachecap::record_room_opened(runtime.handle(), &client, &room_id);
             self.focus_room_view(runtime, client, &room_id);
             return Ok(());
         };
+        crate::eventcachecap::record_room_opened(runtime.handle(), &client, &room_id);
         self.spawn_room_view_task(
             runtime, client.clone(), room_id.clone(), room_gen, lifecycle, None,
         );
@@ -1966,6 +2102,7 @@ impl TimelineRegistry {
         else {
             return Ok(());
         };
+        crate::eventcachecap::record_room_opened(runtime.handle(), &client, &room_id);
         self.spawn_thread_view_task(
             runtime, client, room_id, root_event_id, thread_gen, lifecycle,
         );
@@ -2093,6 +2230,7 @@ impl TimelineRegistry {
         }
         let registry = Arc::clone(self);
         let events = Arc::clone(&self.events);
+        crate::eventcachecap::record_room_opened(runtime.handle(), &client, &room_id);
         let handle = runtime.spawn(open_context_task(
             registry, client, room_id, event_id, context_gen, lifecycle, events,
         ));
@@ -2232,6 +2370,7 @@ impl TimelineRegistry {
 
         let registry = Arc::clone(self);
         let events = Arc::clone(&self.events);
+        crate::eventcachecap::record_room_opened(runtime.handle(), &client, &room_id);
         let handle = runtime.spawn(open_thread_list_task(
             registry, client, room_id, list_gen, lifecycle, events,
         ));
@@ -2355,7 +2494,7 @@ impl TimelineRegistry {
         Some((timeline, thread.thread_gen, self.lifecycle_gen.load(Ordering::SeqCst)))
     }
 
-    pub(crate) async fn redecrypted_replies_missing_from_open_thread(
+    pub(crate) async fn insert_resolved_replies_into_open_threads(
         &self,
         client: &Client,
         room_id: &str,
@@ -2377,7 +2516,13 @@ impl TimelineRegistry {
         let Ok(room_ref) = RoomId::parse(room_id) else { return 0 };
         let Some(room) = client.get_room(&room_ref) else { return 0 };
         let Ok((cache, _drop_handles)) = crate::sdk_room_cache(&room).await else { return 0 };
-        let mut missing = 0;
+        // An undecryptable reply was never routed into the thread cache and
+        // the redecryptor only replaces copies already there.
+        let mut missing: Vec<(
+            OwnedEventId,
+            Arc<Timeline>,
+            matrix_sdk::ruma::serde::Raw<AnySyncTimelineEvent>,
+        )> = Vec::new();
         for id in resolved {
             let Ok(event_id) = matrix_sdk::ruma::EventId::parse(id) else { continue };
             let Ok(Some(event)) = cache.find_event(&event_id).await else { continue };
@@ -2389,10 +2534,41 @@ impl TimelineRegistry {
                 continue;
             };
             if timeline.item_by_event_id(&event_id).await.is_none() {
-                missing += 1;
+                missing.push((event_id, Arc::clone(timeline), event.raw().clone()));
             }
         }
-        missing
+        if missing.is_empty() {
+            return 0;
+        }
+        if let Some(event_cache) = client.event_cache() {
+            let mut joined = matrix_sdk::sync::JoinedRoomUpdate::default();
+            joined.timeline.events = missing
+                .iter()
+                .map(|(_, _, raw)| {
+                    matrix_sdk::deserialized_responses::TimelineEvent::from_plaintext(
+                        raw.clone(),
+                    )
+                })
+                .collect();
+            let mut updates = matrix_sdk::sync::RoomUpdates::default();
+            updates.joined.insert(room_ref.to_owned(), joined);
+            let _ = event_cache.handle_room_updates(updates).await;
+        }
+        let mut still_missing = 0;
+        for (event_id, timeline, _) in &missing {
+            let mut found = false;
+            for _ in 0..50 {
+                if timeline.item_by_event_id(event_id).await.is_some() {
+                    found = true;
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            if !found {
+                still_missing += 1;
+            }
+        }
+        still_missing
     }
 
     pub fn paginate_thread_back(
@@ -4592,6 +4768,7 @@ impl TimelineRegistry {
 
     pub async fn retry_decryption_after_import(
         &self,
+        client: &Client,
         sessions_by_room: &[(String, Vec<String>)],
     ) {
         let context = {
@@ -4667,6 +4844,72 @@ impl TimelineRegistry {
                 timeline.retry_decryption(session_ids.iter().cloned()).await;
             }
         }
+
+        let open_rooms: HashSet<String> = {
+            let Ok(guard) = self.views.lock() else { return };
+            guard.keys().cloned().collect()
+        };
+        for (room_id, session_ids) in sessions_by_room {
+            if session_ids.is_empty()
+                || open_rooms.contains(room_id)
+                || self.background_profile.load(Ordering::Relaxed)
+            {
+                continue;
+            }
+            let Ok(room_ref) = RoomId::parse(room_id) else { continue };
+            let Some(room) = client.get_room(&room_ref) else { continue };
+            if !cache_has_fresh_encrypted_candidate(&room).await {
+                continue;
+            }
+            let Ok(timeline) = lightning_timeline_builder(&room)
+                .with_focus(TimelineFocus::Live { hide_threaded_events: true })
+                .build()
+                .await
+            else {
+                continue;
+            };
+            let mut items = timeline.items().await;
+            let mut attempts = 0;
+            while items.is_empty() && attempts < 20 {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                items = timeline.items().await;
+                attempts += 1;
+            }
+            timeline.retry_decryption(session_ids.iter().cloned()).await;
+            if !self.lifecycle_current(lifecycle) {
+                continue;
+            }
+            items = timeline.items().await;
+            let mut attempts = 0;
+            while attempts < 20
+                && items.iter().any(|item| {
+                    item.as_event()
+                        .is_some_and(|event| event.content().is_unable_to_decrypt())
+                })
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                timeline.retry_decryption(session_ids.iter().cloned()).await;
+                items = timeline.items().await;
+                attempts += 1;
+            }
+            let ended = if items.iter().any(|item| {
+                item.as_event()
+                    .is_some_and(|event| matches!(event.content(), TimelineItemContent::CallInvite))
+            }) {
+                ended_call_ids_in_cache(&room).await
+            } else {
+                HashSet::new()
+            };
+            if !self.lifecycle_current(lifecycle) {
+                continue;
+            }
+            let emitted_remote = emit_late_call_invites(
+                &self.events, self, room_id, lifecycle, items.iter(), &ended,
+            );
+            if emitted_remote {
+                self.rescue_late_call_room(&room_ref);
+            }
+        }
     }
 }
 
@@ -4715,6 +4958,897 @@ async fn await_event_cache_shrink(
         }
     }
     Some((before, false))
+}
+
+const HOLE_CHECK_PAGES: u32 = 3;
+const HOLE_CHECK_PAGE_SIZE: u32 = 50;
+const HOLE_REFILL_ATTEMPTS: u32 = 24;
+
+/// A shown window with a hole in it: the server lists a filter-shown event
+/// between two shown items that the event cache does not hold at all.
+async fn timeline_has_hole(room: &matrix_sdk::Room, shown: &[String]) -> bool {
+    use std::future::IntoFuture as _;
+    if shown.len() < 2 {
+        return false;
+    }
+    let Some(oldest) = shown.first() else { return false };
+    let shown_set: HashSet<String> = shown.iter().cloned().collect();
+    let rules = room.clone_info().room_version_rules_or_default();
+    let mut newest_first: Vec<crate::missingtrace::ServerEvent> = Vec::new();
+    let mut from: Option<String> = None;
+    let mut reached_oldest = false;
+    for _ in 0..HOLE_CHECK_PAGES {
+        let mut request = matrix_sdk::ruma::api::client::message::get_message_events::v3::Request::backward(room.room_id().to_owned());
+        request.from = from.clone();
+        request.limit = HOLE_CHECK_PAGE_SIZE.into();
+        let send = room
+            .client()
+            .send(request)
+            .with_request_config(
+                matrix_sdk::config::RequestConfig::new()
+                    .disable_retry()
+                    .timeout(std::time::Duration::from_secs(10)),
+            )
+            .into_future();
+        let Ok(response) = tokio::time::timeout(std::time::Duration::from_secs(10), send).await else {
+            return false;
+        };
+        let Ok(response) = response else { return false };
+        for raw in &response.chunk {
+            if let Some(event) = crate::missingtrace::event_from_json(raw.json(), &rules) {
+                if &event.event_id == oldest {
+                    reached_oldest = true;
+                }
+                newest_first.push(event);
+            }
+        }
+        match response.end {
+            Some(end) if !reached_oldest && !response.chunk.is_empty() => from = Some(end),
+            _ => break,
+        }
+    }
+    let Ok((cache, _handles)) = crate::sdk_room_cache(room).await else { return false };
+    for index in crate::missingtrace::sandwiched_missing(&newest_first, &shown_set) {
+        let server = &newest_first[index];
+        if crate::missingtrace::classify(server, None)
+            != crate::missingtrace::Missing::NotInRoomChunk
+        {
+            continue;
+        }
+        let Ok(id) = EventId::parse(&server.event_id) else { continue };
+        if cache.find_event(&id).await.ok().flatten().is_none() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Heal a holed cache by clearing the room and back-paginating a continuous
+/// window back from the server, until the oldest previously shown event is
+/// back in the timeline (or its start is reached).
+async fn heal_open_room_hole(
+    registry: Arc<TimelineRegistry>,
+    room: matrix_sdk::Room,
+    room_id: String,
+    room_gen: u64,
+    lifecycle: u64,
+    timeline: Arc<Timeline>,
+    shown_oldest: String,
+    events: EventQueue,
+) {
+    let current = || registry.view_current(&room_id, room_gen, lifecycle);
+    if !current() {
+        return;
+    }
+    let client = room.client();
+    let Some(cache) = client.event_cache() else { return };
+    if cache.clear_room(room.room_id()).await.is_err() {
+        return;
+    }
+    enqueue(&events, json!({
+        "type": "rust_trace",
+        "line": format!(
+            "timeline-trace room={} hole healed by refetch",
+            crate::redact_matrix_id(&room_id)
+        ),
+    }));
+    for _ in 0..HOLE_REFILL_ATTEMPTS {
+        if !current() {
+            return;
+        }
+        match timeline.paginate_backwards(PAGINATION_BATCH).await {
+            Ok(true) => break,
+            Ok(false) => {}
+            Err(_) => return,
+        }
+        let items = timeline.items().await;
+        if items.iter().any(|item| {
+            item.as_event()
+                .and_then(|event| event.event_id())
+                .map(|id| id.to_string())
+                == Some(shown_oldest.clone())
+        }) {
+            break;
+        }
+    }
+}
+
+fn ended_call_ids_in_items(items: &[&Arc<TimelineItem>]) -> HashSet<String> {
+    let mut ended = HashSet::new();
+    for item in items {
+        let Some(event) = item.as_event() else { continue };
+        let Some(raw) = event.original_json() else { continue };
+        let Ok(value) = raw.deserialize_as::<serde_json::Value>() else { continue };
+        let kind = value.get("type").and_then(|value| value.as_str()).unwrap_or_default();
+        if kind == "m.call.hangup" || kind == "m.call.reject" {
+            if let Some(call_id) = value
+                .pointer("/content/call_id")
+                .and_then(|value| value.as_str())
+            {
+                ended.insert(call_id.to_owned());
+            }
+        }
+    }
+    ended
+}
+
+async fn cache_has_fresh_encrypted_candidate(room: &matrix_sdk::Room) -> bool {
+    let Ok((cache, _drop_handles)) = crate::sdk_room_cache(room).await else {
+        return false;
+    };
+    let Ok(events) = cache.events().await else { return false };
+    let now = u64::from(
+        matrix_sdk::ruma::MilliSecondsSinceUnixEpoch::now().get(),
+    );
+    events.iter().rev().take(100).any(|event| {
+        let raw = event.raw();
+        raw.get_field::<String>("type").ok().flatten().as_deref()
+            == Some("m.room.encrypted")
+            && raw
+                .get_field::<u64>("origin_server_ts")
+                .ok()
+                .flatten()
+                .is_some_and(|ts| {
+                    now.saturating_sub(ts) <= crate::calls::MAX_INVITE_LIFETIME_MS
+                })
+    })
+}
+
+/// Hangups and rejects never become timeline items by default; the cache holds them.
+async fn ended_call_ids_in_cache(room: &matrix_sdk::Room) -> HashSet<String> {
+    let mut ended = HashSet::new();
+    let Ok((cache, _drop_handles)) = crate::sdk_room_cache(room).await else {
+        return ended;
+    };
+    let Ok(events) = cache.events().await else { return ended };
+    for event in events.iter().rev().take(100) {
+        let raw = event.raw();
+        let kind = raw.get_field::<String>("type").ok().flatten().unwrap_or_default();
+        if kind == "m.call.hangup" || kind == "m.call.reject" {
+            if let Some(content) =
+                raw.get_field::<serde_json::Value>("content").ok().flatten()
+            {
+                if let Some(call_id) =
+                    content.get("call_id").and_then(|value| value.as_str())
+                {
+                    ended.insert(call_id.to_owned());
+                }
+            }
+        }
+    }
+    ended
+}
+
+/// Sync handlers never see an invite undecryptable at sync time; C++ dedups repeats.
+fn emit_late_call_invites<'a>(
+    events: &EventQueue,
+    registry: &TimelineRegistry,
+    room_id: &str,
+    lifecycle: u64,
+    items: impl IntoIterator<Item = &'a Arc<TimelineItem>>,
+    ended_call_ids: &HashSet<String>,
+) -> bool {
+    let items: Vec<&Arc<TimelineItem>> = items.into_iter().collect();
+    let mut ended = ended_call_ids.clone();
+    ended.extend(ended_call_ids_in_items(&items));
+    let capable = registry.call_media_capable();
+    let mut emitted_remote = false;
+    for item in items {
+        let Some(event) = item.as_event() else { continue };
+        if !matches!(event.content(), TimelineItemContent::CallInvite) {
+            continue;
+        }
+        if !crate::calls::is_fresh(event.timestamp()) {
+            continue;
+        }
+        let Some(event_id) = event.event_id() else { continue };
+        let Some(raw) = event.original_json() else { continue };
+        let Ok(value) = raw.deserialize_as::<serde_json::Value>() else { continue };
+        if value.get("type").and_then(|value| value.as_str()) != Some("m.call.invite") {
+            continue;
+        }
+        let Some(content) = value.get("content") else { continue };
+        let own = event.is_own();
+        if let Some(payload) = crate::calls::invite_payload_from_content(
+            content,
+            room_id,
+            event_id.as_str(),
+            event.sender().as_str(),
+            own,
+            u64::from(event.timestamp().get()),
+            lifecycle,
+            &capable,
+        ) {
+            let already_ended = payload["call_id"]
+                .as_str()
+                .is_some_and(|call_id| ended.contains(call_id));
+            if already_ended {
+                continue;
+            }
+            emitted_remote |= !own;
+            enqueue(events, payload);
+        }
+    }
+    emitted_remote
+}
+
+#[cfg(test)]
+mod late_call_invite_tests {
+    use super::{
+        cache_has_fresh_encrypted_candidate, emit_late_call_invites,
+        ended_call_ids_in_cache, lightning_event_filter, TimelineRegistry,
+    };
+    use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
+    use matrix_sdk::ruma::events::{AnyMessageLikeEventContent, AnySyncTimelineEvent};
+    use matrix_sdk::ruma::{room_id, RoomId};
+    use matrix_sdk::ruma::serde::Raw;
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk::Client;
+    use matrix_sdk_base::crypto::olm::InboundGroupSession;
+    use matrix_sdk_base::RequestedRequiredStates;
+    use matrix_sdk_ui::timeline::{TimelineBuilder, TimelineFocus, TimelineItemContent};
+    use serde_json::{json, Value};
+    use std::collections::{HashSet, VecDeque};
+    use std::sync::{atomic::AtomicBool, Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_late_decrypted_timeline_invite_replays_its_sync_payload() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let room_id = room_id!("!lateinvite:localhost");
+        let now = u64::from(matrix_sdk::ruma::MilliSecondsSinceUnixEpoch::now().get());
+        let invite = |id: &str, ts: u64, call_id: &str| -> Raw<AnySyncTimelineEvent> {
+            Raw::from_json_string(json!({
+                "type": "m.call.invite",
+                "event_id": id,
+                "sender": "@alice:localhost",
+                "origin_server_ts": ts,
+                "content": {
+                    "call_id": call_id,
+                    "party_id": "party-1",
+                    "lifetime": 120_000,
+                    "version": "1",
+                    "offer": { "type": "offer", "sdp": "v=0\r\nm=audio 9 UDP\r\n" }
+                }
+            }).to_string()).unwrap()
+        };
+        let mut response = v5::Response::new("pos-1".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.timeline = vec![
+            invite("$stale:localhost", now - 3_600_000, "stale-call"),
+            invite("$fresh:localhost", now, "fresh-call"),
+        ];
+        response.rooms.insert(room_id.to_owned(), entry);
+        client
+            .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+            .await
+            .expect("sync processed");
+
+        let room = client.get_room(room_id).expect("room known");
+        let timeline = TimelineBuilder::new(&room)
+            .event_filter(lightning_event_filter)
+            .with_focus(TimelineFocus::Live { hide_threaded_events: true })
+            .build()
+            .await
+            .expect("timeline");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let items = loop {
+            let items = timeline.items().await;
+            if items.iter().any(|item| {
+                item.as_event().is_some_and(|event| {
+                    matches!(event.content(), TimelineItemContent::CallInvite)
+                        && event.event_id()
+                            .is_some_and(|id| id.as_str() == "$fresh:localhost")
+                })
+            }) {
+                break items;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the fresh invite never reached the timeline"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+
+        let events: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let registry = TimelineRegistry::new(Arc::clone(&events));
+        registry.set_call_media_capable(Arc::new(AtomicBool::new(true)));
+        let emitted_remote = emit_late_call_invites(
+            &events, &registry, room_id.as_str(), 3, items.iter(),
+            &std::collections::HashSet::new(),
+        );
+        assert!(emitted_remote, "a fresh remote invite must replay");
+
+        let queued: Vec<serde_json::Value> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|raw| serde_json::from_str(raw).expect("queued JSON"))
+            .collect();
+        assert_eq!(queued.len(), 1, "only the fresh invite replays: {queued:?}");
+        assert_eq!(queued[0]["type"], json!("call_invite"));
+        assert_eq!(queued[0]["call_id"], json!("fresh-call"));
+        assert_eq!(queued[0]["party_id"], json!("party-1"));
+        assert_eq!(queued[0]["sender"], json!("@alice:localhost"));
+        assert_eq!(queued[0]["event_id"], json!("$fresh:localhost"));
+        assert_eq!(queued[0]["lifecycle"], json!(3));
+        assert_eq!(queued[0]["offer_type"], json!("offer"));
+        assert_eq!(queued[0]["offer_sdp"], json!("v=0\r\nm=audio 9 UDP"));
+        assert_eq!(queued[0]["has_offer"], json!(true));
+    }
+
+    async fn alice_invites(
+        room: &RoomId,
+        specs: &[(&str, u64, &str)],
+    ) -> (Vec<Value>, String, InboundGroupSession) {
+        use matrix_sdk::ruma::{OwnedDeviceId, OwnedUserId};
+        use matrix_sdk_base::crypto::Account;
+        let alice = OwnedUserId::try_from("@alice:localhost").unwrap();
+        let account =
+            Account::with_device_id(&alice, &OwnedDeviceId::from("ALICEDEVICE"));
+        let (outbound, inbound) =
+            account.create_group_session_pair_with_defaults(room).await;
+        let session_id = outbound.session_id().to_owned();
+        let mut wires = Vec::new();
+        for (event_id, ts, call_id) in specs {
+            let content = Raw::<AnyMessageLikeEventContent>::from_json_string(
+                json!({
+                    "call_id": call_id,
+                    "party_id": "party-1",
+                    "lifetime": 120_000,
+                    "version": "1",
+                    "offer": { "type": "offer", "sdp": "v=0\r\nm=audio 9 UDP\r\n" },
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let encrypted = outbound.encrypt("m.call.invite", &content).await;
+            wires.push(json!({
+                "event_id": event_id,
+                "origin_server_ts": ts,
+                "sender": "@alice:localhost",
+                "type": "m.room.encrypted",
+                "content": serde_json::from_str::<Value>(
+                    encrypted.content.json().get()
+                )
+                .expect("ciphertext json"),
+            }));
+        }
+        (wires, session_id, inbound)
+    }
+
+    async fn import_inbound(client: &Client, inbound: InboundGroupSession) {
+        use matrix_sdk_base::crypto::store::types::Changes;
+        use matrix_sdk_base::crypto::store::CryptoStore;
+        let guard = client.olm_machine_for_testing().await;
+        let machine = guard.as_ref().expect("olm machine");
+        machine
+            .store()
+            .save_changes(Changes {
+                inbound_group_sessions: vec![inbound],
+                ..Default::default()
+            })
+            .await
+            .expect("store inbound session");
+    }
+
+    async fn sync_wires(client: &Client, room_id: &RoomId, wires: Vec<Value>, pos: &str) {
+        let ids: Vec<String> = wires
+            .iter()
+            .map(|wire| wire["event_id"].as_str().unwrap().to_owned())
+            .collect();
+        let mut response = v5::Response::new(pos.to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.timeline = wires
+            .into_iter()
+            .map(|wire| Raw::from_json_string(wire.to_string()).unwrap())
+            .collect();
+        response.rooms.insert(room_id.to_owned(), entry);
+        client
+            .process_sliding_sync_test_helper(
+                &response,
+                &RequestedRequiredStates::default(),
+            )
+            .await
+            .expect("sync processed");
+        let room = client.get_room(room_id).expect("room known");
+        let (cache, _handles) = crate::sdk_room_cache(&room).await.expect("room cache");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        for id in ids {
+            let parsed = matrix_sdk::ruma::EventId::parse(&id).unwrap();
+            while cache.find_event(&parsed).await.unwrap().is_none() {
+                assert!(
+                    Instant::now() < deadline,
+                    "{id} never reached the event cache"
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    }
+
+    fn queued_call_invites(events: &Arc<Mutex<VecDeque<String>>>) -> Vec<Value> {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|raw| {
+                let value: Value = serde_json::from_str(raw).ok()?;
+                (value["type"] == json!("call_invite")).then_some(value)
+            })
+            .collect()
+    }
+
+    async fn wait_for_call_invite(events: &Arc<Mutex<VecDeque<String>>>) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(first) = queued_call_invites(events).into_iter().next() {
+                return first;
+            }
+            assert!(Instant::now() < deadline, "no call_invite enqueued");
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    async fn wait_for_queue_text(
+        events: &Arc<Mutex<VecDeque<String>>>,
+        needle: &str,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if events.lock().unwrap().iter().any(|raw| raw.contains(needle)) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{needle} never enqueued");
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_late_decrypted_invite_skips_when_the_snapshot_already_hung_up() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let room_id = room_id!("!lateinvite:localhost");
+        let now = u64::from(matrix_sdk::ruma::MilliSecondsSinceUnixEpoch::now().get());
+        let invite = |id: &str, ts: u64, call_id: &str| -> Raw<AnySyncTimelineEvent> {
+            Raw::from_json_string(json!({
+                "type": "m.call.invite",
+                "event_id": id,
+                "sender": "@alice:localhost",
+                "origin_server_ts": ts,
+                "content": {
+                    "call_id": call_id,
+                    "party_id": "party-1",
+                    "lifetime": 120_000,
+                    "version": "1",
+                    "offer": { "type": "offer", "sdp": "v=0\r\nm=audio 9 UDP\r\n" }
+                }
+            }).to_string()).unwrap()
+        };
+        let hangup = Raw::from_json_string(json!({
+            "type": "m.call.hangup",
+            "event_id": "$hangup:localhost",
+            "sender": "@alice:localhost",
+            "origin_server_ts": now,
+            "content": { "call_id": "fresh-call", "version": "1", "party_id": "party-1" },
+        }).to_string()).unwrap();
+        let mut response = v5::Response::new("pos-1".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.timeline = vec![invite("$fresh:localhost", now, "fresh-call"), hangup];
+        response.rooms.insert(room_id.to_owned(), entry);
+        client
+            .process_sliding_sync_test_helper(
+                &response,
+                &RequestedRequiredStates::default(),
+            )
+            .await
+            .expect("sync processed");
+
+        let room = client.get_room(room_id).expect("room known");
+        let timeline = TimelineBuilder::new(&room)
+            .event_filter(lightning_event_filter)
+            .with_focus(TimelineFocus::Live { hide_threaded_events: true })
+            .build()
+            .await
+            .expect("timeline");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let items = loop {
+            let items = timeline.items().await;
+            if items.iter().any(|item| {
+                item.as_event().is_some_and(|event| {
+                    matches!(event.content(), TimelineItemContent::CallInvite)
+                })
+            }) {
+                break items;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the invite never reached the timeline"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+
+        let ended = ended_call_ids_in_cache(&room).await;
+        assert!(
+            ended.contains("fresh-call"),
+            "the hangup is in the cache: {ended:?}"
+        );
+        let events: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let registry = TimelineRegistry::new(Arc::clone(&events));
+        registry.set_call_media_capable(Arc::new(AtomicBool::new(true)));
+        let emitted = emit_late_call_invites(
+            &events, &registry, room_id.as_str(), 3, items.iter(), &ended,
+        );
+        assert!(!emitted, "an already-ended invite must not ring");
+        assert!(queued_call_invites(&events).is_empty());
+    }
+
+    #[test]
+    fn a_late_decrypted_invite_rings_from_the_open_timeline_diff() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let registry = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            client
+                .encryption()
+                .wait_for_e2ee_initialization_tasks()
+                .await;
+            let room_id = room_id!("!lateinvite:localhost");
+            let now =
+                u64::from(matrix_sdk::ruma::MilliSecondsSinceUnixEpoch::now().get());
+            let (wires, session_id, inbound) =
+                alice_invites(room_id, &[("$late:localhost", now, "fresh-call")]).await;
+            let encryption = server.mock_room_state_encryption();
+            let _scope = encryption.encrypted().mount_as_scoped().await;
+            server.sync_joined_room(&client, room_id).await;
+            sync_wires(&client, room_id, wires, "pos-1").await;
+
+            let events: Arc<Mutex<VecDeque<String>>> =
+                Arc::new(Mutex::new(VecDeque::new()));
+            let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+            registry.set_call_media_capable(Arc::new(AtomicBool::new(true)));
+            registry
+                .open_room_view(&runtime, client.clone(), room_id.to_string())
+                .expect("open view");
+            wait_for_queue_text(&events, "\"type\":\"timeline_reset\"").await;
+            assert!(
+                queued_call_invites(&events).is_empty(),
+                "undecryptable at open: no ring"
+            );
+
+            registry
+                .retry_decryption_after_import(
+                    &client,
+                    &[(room_id.to_string(), vec!["WRONG_SESSION".to_owned()])],
+                )
+                .await;
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            assert!(
+                queued_call_invites(&events).is_empty(),
+                "a Set that does not decrypt enqueues none"
+            );
+
+            import_inbound(&client, inbound).await;
+            registry
+                .retry_decryption_after_import(
+                    &client,
+                    &[(room_id.to_string(), vec![session_id])],
+                )
+                .await;
+            let payload = wait_for_call_invite(&events).await;
+            assert_eq!(payload["type"], json!("call_invite"));
+            assert_eq!(payload["call_id"], json!("fresh-call"));
+            assert_eq!(payload["event_id"], json!("$late:localhost"));
+            assert_eq!(payload["sender"], json!("@alice:localhost"));
+            assert_eq!(payload["offer_sdp"], json!("v=0\r\nm=audio 9 UDP"));
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert_eq!(queued_call_invites(&events).len(), 1, "exactly one ring");
+            registry
+        });
+        registry.shutdown(&runtime);
+    }
+
+    #[test]
+    fn a_late_decrypted_invite_for_an_unopened_room_is_emitted_on_key_import() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let registry = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            client
+                .encryption()
+                .wait_for_e2ee_initialization_tasks().await;
+            let room_id = room_id!("!lateinvite:localhost");
+            let now =
+                u64::from(matrix_sdk::ruma::MilliSecondsSinceUnixEpoch::now().get());
+            let (wires, session_id, inbound) = alice_invites(
+                room_id,
+                &[
+                    ("$stale:localhost", now - 3_600_000, "stale-call"),
+                    ("$fresh:localhost", now, "fresh-call"),
+                ],
+            )
+            .await;
+            let encryption = server.mock_room_state_encryption();
+            let _scope = encryption.encrypted().mount_as_scoped().await;
+            server.sync_joined_room(&client, room_id).await;
+            sync_wires(&client, room_id, wires, "pos-1").await;
+
+            let events: Arc<Mutex<VecDeque<String>>> =
+                Arc::new(Mutex::new(VecDeque::new()));
+            let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+            registry.set_call_media_capable(Arc::new(AtomicBool::new(true)));
+            assert!(
+                registry.timeline_for(room_id.as_str()).is_none(),
+                "the room was never opened"
+            );
+
+            import_inbound(&client, inbound).await;
+            registry
+                .retry_decryption_after_import(
+                    &client,
+                    &[(room_id.to_string(), vec![session_id])],
+                )
+                .await;
+            let payload = wait_for_call_invite(&events).await;
+            assert_eq!(payload["call_id"], json!("fresh-call"));
+            assert_eq!(payload["event_id"], json!("$fresh:localhost"));
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert_eq!(
+                queued_call_invites(&events).len(),
+                1,
+                "the stale invite stays excluded"
+            );
+            registry
+        });
+        registry.shutdown(&runtime);
+    }
+
+    async fn alice_invite_and_hangup(
+        room: &RoomId,
+        ts: u64,
+    ) -> (Vec<Value>, String, InboundGroupSession) {
+        use matrix_sdk::ruma::{OwnedDeviceId, OwnedUserId};
+        use matrix_sdk_base::crypto::Account;
+        let alice = OwnedUserId::try_from("@alice:localhost").unwrap();
+        let account =
+            Account::with_device_id(&alice, &OwnedDeviceId::from("ALICEDEVICE"));
+        let (outbound, inbound) =
+            account.create_group_session_pair_with_defaults(room).await;
+        let session_id = outbound.session_id().to_owned();
+        let mut wires = Vec::new();
+        for (event_id, event_type, content_json) in [
+            (
+                "$late:localhost",
+                "m.call.invite",
+                json!({
+                    "call_id": "fresh-call",
+                    "party_id": "party-1",
+                    "lifetime": 120_000,
+                    "version": "1",
+                    "offer": { "type": "offer", "sdp": "v=0\r\nm=audio 9 UDP\r\n" },
+                }),
+            ),
+            (
+                "$hangup:localhost",
+                "m.call.hangup",
+                json!({ "call_id": "fresh-call", "version": "1", "party_id": "party-1" }),
+            ),
+        ] {
+            let content = Raw::<AnyMessageLikeEventContent>::from_json_string(
+                content_json.to_string(),
+            )
+            .unwrap();
+            let encrypted = outbound.encrypt(event_type, &content).await;
+            wires.push(json!({
+                "event_id": event_id,
+                "origin_server_ts": ts,
+                "sender": "@alice:localhost",
+                "type": "m.room.encrypted",
+                "content": serde_json::from_str::<Value>(
+                    encrypted.content.json().get()
+                )
+                .expect("ciphertext json"),
+            }));
+        }
+        (wires, session_id, inbound)
+    }
+
+    #[test]
+    fn a_late_decrypted_invite_that_already_hung_up_does_not_ring_from_the_diff() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let registry = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            client
+                .encryption()
+                .wait_for_e2ee_initialization_tasks()
+                .await;
+            let room_id = room_id!("!lateinvite:localhost");
+            let now =
+                u64::from(matrix_sdk::ruma::MilliSecondsSinceUnixEpoch::now().get());
+            let (wires, session_id, inbound) =
+                alice_invite_and_hangup(room_id, now).await;
+            let encryption = server.mock_room_state_encryption();
+            let _scope = encryption.encrypted().mount_as_scoped().await;
+            server.sync_joined_room(&client, room_id).await;
+            sync_wires(&client, room_id, wires, "pos-1").await;
+
+            let events: Arc<Mutex<VecDeque<String>>> =
+                Arc::new(Mutex::new(VecDeque::new()));
+            let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+            registry.set_call_media_capable(Arc::new(AtomicBool::new(true)));
+            registry
+                .open_room_view(&runtime, client.clone(), room_id.to_string())
+                .expect("open view");
+            wait_for_queue_text(&events, "\"type\":\"timeline_reset\"").await;
+            assert!(queued_call_invites(&events).is_empty());
+
+            import_inbound(&client, inbound).await;
+            registry
+                .retry_decryption_after_import(
+                    &client,
+                    &[(room_id.to_string(), vec![session_id])],
+                )
+                .await;
+
+            let room = client.get_room(room_id).expect("room known");
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                if ended_call_ids_in_cache(&room).await.contains("fresh-call") {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "the hangup never decrypted into the cache"
+                );
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(
+                queued_call_invites(&events).is_empty(),
+                "an invite whose hangup decrypted with it must not ring"
+            );
+            registry
+        });
+        registry.shutdown(&runtime);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_fresh_encrypted_invite_candidate_gates_the_unopened_transient_timeline() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        client
+            .encryption()
+            .wait_for_e2ee_initialization_tasks()
+            .await;
+        let now = u64::from(matrix_sdk::ruma::MilliSecondsSinceUnixEpoch::now().get());
+        let stale_room = room_id!("!staleinvite:localhost");
+        let fresh_room = room_id!("!freshinvite:localhost");
+        let (stale_wires, _, _) = alice_invites(
+            stale_room,
+            &[("$stale:localhost", now - 3_600_000, "stale-call")],
+        )
+        .await;
+        let (fresh_wires, _, _) = alice_invites(
+            fresh_room,
+            &[("$fresh:localhost", now, "fresh-call")],
+        )
+        .await;
+        let encryption = server.mock_room_state_encryption();
+        let _scope = encryption.encrypted().mount_as_scoped().await;
+        server.sync_joined_room(&client, stale_room).await;
+        server.sync_joined_room(&client, fresh_room).await;
+        sync_wires(&client, stale_room, stale_wires, "pos-1").await;
+        sync_wires(&client, fresh_room, fresh_wires, "pos-2").await;
+
+        let stale = client.get_room(stale_room).expect("stale room known");
+        let fresh = client.get_room(fresh_room).expect("fresh room known");
+        assert!(
+            !cache_has_fresh_encrypted_candidate(&stale).await,
+            "a stale-only encrypted cache has no fresh candidate"
+        );
+        assert!(
+            cache_has_fresh_encrypted_candidate(&fresh).await,
+            "a fresh encrypted invite is a candidate"
+        );
+    }
+
+    #[test]
+    fn late_invite_wiring_is_pinned_in_the_timeline_tasks() {
+        let src = include_str!("timeline.rs");
+        let slice_after = |needle: &str, len: usize| -> String {
+            let at = src
+                .find(needle)
+                .unwrap_or_else(|| panic!("{needle} not found"));
+            src[at..(at + len).min(src.len())].to_owned()
+        };
+
+        let snapshot = slice_after("\"trim_shrunk\"", 800);
+        assert!(
+            snapshot.contains("emit_late_call_invites")
+                && snapshot.contains("rescue_late_call_room"),
+            "snapshot emission must force the rescue: {snapshot}"
+        );
+
+        let diff = slice_after("let arrival = !matches!(&diff, VectorDiff::Set", 1400);
+        assert!(
+            diff.contains("ended_call_ids_in_cache")
+                && diff.contains("emit_late_call_invites")
+                && diff.contains("rescue_late_call_room"),
+            "a decrypted diff must scan for ended calls, emit, and force the rescue: {diff}"
+        );
+
+        let import_def = concat!("pub async fn ", "retry_decryption_after_import(");
+        let after = src
+            .split(import_def)
+            .nth(1)
+            .unwrap_or_else(|| panic!("{import_def} not found"));
+        let cut = after
+            .find("\n    }\n")
+            .unwrap_or_else(|| panic!("{import_def} has no end"));
+        let after_import = &after[..cut];
+        assert!(
+            after_import.contains("lightning_timeline_builder")
+                && after_import.contains("emit_late_call_invites")
+                && after_import.contains("rescue_late_call_room"),
+            "key import must emit invites for rooms with no open timeline"
+        );
+
+        let calls = include_str!("calls.rs");
+        let forced_at = calls
+            .find("pub(crate) async fn subscribe_call_room_forced")
+            .expect("forced rescue not found");
+        let forced = &calls[forced_at..(forced_at + 1400).min(calls.len())];
+        assert!(
+            forced.contains("forced_cycle")
+                && forced.contains("send_lock.lock().await")
+                && forced.contains("set_room_subscriptions(&without_refs).await")
+                && forced.contains("set_room_subscriptions(&with_refs).await"),
+            "the forced rescue must cycle the room out and back in under the send lock: {forced}"
+        );
+
+        let plain_at = calls
+            .find("pub(crate) async fn subscribe_call_room(")
+            .expect("plain rescue not found");
+        let plain = &calls[plain_at..(plain_at + 1100).min(calls.len())];
+        assert!(
+            plain.contains("send_lock.lock().await"),
+            "the plain rescue must send under the shared lock: {plain}"
+        );
+    }
 }
 
 async fn open_room_task(
@@ -4803,6 +5937,28 @@ async fn open_room_task(
             events.clone(),
             move || trace_registry.view_current(&trace_room, room_gen, lifecycle),
         ));
+    }
+
+    {
+        let heal_registry = Arc::clone(&registry);
+        let heal_room = room.clone();
+        let heal_timeline = Arc::clone(&timeline);
+        let heal_events = events.clone();
+        let heal_room_id = room_id.clone();
+        let shown: Vec<String> = items
+            .iter()
+            .filter_map(|item| item.as_event()?.event_id().map(|id| id.to_string()))
+            .collect();
+        tokio::spawn(async move {
+            if timeline_has_hole(&heal_room, &shown).await {
+                let Some(oldest) = shown.first().cloned() else { return };
+                heal_open_room_hole(
+                    heal_registry, heal_room, heal_room_id, room_gen, lifecycle,
+                    heal_timeline, oldest, heal_events,
+                )
+                .await;
+            }
+        });
     }
 
     if std::env::var_os("LIGHTNING_SEND_TRACE").is_some() {
@@ -4920,6 +6076,22 @@ send queue owes nothing for them: {in_flight:?}"
             "trim_shrunk": trim_report.map(|(_, shrunk)| shrunk),
         }),
     );
+    let ended = if items.iter().any(|item| {
+        item.as_event().is_some_and(|event| {
+            matches!(event.content(), TimelineItemContent::CallInvite)
+                && crate::calls::is_fresh(event.timestamp())
+        })
+    }) {
+        ended_call_ids_in_cache(&room).await
+    } else {
+        HashSet::new()
+    };
+    let emitted_remote = emit_late_call_invites(
+        &events, &registry, &room_id, lifecycle, items.iter(), &ended,
+    );
+    if emitted_remote {
+        registry.rescue_late_call_room(&room_ref);
+    }
     let poll_view = StablePollRepaint {
         room: &room, registry: &registry, events: &events, room_id: &room_id,
         room_gen, lifecycle, own_user: &own_user, thread_root: None,
@@ -5019,6 +6191,26 @@ send queue owes nothing for them: {in_flight:?}"
                         |item| crate::push_verdict::item_facts(item),
                     );
                     enqueue(&events, value);
+                    let arrival = !matches!(&diff, VectorDiff::Set { .. });
+                    if decrypted || arrival {
+                        let ended = if changed.iter().any(|item| {
+                            item.as_event().is_some_and(|event| {
+                                matches!(event.content(), TimelineItemContent::CallInvite)
+                                    && crate::calls::is_fresh(event.timestamp())
+                            })
+                        }) {
+                            ended_call_ids_in_cache(&room).await
+                        } else {
+                            HashSet::new()
+                        };
+                        let emitted_remote = emit_late_call_invites(
+                            &events, &registry, &room_id, lifecycle, changed.iter(),
+                            &ended,
+                        );
+                        if decrypted && emitted_remote {
+                            registry.rescue_late_call_room(&room_ref);
+                        }
+                    }
                 }
                 if !polls_seen.is_empty() {
                     poll_view.refresh(&mut stable_polls, &polls_seen, &tail).await;
@@ -6647,7 +7839,7 @@ enum PollCloseState {
 
 /// The poll creator and a moderator who may redact other users' events may
 /// end a poll.
-fn end_is_authorized(
+pub(crate) fn end_is_authorized(
     creator: &UserId,
     sender: &UserId,
     power_levels: Option<&matrix_sdk::ruma::events::room::power_levels::RoomPowerLevels>,
@@ -8195,7 +9387,10 @@ fn event_item_to_json(
                     restore_raw_formatted_body(&mut out, event, message.is_edited());
                     if matches!(
                         message.msgtype(),
-                        MessageType::Image(_) | MessageType::Video(_) | MessageType::Audio(_)
+                        MessageType::Image(_)
+                            | MessageType::Video(_)
+                            | MessageType::Audio(_)
+                            | MessageType::File(_)
                     ) {
                         fill_spoiler(&mut out, event, primary_source.as_ref());
                     }
@@ -14436,6 +15631,311 @@ mod send_release_tests {
     fn cancel_releases_the_valid_send_held_behind_a_wedged_one() {
         released_by_action(Release::Cancel);
     }
+
+    fn failed_events(events: &Mutex<VecDeque<String>>) -> Vec<serde_json::Value> {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|value| value["type"] == "timeline_send_failed")
+            .collect()
+    }
+
+    #[test]
+    fn cancel_sending_queued_behind_in_flight_removes_it_and_never_sends() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+        runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            let room_id = room_id!("!cancelq:localhost");
+            let room = server.sync_joined_room(&client, room_id).await;
+            server.mock_room_state_encryption().plain().mount().await;
+            room.latest_encryption_state().await.unwrap();
+            server.mock_room_send()
+                .body_matches_partial_json(json!({ "body": "a" }))
+                .with_delay(Duration::from_millis(1500))
+                .ok(event_id!("$a")).expect(1).mount().await;
+            server.mock_room_send()
+                .body_matches_partial_json(json!({ "body": "b" }))
+                .ok(event_id!("$b")).expect(0).mount().await;
+            server.mock_room_send()
+                .body_matches_partial_json(json!({ "body": "c" }))
+                .ok(event_id!("$c")).expect(1).mount().await;
+            server.mock_room_redact().ok(event_id!("$redaction")).expect(0).mount().await;
+            let timeline = Arc::new(TimelineBuilder::new(&room).build().await.unwrap());
+            let room_gen = registry.room_gen.load(Ordering::SeqCst);
+            registry.views.lock().unwrap().insert(
+                room_id.to_string(),
+                ActiveTimeline {
+                    hidden_reply_refresh: Vec::new(),
+                    hidden_reply_notify: Arc::new(tokio::sync::Notify::new()),
+                    room_id: room_id.to_string(),
+                    room_gen,
+                    timeline: Some(Arc::clone(&timeline)),
+                    task: None,
+                    pagination_busy: Arc::new(AtomicBool::new(false)),
+                    reached_start: Arc::new(AtomicBool::new(false)),
+                },
+            );
+
+            let queue = room.send_queue();
+            queue.set_enabled(true);
+            let (_, mut updates) = queue.subscribe().await.unwrap();
+            let first = queue
+                .send(RoomMessageEventContent::text_plain("a").into())
+                .await
+                .unwrap();
+            let second = queue
+                .send(RoomMessageEventContent::text_plain("b").into())
+                .await
+                .unwrap();
+            let third = queue
+                .send(RoomMessageEventContent::text_plain("c").into())
+                .await
+                .unwrap();
+
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                let dispatched = server
+                    .server()
+                    .received_requests()
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|request| request.url.path().ends_with(first.transaction_id().as_str()));
+                let items = timeline.items().await;
+                let shown = |txn: &matrix_sdk::ruma::TransactionId| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_event())
+                        .any(|event| event.transaction_id() == Some(txn))
+                };
+                if dispatched
+                    && shown(second.transaction_id())
+                    && shown(third.transaction_id())
+                {
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "the held sends never appeared as local echoes"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+
+            registry
+                .cancel_send(
+                    &runtime,
+                    room_id.to_string(),
+                    second.transaction_id().to_string(),
+                )
+                .unwrap();
+
+            loop {
+                let gone = !timeline
+                    .items()
+                    .await
+                    .iter()
+                    .filter_map(|item| item.as_event())
+                    .any(|event| event.transaction_id() == Some(second.transaction_id()));
+                if gone {
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "a cancelled queued send stayed in the timeline"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(
+                !queue
+                    .subscribe()
+                    .await
+                    .unwrap()
+                    .0
+                    .iter()
+                    .any(|echo| &*echo.transaction_id == second.transaction_id()),
+                "a cancelled queued send stayed in the send queue"
+            );
+
+            let deliver_deadline =
+                tokio::time::Instant::now() + Duration::from_secs(10);
+            let mut delivered = Vec::new();
+            while delivered.len() < 2 {
+                match tokio::time::timeout_at(deliver_deadline, updates.recv()).await {
+                    Ok(Ok(RoomSendQueueUpdate::SentEvent { transaction_id, event_id })) => {
+                        delivered.push((transaction_id.to_string(), event_id.to_string()));
+                    }
+                    Ok(Ok(RoomSendQueueUpdate::SendError { .. })) => {
+                        panic!("a held send failed after the cancel")
+                    }
+                    Ok(Ok(_)) | Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+                    _ => panic!("the held sends were not delivered after the cancel"),
+                }
+            }
+            assert_eq!(
+                delivered,
+                vec![
+                    (first.transaction_id().to_string(), "$a".to_owned()),
+                    (third.transaction_id().to_string(), "$c".to_owned()),
+                ]
+            );
+            assert!(
+                failed_events(&events)
+                    .iter()
+                    .all(|value| value["transaction_id"] != second.transaction_id().as_str()),
+                "a cancelled queued send was reported as a send failure"
+            );
+            server.server().verify().await;
+        });
+        registry.shutdown(&runtime);
+    }
+
+    #[test]
+    fn cancel_sending_in_flight_removes_it_without_redacting() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+        runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            let room_id = room_id!("!canceli:localhost");
+            let room = server.sync_joined_room(&client, room_id).await;
+            server.mock_room_state_encryption().plain().mount().await;
+            room.latest_encryption_state().await.unwrap();
+            server.mock_room_send()
+                .with_delay(Duration::from_millis(1500))
+                .ok(event_id!("$late")).expect(1).mount().await;
+            server.mock_room_redact().ok(event_id!("$redaction")).expect(0).mount().await;
+            let timeline = Arc::new(TimelineBuilder::new(&room).build().await.unwrap());
+            let room_gen = registry.room_gen.load(Ordering::SeqCst);
+            registry.views.lock().unwrap().insert(
+                room_id.to_string(),
+                ActiveTimeline {
+                    hidden_reply_refresh: Vec::new(),
+                    hidden_reply_notify: Arc::new(tokio::sync::Notify::new()),
+                    room_id: room_id.to_string(),
+                    room_gen,
+                    timeline: Some(Arc::clone(&timeline)),
+                    task: None,
+                    pagination_busy: Arc::new(AtomicBool::new(false)),
+                    reached_start: Arc::new(AtomicBool::new(false)),
+                },
+            );
+
+            let queue = room.send_queue();
+            queue.set_enabled(true);
+            let (_, mut updates) = queue.subscribe().await.unwrap();
+            let sent = queue
+                .send(RoomMessageEventContent::text_plain("late").into())
+                .await
+                .unwrap();
+            let txn = sent.transaction_id().to_owned();
+
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                let dispatched = server
+                    .server()
+                    .received_requests()
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|request| request.url.path().ends_with(txn.as_str()));
+                let shown = timeline
+                    .items()
+                    .await
+                    .iter()
+                    .filter_map(|item| item.as_event())
+                    .any(|event| event.transaction_id() == Some(&*txn));
+                if dispatched && shown {
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "the in-flight send never appeared as a local echo"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+
+            registry
+                .cancel_send(&runtime, room_id.to_string(), txn.to_string())
+                .unwrap();
+
+            loop {
+                let gone = !timeline
+                    .items()
+                    .await
+                    .iter()
+                    .filter_map(|item| item.as_event())
+                    .any(|event| event.transaction_id() == Some(&*txn));
+                if gone {
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "a cancelled in-flight send stayed in the timeline"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+
+            loop {
+                let reported = failed_events(&events)
+                    .iter()
+                    .any(|value| {
+                        value["transaction_id"] == txn.as_str()
+                            && value["category"] == "cancel_unknown_outcome"
+                            && value["event_id"].is_null()
+                    });
+                if reported {
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "the in-flight cancel outcome was never reported"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(
+                !queue
+                    .subscribe()
+                    .await
+                    .unwrap()
+                    .0
+                    .iter()
+                    .any(|echo| echo.transaction_id == txn),
+                "a cancelled in-flight send stayed in the send queue"
+            );
+
+            let drain_deadline =
+                tokio::time::Instant::now() + Duration::from_millis(2000);
+            loop {
+                match tokio::time::timeout_at(drain_deadline, updates.recv()).await {
+                    Ok(Ok(RoomSendQueueUpdate::SentEvent { transaction_id, .. }))
+                        if transaction_id == txn =>
+                    {
+                        panic!("a cancelled in-flight send was reported sent");
+                    }
+                    Ok(Ok(_)) | Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+                    Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) | Err(_) => {
+                        break;
+                    }
+                }
+            }
+            server.server().verify().await;
+        });
+        registry.shutdown(&runtime);
+    }
 }
 
 #[cfg(test)]
@@ -16347,6 +17847,80 @@ mod hidden_event_tests {
         assert_eq!(name["msgtype"], "state");
         assert_eq!(name["state_kind"], "m.room.name");
         assert_eq!(name["state_sentence"], "room_name_removed");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_ignored_senders_call_announcement_is_not_a_timeline_row() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let room_id = room_id!("!ignoredcall:hidden.example");
+        let rtc = json!({
+            "notification_type": "notification", "sender_ts": 1_790_000_000_000u64,
+            "lifetime": 30_000, "m.mentions": {"user_ids": [], "room": true},
+        });
+        let mut ignored_announce =
+            wire("$ignored-call:hidden.example", "m.rtc.notification", rtc.clone());
+        ignored_announce["sender"] = json!("@carol:hidden.example");
+        let mut ignored_state =
+            wire("$ignored-state:hidden.example", "m.call", json!({}));
+        ignored_state["sender"] = json!("@carol:hidden.example");
+        ignored_state["state_key"] = json!("");
+        let kept_announce =
+            wire("$kept-call:hidden.example", "m.rtc.notification", rtc);
+        let mut ignored_text = wire("$ignored-text:hidden.example", "m.room.message",
+                                    json!({"msgtype": "m.text", "body": "still a row here"}));
+        ignored_text["sender"] = json!("@carol:hidden.example");
+        let events = vec![ignored_announce, ignored_state, kept_announce, ignored_text];
+        let mut response = v5::Response::new("pos-1".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.timeline = events
+            .iter()
+            .map(|v| Raw::from_json_string(v.to_string()).unwrap())
+            .collect();
+        response.rooms.insert(room_id.to_owned(), entry);
+        client
+            .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+            .await
+            .expect("sync processed");
+        let room = client.get_room(room_id).expect("room known");
+        let own = room.own_user_id().to_owned();
+        let guard = crate::previewbackfill::RunGuard::new(own.clone());
+        crate::previewbackfill::set_ignored(&own, &["@carol:hidden.example".to_owned()]);
+        let timeline = super::lightning_timeline_builder(&room)
+            .with_focus(TimelineFocus::Live { hide_threaded_events: true })
+            .build()
+            .await
+            .expect("timeline");
+        let mut rows = Vec::new();
+        for _ in 0..100 {
+            let items = timeline.items().await;
+            rows = items
+                .iter()
+                .filter_map(|item| {
+                    let event = item.as_event()?;
+                    let registry = TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new())));
+                    let row = event_item_to_json(
+                        &item.unique_id().0, event, room.room_id().as_str(),
+                        own.as_str(), &registry,
+                    );
+                    Some((row["event_id"].as_str().unwrap_or_default().to_owned(), row))
+                })
+                .collect();
+            if rows.iter().any(|(id, _)| id == "$ignored-text:hidden.example") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        crate::previewbackfill::set_ignored(&own, &[]);
+        drop(guard);
+        let ids: Vec<&str> = rows.iter().map(|(id, _)| id.as_str()).collect();
+        assert!(!ids.contains(&"$ignored-call:hidden.example"), "{ids:?}");
+        assert!(!ids.contains(&"$ignored-state:hidden.example"), "{ids:?}");
+        let kept = &rows.iter().find(|(row_id, _)| row_id == "$kept-call:hidden.example")
+            .unwrap_or_else(|| panic!("the kept call announcement is missing: {ids:?}")).1;
+        assert_eq!(kept["msgtype"], "call");
+        assert_eq!(kept["call_kind"], "notification");
+        assert!(ids.contains(&"$ignored-text:hidden.example"), "{ids:?}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

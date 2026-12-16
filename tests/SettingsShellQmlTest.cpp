@@ -376,6 +376,62 @@ private slots:
         delete m_controller;
     }
 
+    void settingsOpensOnAccountWithOutlineCollapsed()
+    {
+        m_controller->showSettings();
+        QCoreApplication::processEvents();
+        QQuickItem *screen = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((screen = item("settingsScreenRoot")) != nullptr,
+                                 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(screen->property("section").toString(),
+                                  QStringLiteral("account"), 3000);
+        QVERIFY2(screen->property("expandedOutlines").toMap().isEmpty(),
+                 "a fresh Settings screen expands a nav outline");
+        QVERIFY(!callScreen("outlineExpanded", QStringLiteral("account")).toBool());
+        m_controller->showSettingsSection(QStringLiteral("privacy"));
+        QCoreApplication::processEvents();
+        QTRY_COMPARE_WITH_TIMEOUT(screen->property("section").toString(),
+                                  QStringLiteral("privacy"), 3000);
+        m_controller->showMain();
+        QCoreApplication::processEvents();
+    }
+
+    void neverOpenedSettingsPagesAreBuiltBeforeTheFirstSwitch()
+    {
+        m_controller->showSettings();
+        QCoreApplication::processEvents();
+        auto *screen = findItem(m_window->contentItem(),
+                                QStringLiteral("settingsScreenRoot"));
+        QVERIFY(screen);
+        screen->setProperty("section", QStringLiteral("appearance"));
+        QCOMPARE(screen->property("section").toString(),
+                 QStringLiteral("appearance"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            findItem(m_window->contentItem(),
+                     QStringLiteral("ignoredUsersCard")) != nullptr,
+            5000);
+        QCOMPARE(screen->property("section").toString(),
+                 QStringLiteral("appearance"));
+        auto *card = findItem(m_window->contentItem(),
+                              QStringLiteral("ignoredUsersCard"));
+        QVERIFY(card && !card->isVisible());
+        m_controller->showMain();
+        QCoreApplication::processEvents();
+        QVERIFY(screen->property("keptSections").toStringList().contains(
+            QStringLiteral("privacy")));
+        m_controller->showSettings();
+        screen->setProperty("section", QStringLiteral("privacy"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            findItem(m_window->contentItem(),
+                     QStringLiteral("ignoredUsersCard")) != nullptr
+                && findItem(m_window->contentItem(),
+                            QStringLiteral("ignoredUsersCard"))->isVisible(),
+            3000);
+        screen->setProperty("section", QStringLiteral("appearance"));
+        QCoreApplication::processEvents();
+        m_controller->showMain();
+    }
+
     void gifSettingsCombosDisplayPersistedValuesOnFirstOpen()
     {
         m_controller->settings()->setGifAutoplay(2);
@@ -1229,6 +1285,35 @@ private slots:
         QVERIFY(mossCard);
         clickItem(mossCard);
         QCOMPARE(int(m_controller->settings()->theme()), 8);
+        m_controller->settings()->setTheme(SettingsManager::IndigoNightTheme);
+        QCoreApplication::processEvents();
+    }
+
+    void clickingMoreThemesChipSwitchesInstantly()
+    {
+        openSection(QStringLiteral("appearance"));
+        m_controller->settings()->setTheme(SettingsManager::IndigoNightTheme);
+        QCoreApplication::processEvents();
+
+        auto *midnight = item("miniThemeCard_4");
+        QVERIFY(midnight);
+        clickItem(midnight);
+        QCOMPARE(int(m_controller->settings()->theme()), 4);
+        QVERIFY(midnight->property("selectedTheme").toBool());
+        auto *indigo = item("featuredThemeCard_9");
+        QVERIFY(indigo);
+        QVERIFY(!indigo->property("selectedTheme").toBool());
+
+        auto *warm = item("miniThemeCard_7");
+        QVERIFY(warm);
+        clickItem(warm);
+        QCOMPARE(int(m_controller->settings()->theme()), 7);
+
+        auto *lightningLight = item("miniThemeCard_1");
+        QVERIFY(lightningLight);
+        clickItem(lightningLight);
+        QCOMPARE(int(m_controller->settings()->theme()), 1);
+
         m_controller->settings()->setTheme(SettingsManager::IndigoNightTheme);
         QCoreApplication::processEvents();
     }

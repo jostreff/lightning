@@ -3607,6 +3607,51 @@ private Q_SLOTS:
         QCOMPARE(client.byteSends, 0);
     }
 
+    void aGzippedSvgIsRefusedWithTheGzipReasonAndSendsNothing()
+    {
+        lightning::svgraster::hooks().inProcess = true;
+        const QByteArray gzipped =
+            QByteArray("\x1f\x8b", 2) + QByteArray(30, '\x08');
+        QCOMPARE(lightning::svgraster::screen(gzipped),
+                 QStringLiteral("compressed"));
+        for (const QString &name : {QStringLiteral("benign.svgz"),
+                                    QStringLiteral("renamed.svg")}) {
+            FakeClient client;
+            MessageComposer composer;
+            composer.setClient(&client);
+            composer.setRoomId(QStringLiteral("!room:example.org"));
+            AttachmentQueueModel *model = composer.attachments();
+            QTemporaryDir dir;
+            composer.addAttachment(QUrl::fromLocalFile(
+                writeFile(dir, name, gzipped)));
+            QCOMPARE(model->rowCount(), 1);
+            composer.send();
+            QTRY_COMPARE_WITH_TIMEOUT(
+                model->data(model->index(0, 0),
+                            AttachmentQueueModel::StateRole).toString(),
+                QStringLiteral("failed"), 10000);
+            QCOMPARE(model->data(model->index(0, 0),
+                                 AttachmentQueueModel::ErrorRole).toString(),
+                     lightning::svgraster::userMessage(
+                         QStringLiteral("compressed")));
+            QVERIFY2(!model->data(model->index(0, 0),
+                                  AttachmentQueueModel::RetryableRole).toBool(),
+                     qPrintable(name));
+            QCOMPARE(client.fileSends, 0);
+            QCOMPARE(client.imageThumbSends, 0);
+            QCOMPARE(client.byteSends, 0);
+        }
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+        QTemporaryDir dir;
+        composer.addAttachment(QUrl::fromLocalFile(
+            writeFile(dir, QStringLiteral("archive.gz"), gzipped)));
+        composer.send();
+        QTRY_COMPARE_WITH_TIMEOUT(client.fileSends, 1, 10000);
+    }
+
     void aHostileEntitySvgFailsRetryableAndRetryRefusesAgain()
     {
         lightning::svgraster::hooks().inProcess = true;
@@ -5992,6 +6037,71 @@ private Q_SLOTS:
         QCOMPARE(client.payload(), small);
         QCOMPARE(queue->rowCount(), 2);
 #endif
+    }
+
+    void setTextEmitsCompletionSignalsOnlyOnChange()
+    {
+        MessageComposer composer;
+        QSignalSpy completions(&composer,
+                               &MessageComposer::commandCompletionsChanged);
+        QSignalSpy ranges(&composer, &MessageComposer::mentionRangesChanged);
+        QVERIFY(completions.isValid() && ranges.isValid());
+
+        composer.setText(QStringLiteral("hello there"));
+        QCOMPARE(completions.count(), 0);
+        QCOMPARE(ranges.count(), 0);
+
+        composer.setText(QStringLiteral("/ni"));
+        QCOMPARE(completions.count(), 1);
+        composer.setText(QStringLiteral("/nic"));
+        QCOMPARE(completions.count(), 1);
+        composer.setText(QStringLiteral("/nick"));
+        QCOMPARE(completions.count(), 2);
+        composer.setText(QStringLiteral("/nick Bob"));
+        QCOMPARE(completions.count(), 3);
+
+        composer.insertMention(QStringLiteral("@bob:example.org"),
+                               QStringLiteral("Bob"), 0, 0);
+        ranges.clear();
+        composer.setText(composer.text() + QStringLiteral("!"));
+        QCOMPARE(ranges.count(), 0);
+        composer.setText(QStringLiteral("x") + composer.text());
+        QCOMPARE(ranges.count(), 1);
+    }
+
+    void batchStagingDefersCapture()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVariantList urls;
+        for (int i = 0; i < 3; ++i) {
+            const QString path = writeFile(
+                dir, QStringLiteral("b%1.bin").arg(i),
+                QByteArray(4096, char('a' + i)));
+            urls.append(QUrl::fromLocalFile(path));
+        }
+        composer.addAttachments(urls);
+
+        auto *queue = composer.attachments();
+        QCOMPARE(queue->rowCount(), 3);
+        // Capture is deferred to the artifact worker: staging returns with
+        // the rows present but no file copied on this thread yet.
+        for (const auto &entry : queue->entries())
+            QVERIFY(entry.artifactPending);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                for (const auto &entry : queue->entries()) {
+                    if (entry.artifactPending || entry.artifactPath.isEmpty())
+                        return false;
+                }
+                return true;
+            }(),
+            10000);
     }
 };
 

@@ -754,7 +754,8 @@ Rectangle {
             app.messageSearch.roomId = pane.roomId
             app.messageSearch.filters = ({})
         }
-        app.roomInfo.roomId = pane.roomId
+        if (app.roomInfo.roomId !== pane.roomId)
+            app.roomInfo.roomId = pane.roomId
         searchOpen = true
     }
 
@@ -1532,6 +1533,8 @@ Rectangle {
                     colorKey: root.currentRoom.identityColorKey
                               || pane.roomId
                     circle: root.currentRoom.isDirect === true
+                    hoverCursorShape: header.dmPeerId !== ""
+                                      ? Qt.PointingHandCursor : Qt.ArrowCursor
 
                     // A DM's avatar opens the peer's profile. WithinBounds
                     // takes the exclusive grab.
@@ -1541,10 +1544,6 @@ Rectangle {
                         gesturePolicy: TapHandler.WithinBounds
                         acceptedButtons: Qt.LeftButton
                         onTapped: header.openPeerProfile()
-                    }
-                    HoverHandler {
-                        enabled: header.dmPeerId !== ""
-                        cursorShape: Qt.PointingHandCursor
                     }
                     Accessible.role: Accessible.Button
                     Accessible.name: qsTr("View profile")
@@ -2298,6 +2297,7 @@ Rectangle {
             objectName: "timelineCallStageHost"
             Layout.fillWidth: true
             Layout.preferredHeight: active ? root.callPanelHeight : 0
+            asynchronous: true
             active: root.callStageOwnsColumn
             visible: active
             sourceComponent: CallStage {
@@ -3299,10 +3299,9 @@ Rectangle {
 
                     onPositioningComplete: {
                         timeline.layoutRowsAtLastPass = timeline.count
-                        if (timeline.presentationGeometryStale) {
+                        if (timeline.presentationGeometryStale)
                             timeline.presentationGeometryStale = false
-                            timeline.recomputePresentationReady()
-                        }
+                        timeline.recomputePresentationReady()
                     }
 
                     Repeater {
@@ -3377,8 +3376,10 @@ Rectangle {
                         return
                     restoreHoldsGate = false
                     restoreHoldGuard.stop()
-                    if (!presentationReady)
+                    if (!presentationReady) {
                         presentationGuard.restart()
+                        presentationGraceTimer.restart()
+                    }
                     recomputePresentationReady()
                 }
                 Timer {
@@ -3393,15 +3394,35 @@ Rectangle {
                     if (pane.roomId === "") {
                         presentationReady = true
                         presentationGuard.stop()
+                        presentationGraceTimer.stop()
                         return
                     }
                     var fillsViewport = count > 0 && height > 0
                                         && !presentationGeometryStale
                                         && contentHeight >= height - 1
-                    if (fillsViewport || pane.pagination.initialContentSettled) {
+                    var laidOut = count === 0 || layoutRowsAtLastPass === count
+                    if ((fillsViewport || pane.pagination.initialContentSettled) && laidOut) {
                         presentationReady = true
                         presentationGuard.stop()
+                        presentationGraceTimer.stop()
                         if (stickToBottom)
+                            scrollToEndTimer.restart()
+                    }
+                }
+                // Show the rows already here instead of holding the gate for a whole fill.
+                Timer {
+                    id: presentationGraceTimer
+                    interval: 150
+                    onTriggered: {
+                        if (timeline.presentationReady || timeline.restoreHoldsGate
+                                || timeline.presentationResetPending
+                                || timeline.navigationPendingRow >= 0
+                                || (pane.pagination && pane.pagination.navigating)
+                                || timeline.count === 0)
+                            return
+                        timeline.presentationReady = true
+                        presentationGuard.stop()
+                        if (timeline.stickToBottom)
                             scrollToEndTimer.restart()
                     }
                 }
@@ -3412,6 +3433,12 @@ Rectangle {
                         if (timeline.restoreHoldsGate)
                             return
                         if (!timeline.presentationReady) {
+                            if (timeline.count > 0 && timeline.visible
+                                    && timeline.height > 0
+                                    && timeline.layoutRowsAtLastPass !== timeline.count) {
+                                presentationGuard.restart()
+                                return
+                            }
                             timeline.presentationReady = true
                             if (timeline.stickToBottom)
                                 scrollToEndTimer.restart()
@@ -4443,7 +4470,9 @@ Rectangle {
                             ? pane.timeline.rowForStableId(snapshot.eventId) : -1
                     if (row < 0)
                         return ids
-                    for (var distance = 1; distance < pane.timeline.count; ++distance) {
+                    // Nearest neighbours only: one Q_INVOKABLE call per loaded
+                    // row made every main-view thread open O(room size).
+                    for (var distance = 1; distance <= 32; ++distance) {
                         var older = row - distance
                         var newer = row + distance
                         var id = older >= 0 ? pane.timeline.eventIdAt(older) : ""
@@ -4916,8 +4945,6 @@ Rectangle {
                         return
                     if (viewportMotionActive || !presentationReady)
                         return
-                    if (pane.pagination && pane.pagination.busy)
-                        return
                     const total = pane.timeline ? pane.timeline.count : 0
                     if (total <= windowMinRows) {
                         if (rowWindowSkip > 0)
@@ -4961,12 +4988,28 @@ Rectangle {
                 }
                 function stepRowWindowTrim() {
                     if (pendingWindowSkip < 0 || !pane.timelineView
-                        || viewportMotionActive
-                        || !presentationReady || !pane.timeline
-                        || pane.timeline.count !== pendingWindowTotal) {
+                        || !presentationReady || !pane.timeline) {
                         pendingWindowSkip = -1
                         rowWindowTrimTimer.stop()
                         return
+                    }
+                    if (viewportMotionActive) {
+                        rowWindowTrimTimer.start()
+                        return
+                    }
+                    const totalNow = pane.timeline.count
+                    if (totalNow < pendingWindowTotal) {
+                        pendingWindowSkip = -1
+                        rowWindowTrimTimer.stop()
+                        return
+                    }
+                    if (totalNow > pendingWindowTotal) {
+                        // Unexplained growth is appends at the live end, shifting both window ends.
+                        const grown = totalNow - pendingWindowTotal
+                        pendingWindowSkip += grown
+                        pendingWindowOldest = Math.min(totalNow,
+                            pendingWindowOldest + grown)
+                        pendingWindowTotal = totalNow
                     }
                     const skip = rowWindowSkip
                     const oldest = skip + count
@@ -5492,8 +5535,6 @@ Rectangle {
                     target: null
                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                     onWheel: (event) => {
-                        timeline.pendingWindowSkip = -1
-                        rowWindowTrimTimer.stop()
                         var notchStartMs = timeline.scrollTrace ? Date.now() : 0
                         root.stopAutoscroll()
                         timeline.noteReaderTookControl()
@@ -5605,14 +5646,14 @@ Rectangle {
                     target: app
                     property: "activeRoomAtLatest"
                     value: timeline.visible && timeline.presentationReady
-                           && timeline.Window.active === true
+                           && pane.visible && timeline.Window.active === true
                            && timeline.stickToBottom
                 }
                 Binding {
                     target: app
                     property: "activeRoomHydrating"
                     value: timeline.visible && !timeline.presentationReady
-                           && timeline.Window.active === true
+                           && pane.visible && timeline.Window.active === true
                 }
 
                 readonly property bool viewportUsable: visible && height > 0
@@ -5952,15 +5993,19 @@ Rectangle {
                         restoreHoldsGate = true
                         presentationReady = false
                         restoreHoldGuard.restart()
-                        pane.pagination.restoreConversation(
-                            pane.roomId, app.settings.conversationReturnMode)
+                        if (!pane.timeline.pendingReload)
+                            pane.pagination.restoreConversation(
+                                pane.roomId, app.settings.conversationReturnMode)
                     }
                     if (!restoreHoldsGate)
                         scrollToEndTimer.restart()
                     presentationComponentReady = true
-                    maybeFillViewport()
-                    if (pane.roomId !== "" && count > 0)
+                    if (!pane.timeline.pendingReload)
+                        maybeFillViewport()
+                    if (pane.roomId !== "" && count > 0) {
                         presentationGuard.restart()
+                        presentationGraceTimer.restart()
+                    }
                     recomputePresentationReady()
                 }
                 // Timers die with the pane; a queued callLater fires into a dead context.
@@ -5973,7 +6018,8 @@ Rectangle {
                     onTriggered: {
                         if (timeline.resetEpoch !== timeline.resetRestoreEpoch
                                 || timeline.navigationEpoch
-                                        !== timeline.resetRestoreReaderEpoch)
+                                        !== timeline.resetRestoreReaderEpoch
+                                || (pane.timeline && pane.timeline.pendingReload))
                             return
                         pane.pagination.restoreConversation(
                             pane.roomId,
@@ -5984,7 +6030,10 @@ Rectangle {
                     id: resetFillTimer
                     interval: 0
                     repeat: false
-                    onTriggered: timeline.maybeFillViewport()
+                    onTriggered: {
+                        if (!(pane.timeline && pane.timeline.pendingReload))
+                            timeline.maybeFillViewport()
+                    }
                 }
                 Connections {
                     target: pane.timeline
@@ -6016,6 +6065,10 @@ Rectangle {
                         timeline.viewportFillEmptyPages = 0
                         timeline.viewportFillLastHeight = -1
                         timeline.viewportFillLastRows = -1
+                        timeline.pendingWindowSkip = -1
+                        timeline.pendingWindowOldest = -1
+                        timeline.pendingWindowTotal = -1
+                        rowWindowTrimTimer.stop()
                         viewportFillRetryTimer.stop()
                         timeline.navigationPendingRow = -1
                         timeline.navigationPendingId = ""
@@ -6023,10 +6076,12 @@ Rectangle {
                         timeline.readerControlledSinceReset = false
                         timeline.wheelLeftNewest = false
                         timeline.presentationReady = false
+                        timeline.layoutRowsAtLastPass = -1
                         timeline.presentationResetPending = true
                         timeline.presentationGeometryStale =
                                 timeline.presentationResetHadRows
                         presentationGuard.restart()
+                        presentationGraceTimer.restart()
                         timeline.restoreHoldsGate =
                                 pane.pagination.hasHistoricalReturn(
                                     pane.roomId,
@@ -6041,6 +6096,13 @@ Rectangle {
                         resetRestoreTimer.restart()
                         resetFillTimer.restart()
                         presentationResetSettledTimer.restart()
+                    }
+                }
+                Connections {
+                    target: pane.timeline
+                    function onOlderPrepended(count) {
+                        if (timeline.pendingWindowSkip >= 0)
+                            timeline.pendingWindowTotal += count
                     }
                 }
 

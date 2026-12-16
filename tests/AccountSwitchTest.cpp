@@ -6,6 +6,7 @@
 
 #include "app/AccountAvatarStore.h"
 #include "app/AppController.h"
+#include "app/SwitchTrace.h"
 #include "app/RecoveryCenter.h"
 #include "app/SettingsManager.h"
 #include "matrix/CallSignal.h"
@@ -29,6 +30,7 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -161,6 +163,222 @@ private Q_SLOTS:
         QSettings settings;
         settings.clear();
         settings.sync();
+    }
+
+    void cleanup()
+    {
+        lightning::switchtrace::setEnabledForTest(false);
+        lightning::switchtrace::resetForTest();
+    }
+
+    void largeAccountSwitchTimings()
+    {
+        AppController app(AppController::MockBackend);
+        FakeSecretStore secrets;
+        app.settings()->setSecretStore(&secrets);
+        app.settings()->saveSession(kHsOne, kAlice,
+                                    QStringLiteral("ALICEDEV"),
+                                    QStringLiteral("alice-token-fixture"));
+        app.settings()->saveSession(kHsTwo, kBob,
+                                    QStringLiteral("BOBDEV"),
+                                    QStringLiteral("bob-token-fixture"));
+        app.switchToAccount(kAlice);
+        QTRY_VERIFY(!app.accountSwitching());
+
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        auto *client = app.findChild<MatrixClient *>();
+        QVERIFY(client);
+
+        const QString bigRoom = QStringLiteral("!big:mock.local");
+        {
+            RoomInfo big;
+            big.id = bigRoom;
+            big.name = QStringLiteral("Big room");
+            mock->addRoomForTest(big);
+        }
+        for (int i = 0; i < 400; ++i) {
+            RoomInfo room;
+            room.id = QStringLiteral("!room-%1:mock.local").arg(i);
+            room.name = QStringLiteral("Room %1").arg(i);
+            room.unreadCount = i % 7;
+            mock->addRoomForTest(room);
+        }
+        for (int i = 0; i < 200; ++i) {
+            MemberInfo member;
+            member.userId = QStringLiteral("@member%1:mock.local").arg(i);
+            member.displayName = QStringLiteral("Member %1").arg(i);
+            mock->setRoomMemberForTest(bigRoom, member);
+        }
+        QList<TimelineEvent> events;
+        events.reserve(4000);
+        for (int i = 0; i < 4000; ++i) {
+            TimelineEvent event;
+            event.eventId = QStringLiteral("$big-%1:mock.local").arg(i);
+            event.roomId = bigRoom;
+            event.sender = i % 2 ? kBob : kAlice;
+            event.senderDisplayName = QStringLiteral("Sender %1").arg(i % 50);
+            event.body = QStringLiteral("message %1 with some body text to carry").arg(i);
+            event.timestamp = QDateTime::fromMSecsSinceEpoch(1700000000000 + i * 1000);
+            events.append(event);
+        }
+        mock->resetTimelineForTest(bigRoom, events, 0);
+        app.setCurrentRoomId(bigRoom);
+        QTRY_VERIFY(app.timeline() && app.timeline()->rowCount() > 0);
+        QTest::qWait(100);
+        const int openRows = app.timeline()->rowCount();
+        qInfo() << "ACCTSWITCH_MEASURE setup openRows=" << openRows
+                << "rooms=" << mock->rooms().size();
+
+        QStringList measured;
+        measured.append(QStringLiteral("setup openRows=%1 rooms=%2")
+                            .arg(openRows).arg(mock->rooms().size()));
+        QElapsedTimer hookTimer;
+        qint64 hookMs = -1;
+        connect(client, &MatrixClient::loginSucceeded, this,
+                [&hookTimer, &hookMs] {
+                    if (hookTimer.isValid())
+                        hookMs = hookTimer.elapsed();
+                });
+
+        qint64 firstS6Runs = -1;
+        qint64 secondS6Runs = -1;
+        qint64 firstSyncMs = -1;
+        qint64 secondSyncMs = -1;
+        qint64 firstSettledMs = -1;
+        qint64 secondSettledMs = -1;
+        qint64 firstS10Ms = -1;
+        qint64 secondS10Ms = -1;
+        int firstTimelineCloses = -1;
+        int secondTimelineCloses = -1;
+        int firstViewCloses = -1;
+        int secondViewCloses = -1;
+        const auto runSwitch = [&](const QString &target, const char *label,
+                                   qint64 *s6RunsOut, qint64 *syncMsOut,
+                                   qint64 *settledMsOut, qint64 *s10MsOut,
+                                   int *timelineClosesOut,
+                                   int *viewClosesOut) -> bool {
+            lightning::switchtrace::resetForTest();
+            mock->clearViewCallLogForTest();
+            const int tokenReadsBefore = secrets.accessTokenReads();
+            hookMs = -1;
+            QElapsedTimer timer;
+            timer.start();
+            hookTimer.start();
+            app.switchToAccount(target);
+            const qint64 syncMs = timer.elapsed();
+            QElapsedTimer drainGuard;
+            drainGuard.start();
+            while (app.accountSwitching() && drainGuard.elapsed() < 10000)
+                QTest::qWait(1);
+            const qint64 settledMs = timer.elapsed();
+            const bool settled = !app.accountSwitching()
+                && app.auth()->currentUserId() == target;
+            QTest::qWait(50);
+            const auto rec = lightning::switchtrace::currentRecordForTest();
+            const int timelineCloses = mock->roomTimelineClosesForTest();
+            const int viewCloses = mock->roomViewClosesForTest();
+            qInfo() << "ACCTSWITCH_MEASURE" << label
+                    << "syncMs=" << syncMs
+                    << "loginHookMs=" << hookMs
+                    << "settledMs=" << settledMs
+                    << "tokenReads=" << (secrets.accessTokenReads() - tokenReadsBefore)
+                    << "timelineCloses=" << timelineCloses
+                    << "viewCloses=" << viewCloses
+                    << "viewOpens=" << mock->roomViewOpensForTest()
+                    << "s6Runs=" << rec.s6Runs
+                    << "s1=" << rec.step(lightning::switchtrace::Step::S1)
+                    << "s2=" << rec.step(lightning::switchtrace::Step::S2)
+                    << "s3=" << rec.step(lightning::switchtrace::Step::S3)
+                    << "s4=" << rec.step(lightning::switchtrace::Step::S4)
+                    << "s6=" << rec.step(lightning::switchtrace::Step::S6)
+                    << "s10=" << rec.step(lightning::switchtrace::Step::S10);
+            *s6RunsOut = rec.s6Runs;
+            *syncMsOut = syncMs;
+            *settledMsOut = settledMs;
+            *s10MsOut = rec.step(lightning::switchtrace::Step::S10);
+            *timelineClosesOut = timelineCloses;
+            *viewClosesOut = viewCloses;
+            measured.append(QStringLiteral(
+                                "%1 sync=%2 hook=%3 settled=%4 tokenReads=%5 "
+                                "timelineCloses=%6 viewCloses=%7 viewOpens=%8 "
+                                "s6Runs=%9 s1=%10 s2=%11 s3=%12 s4=%13 s6=%14 s10=%15")
+                                .arg(QLatin1String(label))
+                                .arg(syncMs).arg(hookMs).arg(settledMs)
+                                .arg(secrets.accessTokenReads() - tokenReadsBefore)
+                                .arg(timelineCloses)
+                                .arg(viewCloses)
+                                .arg(mock->roomViewOpensForTest())
+                                .arg(rec.s6Runs)
+                                .arg(rec.step(lightning::switchtrace::Step::S1))
+                                .arg(rec.step(lightning::switchtrace::Step::S2))
+                                .arg(rec.step(lightning::switchtrace::Step::S3))
+                                .arg(rec.step(lightning::switchtrace::Step::S4))
+                                .arg(rec.step(lightning::switchtrace::Step::S6))
+                                .arg(rec.step(lightning::switchtrace::Step::S10)));
+            return settled;
+        };
+
+        lightning::switchtrace::setEnabledForTest(true);
+        QVERIFY(runSwitch(kBob, "A-to-B", &firstS6Runs, &firstSyncMs,
+                          &firstSettledMs, &firstS10Ms, &firstTimelineCloses,
+                          &firstViewCloses));
+        QVERIFY(runSwitch(kAlice, "B-to-A", &secondS6Runs, &secondSyncMs,
+                          &secondSettledMs, &secondS10Ms,
+                          &secondTimelineCloses, &secondViewCloses));
+
+        {
+            QElapsedTimer timer;
+            timer.start();
+            app.showLogin();
+            const qint64 showLoginMs = timer.elapsed();
+            QCOMPARE(app.currentScreen(), AppController::LoginScreen);
+            hookMs = -1;
+            hookTimer.start();
+            app.auth()->login(kHsTwo, QStringLiteral("bob"), QStringLiteral("pw"));
+            const qint64 loginSyncMs = timer.elapsed();
+            QTRY_COMPARE(app.currentScreen(), AppController::MainScreen);
+            qInfo() << "ACCTSWITCH_MEASURE addAccount showLoginMs=" << showLoginMs
+                    << "loginSyncMs=" << loginSyncMs
+                    << "loginHookMs=" << hookMs
+                    << "totalMs=" << timer.elapsed();
+            measured.append(QStringLiteral("addAccount showLogin=%1 loginSync=%2 hook=%3 total=%4")
+                                .arg(showLoginMs).arg(loginSyncMs).arg(hookMs)
+                                .arg(timer.elapsed()));
+        }
+
+        {
+            QElapsedTimer timer;
+            timer.start();
+            app.setCurrentRoomId(bigRoom);
+            const qint64 openMs = timer.elapsed();
+            QTRY_VERIFY(app.timeline() && app.timeline()->rowCount() > 0);
+            qInfo() << "ACCTSWITCH_MEASURE reopenBigRoom syncMs=" << openMs
+                    << "rows=" << app.timeline()->rowCount()
+                    << "totalMs=" << timer.elapsed();
+            measured.append(QStringLiteral("reopenBigRoom sync=%1 rows=%2 total=%3")
+                                .arg(openMs).arg(app.timeline()->rowCount())
+                                .arg(timer.elapsed()));
+        }
+
+        lightning::switchtrace::setEnabledForTest(false);
+        lightning::switchtrace::resetForTest();
+        const QByteArray measuredText =
+            measured.join(QStringLiteral("\n")).toUtf8();
+        QVERIFY2(firstS6Runs == 2 && secondS6Runs == 2,
+                 measuredText.constData());
+        QVERIFY2(firstSyncMs >= 0 && firstSyncMs < 500
+                     && secondSyncMs >= 0 && secondSyncMs < 500,
+                 measuredText.constData());
+        QVERIFY2(firstTimelineCloses == 0 && secondTimelineCloses == 0
+                     && firstViewCloses == 0 && secondViewCloses == 0,
+                 measuredText.constData());
+        QVERIFY2(firstS10Ms >= 0 && firstS10Ms < 500
+                     && secondS10Ms >= 0 && secondS10Ms < 500,
+                 measuredText.constData());
+        QVERIFY2(firstSettledMs >= 0 && firstSettledMs < 1000
+                     && secondSettledMs >= 0 && secondSettledMs < 1000,
+                 measuredText.constData());
     }
 
     void switchingRoomsEndsAMessageSelection()

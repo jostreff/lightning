@@ -1495,8 +1495,10 @@ Popup {
                             visible: (model.accountUserId || "").length > 0 && shown
                             liveState: activity.liveState
                             mentionCount: activity.mentionCount
+                            unreadRooms: activity.unreadRooms
                             mentionsLowerBound: activity.mentionsLowerBound
                             hasUnread: activity.hasUnread
+                            retainedUnreadRooms: activity.retainedUnreadRooms
                             retainedMentionCount: activity.retainedMentionCount
                             retainedHasUnread: activity.retainedHasUnread
                             retainedMentionsLowerBound: activity.retainedMentionsLowerBound

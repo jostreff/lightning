@@ -8,6 +8,7 @@
 #include <mutex>
 
 #include <QHash>
+#include <QPair>
 #include <QSet>
 #include <QMutex>
 #include <QObject>
@@ -337,10 +338,9 @@ public:
                                             const QString &entryFilter,
                                             const VideoCodecChain &codec = {});
     static QString selfViewBranch(bool glMemory = false);
-    /// The rate stage: `videorate` pinning the output to a fixed rate. A
-    /// desktop capture delivers on damage and videorate needs a second input
-    /// buffer to emit anything; see the definition.
-    static QString videoRateStage(bool screenShare);
+    /// The rate stage: `compositor` for a share (emits on the first
+    /// buffer), `videorate` for the camera and a GL-memory share.
+    static QString videoRateStage(bool screenShare, bool glMemory = false);
     /// Camera entry for the xdg Camera portal route (`pipewiresrc fd=`).
     ///
     /// A fixed downstream framerate propagates up to pipewiresrc and PipeWire
@@ -872,12 +872,18 @@ private:
         bool retransmit = true;
         int latencyMs = -1; // -1 keeps webrtcbin's latency
         int retryTimeoutMs = -1; // -1 keeps rtpjitterbuffer's automatic one
+        int minDelayMs = -1;
+        int minRetryTimeoutMs = -1;
         int maxRetries = -1;
     };
     static constexpr int kVideoJitterbufferMs = 400;
-    static constexpr int kVideoRtxRetryTimeoutMs = 40;
+    static constexpr int kVideoRtxMinDelayMs = 100;
+    static constexpr int kVideoRtxMinRetryTimeoutMs = 100;
     static constexpr int kVideoRtxMaxRetries = 8;
     static QHash<quint32, QString> ssrcKindsFromSdp(const QString &sdp);
+    static QHash<QString, QList<quint32>> ssrcsByMidFromSdp(const QString &sdp);
+    static bool parseRtpSrcPadName(const QString &name, quint32 *session,
+                                   quint32 *ssrc);
     static JitterbufferChoice receiveJitterbuffer(const QString &kind);
     static void onNewJitterbuffer(GstElement *rtpbin, GstElement *jitterbuffer,
                                   unsigned int session, unsigned int ssrc,
@@ -899,8 +905,8 @@ private:
         QString remoteIceUfrag;
         bool iceRestarting = false;
         QList<QString> restartCandidates;
-        // mid -> offered encodings of a video section answered inactive because
-        // this build knows the codecs but cannot decode any of them.
+        // mid -> offered encodings of a video section with nothing receivable:
+        // answered inactive (known codec) or rejected port 0 (unknown).
         QHash<QString, QStringList> declinedVideoSections;
     };
 
@@ -1179,6 +1185,7 @@ private:
     QHash<int, QString> m_midForMline;
     QHash<int, QString> m_trackForMline;
     QHash<quint32, QString> m_kindForSsrc;
+    QHash<QString, QList<quint32>> m_ssrcsForMid;
     std::atomic<bool> m_encryptionRequired{false};
     std::atomic<bool> m_sendKeyReady{false};
     std::atomic<bool> m_recvKeyReady{false};
@@ -1236,6 +1243,8 @@ private:
         bool captionTapChange = false;
         bool captionRetried = false;
         bool captionFallback = false;
+        // (rtpbin session, ssrc) pairs feeding this pad, captured at attach.
+        QList<QPair<quint32, quint32>> rtpSources;
     };
     QHash<GstPad *, ReceiveBin> m_receiveBins;
     /// Retire the receive bins fed by these transceivers, except the one on
@@ -1249,8 +1258,42 @@ private:
                           const char *reason,
                           GstElement *subscriberWebrtc = nullptr);
     static int subscriberJitterbufferCount(GstElement *webrtc);
+    static QList<QPair<quint32, quint32>> rtpSourcesOfPad(
+        GstPad *pad, const QList<quint32> &sectionSsrcs);
+    static QSet<quint32> rtpSourceSsrcsOf(GstElement *rtpbin);
     int receiveBinCount() const;
     void teardownReceiveBin(const ReceiveBin &entry, bool announce = true);
+    /// Reclaim a departed track's rtpbin sources. Signalled leaves only:
+    /// never on timeout, never for a rebuild of the same pad. The clear is
+    /// delayed and fires only once the source has gone silent: clearing a
+    /// source a sender still feeds makes rtpbin recreate it, and the
+    /// duplicate pad's error stops the bundled transport.
+    void reclaimRtpSources(const ReceiveBin &entry,
+                           GstElement *subscriberWebrtc, GstPad *pad);
+    void scheduleRtpReclaim(quint64 generation,
+                            const QList<QPair<quint32, quint32>> &sources,
+                            GstPad *probePad);
+    void clearRtpSourcesNow(const QList<QPair<quint32, quint32>> &sources);
+    void clearPendingRtpReclaims();
+    static void reclaimRtpSourcesAsync(GstElement *element, void *data);
+    void noteRtpReclaimPending(quint64 generation,
+                               const QList<QPair<quint32, quint32>> &sources);
+    void pollRtpReclaim();
+    QTimer m_rtpReclaimTimer;
+    QSet<quint32> m_pendingRtpSources;
+    quint64 m_pendingRtpGeneration = 0;
+    int m_pendingRtpTicks = 0;
+    struct PendingRtpReclaim {
+        QList<QPair<quint32, quint32>> sources;
+        GstPad *pad = nullptr;
+        unsigned long probe = 0;
+        std::atomic<int> *buffers = nullptr;
+        quint64 generation = 0;
+        qint64 resetMs = 0;
+        qint64 clearMs = 0;
+        bool counterReset = false;
+    };
+    QList<PendingRtpReclaim> m_pendingReclaims;
     bool captionTapActive() const;
     void attachCaptionTap(GstElement *bin, const QString &trackKey);
     void detachCaptionTap(GstElement *bin, const QString &trackKey);

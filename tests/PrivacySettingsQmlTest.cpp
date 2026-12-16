@@ -573,6 +573,10 @@ private slots:
         const QString trustBefore = controller.sessionTrustState();
         QVERIFY(controller.verificationActive());
         controller.cancelVerification();
+        QCOMPARE(controller.verificationState(), QStringLiteral("cancelled"));
+        QCOMPARE(controller.verificationCancelReason(),
+                 QStringLiteral("cancelled_local"));
+        controller.cancelVerification();
         QVERIFY(!controller.verificationActive());
         QVERIFY(controller.verificationState().isEmpty());
         QCOMPARE(controller.sessionTrustState(), trustBefore);

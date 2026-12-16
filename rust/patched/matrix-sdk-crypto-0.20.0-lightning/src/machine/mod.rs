@@ -2007,7 +2007,9 @@ impl OlmMachine {
             error!(error = ?e, "Error marking a tracked user as changed");
         }
 
+        let mut saw_to_device_event = false;
         for raw_event in sync_changes.to_device_events {
+            saw_to_device_event = true;
             let processed_event = Box::pin(self.receive_to_device_event(
                 transaction,
                 &mut changes,
@@ -2028,7 +2030,9 @@ impl OlmMachine {
             .await?;
 
         changes.sessions.extend(changed_sessions);
-        changes.next_batch_token = sync_changes.next_batch_token;
+        if saw_to_device_event {
+            changes.next_batch_token = sync_changes.next_batch_token;
+        }
 
         Ok((events, changes))
     }

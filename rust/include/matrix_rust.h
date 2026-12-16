@@ -108,12 +108,19 @@ char *mx_rust_set_session_file(void *client, const char *session_file_path);
 
 /* device_id "" asks the server for a new device; otherwise the sign-in
  * resumes that device, whose store this client must already hold (used only
- * after the SDK reported a soft logout for it). */
+ * after the SDK reported a soft logout for it). A 429 makes it emit
+ * {"type":"login_rate_limited","retry_after_ms":N}, wait, and retry (3
+ * attempts total); the OAuth token exchange emits oauth_rate_limited the
+ * same way. */
 char *mx_rust_login(void *client,
                     const char *homeserver,
                     const char *user,
                     const char *password,
                     const char *device_id);
+/* Cancels the in-flight password sign-in on this handle, including a
+ * rate-limit wait between retries. The sign-in then ends with login_failed
+ * (reason "cancelled"). "" on success; "error: ..." otherwise. */
+char *mx_rust_cancel_login(void *client);
 char *mx_rust_restore_from_file(void *client,
                                 const char *homeserver,
                                 const char *expected_user_id);
@@ -154,11 +161,14 @@ char *mx_rust_oauth_discover(void *client, const char *homeserver);
 /* Enqueues `oauth_url` (open it in the system browser) or `oauth_failed`.
  * redirect_uri must be a loopback address; anything else is refused.
  * prompt_create non-zero asks the server's page to create an account
- * (prompt=create); only offered when discovery reported oauth_can_create. */
+ * (prompt=create); only offered when discovery reported oauth_can_create.
+ * device_id "" asks the server for a new device; otherwise the sign-in
+ * resumes that device, whose store the caller must already hold. */
 char *mx_rust_oauth_begin(void *client,
                           const char *homeserver,
                           const char *redirect_uri,
-                          int prompt_create);
+                          int prompt_create,
+                          const char *device_id);
 /* `callback` is the full redirect URI the loopback listener received. It
  * carries the authorization code — never log it. Enqueues `oauth_ok` (with
  * the canonical user/device and the session material) or `oauth_failed`. */
@@ -167,14 +177,17 @@ char *mx_rust_oauth_finish(void *client, const char *callback);
  * or replayed callback cannot complete the sign-in. */
 char *mx_rust_oauth_abort(void *client);
 /* Phase B. client_id is the dynamic-registration id from oauth_ok; both
- * tokens are CREDENTIALS. refresh_token may be "". */
+ * tokens are CREDENTIALS. refresh_token may be "". adopted_check non-zero
+ * (an adopted OAuth sign-in) refreshes first and enqueues one whoami_probe
+ * event, with the fresh token's answer, before login_ok. */
 char *mx_rust_oauth_restore(void *client,
                             const char *homeserver,
                             const char *user_id,
                             const char *device_id,
                             const char *client_id,
                             const char *access_token,
-                            const char *refresh_token);
+                            const char *refresh_token,
+                            int adopted_check);
 /* Revokes the tokens at the authorization server. Store deletion stays in
  * C++, which is the only layer that knows which store belongs to whom. */
 char *mx_rust_oauth_logout(void *client);
@@ -224,8 +237,11 @@ char *mx_rust_sso_begin(void *client,
                         const char *idp_id);
 /* Exchanges the loginToken for a session. THE TOKEN IS A CREDENTIAL: it is
  * never logged, never echoed into an error, and never returned. Enqueues
- * sso_ok (user_id, device_id, access_token, refresh_token) or sso_failed. */
-char *mx_rust_sso_finish(void *client, const char *login_token);
+ * sso_ok (user_id, device_id, access_token, refresh_token) or sso_failed.
+ * device_id "" asks the server for a new device; otherwise the sign-in
+ * resumes that device, whose store the caller must already hold. */
+char *mx_rust_sso_finish(void *client, const char *login_token,
+                         const char *device_id);
 /* Cancellation/timeout: releases the bootstrap client so a late callback
  * cannot complete an abandoned sign-in. */
 char *mx_rust_sso_abort(void *client);
@@ -1589,6 +1605,7 @@ char *mx_rust_trust_policy(void *client);
  * send queue regardless. Process-wide and read on every fetch. Takes no
  * client handle. */
 char *mx_rust_set_keep_media(int enabled);
+char *mx_rust_set_event_cache_retention_days(int days);
 /* The media store's key for this handle, right after mx_rust_create and
  * before any sign-in or restore. `key_len` 32: the account's key from the OS
  * keyring, and the SDK media store is opened encrypted with it
@@ -2346,6 +2363,15 @@ char *mx_rust_set_room_pinned(void *client,
                               const char *event_id,
                               unsigned char pin,
                               unsigned long long op_id);
+/* Room poll list for the room-info Polls tab: stable and unstable poll
+ * starts from the event cache plus a bounded backward /messages scan
+ * covering the last `window_days` days (never the live timeline), each
+ * tallied from its reference relations. Result: room_polls
+ * { op_id, room_id, ok, window_days, has_more, entries[] }. */
+char *mx_rust_room_polls(void *client,
+                         const char *room_id,
+                         unsigned int window_days,
+                         unsigned long long op_id);
 /* v0.7.x room discovery / join / knock. One op-id per call; results arrive
  * as room_target_resolved / public_rooms_result / room_join_result /
  * room_knock_result / knock_cancel_result / space_children_result events,
