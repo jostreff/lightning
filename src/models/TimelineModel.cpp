@@ -13,7 +13,7 @@
 #include <QCoreApplication>
 #include <QColor>
 #include <QCryptographicHash>
-#include <QQuickWindow>
+#include <QWindow>
 #include <QRegularExpression>
 #include <QSet>
 #include <QTimer>
@@ -798,7 +798,7 @@ void TimelineModel::setDeferReloads(bool on)
         applyPendingReload();
 }
 
-void TimelineModel::setReloadWindow(QQuickWindow *window)
+void TimelineModel::setReloadWindow(QWindow *window)
 {
     m_reloadWindow = window;
 }
@@ -809,10 +809,10 @@ void TimelineModel::schedulePendingReload(quint64 serial)
         if (m_pendingReloadSerial == serial)
             applyPendingReload();
     };
-    if (QQuickWindow *window = m_reloadWindow) {
+    if (QWindow *window = m_reloadWindow) {
         if (window->isVisible()) {
             QObject::disconnect(m_reloadFrameConnection);
-            m_reloadFrameConnection = connect(window, &QQuickWindow::frameSwapped,
+            m_reloadFrameConnection = connect(window, SIGNAL(frameSwapped()),
                                               this, apply);
             QTimer::singleShot(250, this, apply);
             return;
