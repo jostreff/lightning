@@ -16044,6 +16044,16 @@ pub unsafe extern "C" fn mx_rust_bg_promote(ptr: *mut c_void) -> *mut c_char {
                 )
             })
             .collect();
+        let snapshot_generation = {
+            let _queue = bridge.events.lock();
+            let captured =
+                bridge.adopted_reset_generation.fetch_add(1, Ordering::SeqCst) + 1;
+            register_adopted_snapshot(
+                &bridge.events,
+                &bridge.adopted_reset_generation,
+            );
+            captured
+        };
         bridge.identities.clear(&bridge.events);
         {
             let mut jobs = bridge.index_jobs.lock()
@@ -16086,9 +16096,6 @@ pub unsafe extern "C" fn mx_rust_bg_promote(ptr: *mut c_void) -> *mut c_char {
         }));
         // The adopted handle already knows its rooms; publish them now so the
         // foreground need not wait for a fresh sync to open one.
-        let snapshot_generation =
-            bridge.adopted_reset_generation.load(Ordering::SeqCst);
-        register_adopted_snapshot(&bridge.events, &bridge.adopted_reset_generation);
         if !snapshot_rooms.is_empty() {
             let events = Arc::clone(&bridge.events);
             let resets = Arc::clone(&bridge.adopted_reset_generation);
