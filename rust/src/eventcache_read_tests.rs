@@ -1,7 +1,9 @@
 use super::*;
 use crate::ectrace::{Counted, Snapshot, Stats};
 use crate::pagewalk::{walk_backwards, PageTrace, WalkBudget};
-use matrix_sdk::ruma::{api::client::sync::sync_events::msc4186 as v5, room_id, serde::Raw};
+use matrix_sdk::ruma::{
+    api::client::sync::sync_events::msc4186 as v5, event_id, room_id, serde::Raw,
+};
 use matrix_sdk::test_utils::mocks::{MatrixMockServer, RoomMessagesResponseTemplate};
 use matrix_sdk_base::RequestedRequiredStates;
 use matrix_sdk_ui::timeline::{Timeline, TimelineBuilder, TimelineFocus};
@@ -690,4 +692,235 @@ fn the_pagination_trace_is_opt_in() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+}
+
+#[test]
+fn sending_one_message_touches_the_event_cache_store_few_times() {
+    use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let dir = scratch("send-ops");
+    let stats = Arc::new(Stats::default());
+    let (_server, client) = runtime.block_on(async {
+        let server = MatrixMockServer::new().await;
+        let client = counted_client(&server, &dir, Arc::clone(&stats)).await;
+        sync_history(&client).await;
+        server.mock_room_send().ok(event_id!("$sent0")).mount().await;
+        (server, client)
+    });
+    let timeline = runtime.block_on(live_timeline(&client));
+    let (_items, _stream) = runtime.block_on(timeline.subscribe());
+    fn dir_bytes(path: &std::path::Path) -> u64 {
+        let Ok(entries) = std::fs::read_dir(path) else { return 0 };
+        entries
+            .flatten()
+            .map(|entry| {
+                let path = entry.path();
+                if path.is_dir() {
+                    dir_bytes(&path)
+                } else {
+                    entry.metadata().map(|meta| meta.len()).unwrap_or(0)
+                }
+            })
+            .sum()
+    }
+    let (before, dir_before) = runtime.block_on(async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        (stats.snapshot(), dir_bytes(&dir))
+    });
+    runtime.block_on(async {
+        timeline
+            .send(RoomMessageEventContent::text_plain("hello").into())
+            .await
+            .expect("the send is queued");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let echoed = timeline
+                .items()
+                .await
+                .iter()
+                .any(|item| item.as_event().is_some_and(|event| event.is_local_echo()));
+            if echoed {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the local echo never appeared");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // The server's copy arrives by sync and replaces the local echo.
+        let own = client.user_id().expect("logged in").to_string();
+        let mut response = v5::Response::new("2".to_owned());
+        let mut room = v5::response::Room::default();
+        room.timeline = vec![Raw::from_json_string(
+            json!({"type": "m.room.message", "event_id": "$sent0", "sender": own,
+                "origin_server_ts": 9_000_000u64,
+                "content": {"msgtype": "m.text", "body": "hello"}})
+            .to_string(),
+        )
+        .unwrap()];
+        response.rooms.insert(room_id!("!reads:localhost").to_owned(), room);
+        client
+            .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+            .await
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let replaced = timeline.items().await.iter().any(|item| {
+                item.as_event().is_some_and(|event| {
+                    !event.is_local_echo()
+                        && event.event_id().map(|id| id.as_str()) == Some("$sent0")
+                })
+            });
+            if replaced {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the sync echo never replaced the local echo");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    });
+    let delta = stats.snapshot().since(&before);
+    let dir_growth = dir_bytes(&dir).saturating_sub(dir_before);
+    let _ = std::fs::remove_dir_all(&dir);
+    let writes = delta.calls(crate::ectrace::Op::Updates)
+        + delta.calls(crate::ectrace::Op::SaveEvent)
+        + delta.calls(crate::ectrace::Op::Lock);
+    let read_rows: u64 = [
+        crate::ectrace::Op::FindEvent,
+        crate::ectrace::Op::FindRelations,
+        crate::ectrace::Op::RoomEvents,
+        crate::ectrace::Op::LastChunk,
+        crate::ectrace::Op::PreviousChunk,
+        crate::ectrace::Op::AllChunks,
+        crate::ectrace::Op::ChunksMetadata,
+        crate::ectrace::Op::Duplicates,
+    ]
+    .iter()
+    .map(|op| delta.rows(*op))
+    .sum();
+    assert!(writes <= 8, "one send wrote the event cache {writes} times: {}", delta.summary());
+    assert!(
+        read_rows <= 50,
+        "one send read {read_rows} event cache rows: {}",
+        delta.summary()
+    );
+    let update_rows = delta.rows(crate::ectrace::Op::Updates);
+    assert!(
+        update_rows <= 10,
+        "one send pushed {update_rows} chunk updates: {}",
+        delta.summary()
+    );
+    let other_calls = delta.calls(crate::ectrace::Op::Other);
+    assert!(
+        other_calls <= 10,
+        "one send made {other_calls} other event cache calls: {}",
+        delta.summary()
+    );
+    assert!(
+        dir_growth <= 1_000_000,
+        "one send grew this test's store dir by {dir_growth} bytes"
+    );
+}
+
+async fn sync_window(
+    client: &Client,
+    events: Vec<serde_json::Value>,
+    pos: &str,
+    limited: bool,
+    prev_batch: Option<&str>,
+) {
+    let mut response = v5::Response::new(pos.to_owned());
+    let mut entry = v5::response::Room::default();
+    entry.timeline = events
+        .into_iter()
+        .map(|v| Raw::from_json_string(v.to_string()).unwrap())
+        .collect();
+    entry.limited = limited;
+    entry.prev_batch = prev_batch.map(str::to_owned);
+    response.rooms.insert(room_id!("!reads:localhost").to_owned(), entry);
+    client
+        .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+        .await
+        .unwrap();
+}
+
+// The cache holds $m1/$m2, then a non-limited response lands $m4 over the
+// undelivered $m3, so the SDK drops that response's prev_batch and leaves a
+// hole with no gap to paginate from. Opening the room must heal it.
+#[test]
+fn a_message_skipped_by_a_nonlimited_sync_is_healed_when_the_room_opens() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let dir = scratch("hole");
+    let stats = Arc::new(Stats::default());
+    let alice = "@alice:localhost";
+    let (_server, client) = runtime.block_on(async {
+        let server = MatrixMockServer::new().await;
+        let client = counted_client(&server, &dir, Arc::clone(&stats)).await;
+        sync_window(
+            &client,
+            vec![message("$m1", alice, 1_000), message("$m2", alice, 2_000)],
+            "s1",
+            false,
+            Some("p0"),
+        )
+        .await;
+        sync_window(&client, vec![message("$m4", alice, 4_000)], "s2", false, Some("p2"))
+            .await;
+        let room = client.get_room(room_id!("!reads:localhost")).unwrap();
+        let (cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while cache.find_event(&EventId::parse("$m4").unwrap()).await.unwrap().is_none() {
+            assert!(Instant::now() < deadline, "$m4 never reached the cache");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            cache.find_event(&EventId::parse("$m3").unwrap()).await.unwrap().is_none(),
+            "the hole must start empty"
+        );
+        server
+            .mock_room_messages()
+            .ok(messages_page(
+                vec![
+                    message("$m4", alice, 4_000),
+                    message("$m3", alice, 3_000),
+                    message("$m2", alice, 2_000),
+                    message("$m1", alice, 1_000),
+                ],
+                None,
+            ))
+            .mount()
+            .await;
+        (server, client)
+    });
+    let events: EventQueue = Arc::new(Mutex::new(VecDeque::new()));
+    let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+    registry.open_room(&runtime, client, ROOM.to_owned());
+    let healed = runtime.block_on(async {
+        wait_for(&events, "timeline_reset").await;
+        let timeline = {
+            let views = registry.views.lock().unwrap();
+            views
+                .get(ROOM)
+                .and_then(|view| view.timeline.clone())
+                .expect("the open timeline")
+        };
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let ids: Vec<String> = timeline
+                .items()
+                .await
+                .iter()
+                .filter_map(|item| item.as_event()?.event_id().map(|id| id.to_string()))
+                .collect();
+            if ids.iter().any(|id| id == "$m3") {
+                return ids;
+            }
+            assert!(Instant::now() < deadline, "the skipped message never appeared: {ids:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        healed.contains(&"$m1".to_owned()) && healed.contains(&"$m4".to_owned()),
+        "the healed window lost its edges: {healed:?}"
+    );
 }

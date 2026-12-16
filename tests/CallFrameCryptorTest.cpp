@@ -11,6 +11,25 @@ QByteArray rawKey(char fill = 'k')
 {
     return QByteArray(32, fill);
 }
+
+QByteArray vp8BlankKeyFrame()
+{
+    return QByteArray::fromHex(
+        "1002009d012a080008000047088585888584880202000c0d6000feffab5080");
+}
+
+QByteArray h264BlankFrame(const QByteArray &trailer, bool withTrailerNal)
+{
+    const QByteArray startCode("\x00\x00\x00\x01", 4);
+    QByteArray frame = startCode
+        + QByteArray::fromHex(
+              "6742c01f0fd91f888884000003000400000300c83c60c920")
+        + startCode + QByteArray::fromHex("6887cb83cb20") + startCode
+        + QByteArray::fromHex("6588840af2628000a7be");
+    if (withTrailerNal)
+        frame += startCode + trailer.mid(2);
+    return frame;
+}
 }
 
 class CallFrameCryptorTest : public QObject
@@ -715,6 +734,83 @@ private Q_SLOTS:
                     .isEmpty());
         QCOMPARE(why.reason, CallFrameCryptor::DecryptFailure::BadIvLength);
         QCOMPARE(why.keyIndex, 82);
+    }
+
+    void vp8BlankFramesAreRecognisedByExactShape()
+    {
+        const QByteArray trailer(
+            "k3P9dQ2mZ7xW4vB8nT1cY6hJ0fL5sG2aE9rU3oKqXiR");
+        const QByteArray blank = vp8BlankKeyFrame() + trailer;
+        QVERIFY2(CallFrameCryptor::isVp8ServerBlankFrame(
+                     blank.constData(), blank.size(), trailer),
+                 "the SFU's VP8 blank keyframe was not recognised");
+        QVERIFY(!CallFrameCryptor::isVp8ServerBlankFrame(
+            vp8BlankKeyFrame().constData(), vp8BlankKeyFrame().size(),
+            trailer));
+        QVERIFY(!CallFrameCryptor::isVp8ServerBlankFrame(
+            blank.constData(), blank.size(), QByteArray()));
+        QByteArray other = trailer;
+        other[5] = other[5] == 'a' ? 'b' : 'a';
+        QVERIFY(!CallFrameCryptor::isVp8ServerBlankFrame(
+            blank.constData(), blank.size(), other));
+        QByteArray mutated = blank;
+        mutated[10] = char(mutated[10] ^ 0x01);
+        QVERIFY(!CallFrameCryptor::isVp8ServerBlankFrame(
+            mutated.constData(), mutated.size(), trailer));
+        QVERIFY(!CallFrameCryptor::isVp8ServerBlankFrame(
+            (blank + 'x').constData(), blank.size() + 1, trailer));
+        QVERIFY(!CallFrameCryptor::isVp8ServerBlankFrame(
+            nullptr, blank.size(), trailer));
+    }
+
+    void h264BlankFramesAreRecognisedInDepayloadedForm()
+    {
+        const QByteArray trailer(
+            "k3P9dQ2mZ7xW4vB8nT1cY6hJ0fL5sG2aE9rU3oKqXiR");
+        const QByteArray depayloaded = h264BlankFrame(trailer, true);
+        const QByteArray bare = h264BlankFrame(trailer, false);
+        QVERIFY2(CallFrameCryptor::isH264ServerBlankFrame(
+                     depayloaded.constData(), depayloaded.size(), trailer),
+                 "the depayloaded H.264 blank frame was not recognised");
+        QVERIFY2(CallFrameCryptor::isH264ServerBlankFrame(
+                     bare.constData(), bare.size(), trailer),
+                 "the bare H.264 blank frame was not recognised");
+        QVERIFY(!CallFrameCryptor::isH264ServerBlankFrame(
+            depayloaded.constData(), depayloaded.size(), QByteArray()));
+        QVERIFY(!CallFrameCryptor::isH264ServerBlankFrame(
+            bare.constData(), bare.size(), QByteArray()));
+        QByteArray other = trailer;
+        other[5] = other[5] == 'a' ? 'b' : 'a';
+        QVERIFY(!CallFrameCryptor::isH264ServerBlankFrame(
+            depayloaded.constData(), depayloaded.size(), other));
+        QByteArray mutatedTail = depayloaded;
+        mutatedTail[mutatedTail.size() - 1] =
+            mutatedTail.back() == 'A' ? 'B' : 'A';
+        QVERIFY2(!CallFrameCryptor::isH264ServerBlankFrame(
+                     mutatedTail.constData(), mutatedTail.size(), trailer),
+                 "a forged trailer tail was accepted as a blank frame");
+        QByteArray mutatedSps = depayloaded;
+        mutatedSps[6] = char(mutatedSps[6] ^ 0x01);
+        QVERIFY(!CallFrameCryptor::isH264ServerBlankFrame(
+            mutatedSps.constData(), mutatedSps.size(), trailer));
+        QByteArray noStartCode = depayloaded;
+        noStartCode.remove(0, 1);
+        QVERIFY(!CallFrameCryptor::isH264ServerBlankFrame(
+            noStartCode.constData(), noStartCode.size(), trailer));
+        QVERIFY(!CallFrameCryptor::isH264ServerBlankFrame(
+            (depayloaded + 'x').constData(), depayloaded.size() + 1,
+            trailer));
+        QVERIFY(!CallFrameCryptor::isH264ServerBlankFrame(
+            nullptr, depayloaded.size(), trailer));
+
+        CallFrameCryptor keyed;
+        QVERIFY(keyed.setKey(0, rawKey()));
+        CallFrameCryptor::DecryptDiagnosis why;
+        QVERIFY(keyed.decryptFrame(depayloaded,
+                                   CallFrameCryptor::FrameKind::VideoH264,
+                                   &why)
+                    .isEmpty());
+        QCOMPARE(why.reason, CallFrameCryptor::DecryptFailure::BadIvLength);
     }
 
     void aRealFrameWhoseTailIsAsciiIsNotMisclassified()

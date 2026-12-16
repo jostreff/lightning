@@ -312,6 +312,68 @@ bool CallFrameCryptor::startsWithOpusSilenceFrame(const char *wire,
     return true;
 }
 
+bool CallFrameCryptor::isVp8ServerBlankFrame(const char *wire, qsizetype size,
+                                             const QByteArray &trailer)
+{
+    // livekit-server `VP8KeyFrame8x8` (pkg/sfu/downtrack.go).
+    static constexpr unsigned char kBlankKeyFrame[] = {
+        0x10, 0x02, 0x00, 0x9d, 0x01, 0x2a, 0x08, 0x00,
+        0x08, 0x00, 0x00, 0x47, 0x08, 0x85, 0x85, 0x88,
+        0x85, 0x84, 0x88, 0x02, 0x02, 0x00, 0x0c, 0x0d,
+        0x60, 0x00, 0xfe, 0xff, 0xab, 0x50, 0x80,
+    };
+    if (!wire || !isUsableServerTrailer(trailer)
+        || size != static_cast<qsizetype>(sizeof(kBlankKeyFrame))
+            + trailer.size())
+        return false;
+    return std::memcmp(wire, kBlankKeyFrame, sizeof(kBlankKeyFrame)) == 0
+        && std::memcmp(wire + sizeof(kBlankKeyFrame), trailer.constData(),
+                       static_cast<size_t>(trailer.size()))
+            == 0;
+}
+
+bool CallFrameCryptor::isH264ServerBlankFrame(const char *wire, qsizetype size,
+                                              const QByteArray &trailer)
+{
+    // LiveKit 2x2 SPS/PPS/IDR (downtrack.go); rtph264depay clamps the STAP-A trailer into a pseudo-NAL.
+    static constexpr unsigned char kStartCode[] = {0, 0, 0, 1};
+    static constexpr unsigned char kSps[] = {
+        0x67, 0x42, 0xc0, 0x1f, 0x0f, 0xd9, 0x1f, 0x88,
+        0x88, 0x84, 0x00, 0x00, 0x03, 0x00, 0x04, 0x00,
+        0x00, 0x03, 0x00, 0xc8, 0x3c, 0x60, 0xc9, 0x20,
+    };
+    static constexpr unsigned char kPps[] = {
+        0x68, 0x87, 0xcb, 0x83, 0xcb, 0x20,
+    };
+    static constexpr unsigned char kIdr[] = {
+        0x65, 0x88, 0x84, 0x0a, 0xf2, 0x62, 0x80, 0x00, 0xa7, 0xbe,
+    };
+    if (!wire || !isUsableServerTrailer(trailer))
+        return false;
+    const qsizetype prefix = static_cast<qsizetype>(
+        sizeof(kStartCode) + sizeof(kSps) + sizeof(kStartCode)
+        + sizeof(kPps) + sizeof(kStartCode) + sizeof(kIdr));
+    if (size != prefix
+        && size != prefix + static_cast<qsizetype>(sizeof(kStartCode))
+            + trailer.size() - 2)
+        return false;
+    qsizetype at = 0;
+    const auto take = [&](const unsigned char *bytes, size_t count) {
+        const bool ok = std::memcmp(wire + at, bytes, count) == 0;
+        at += static_cast<qsizetype>(count);
+        return ok;
+    };
+    if (!take(kStartCode, sizeof(kStartCode)) || !take(kSps, sizeof(kSps))
+        || !take(kStartCode, sizeof(kStartCode)) || !take(kPps, sizeof(kPps))
+        || !take(kStartCode, sizeof(kStartCode)) || !take(kIdr, sizeof(kIdr)))
+        return false;
+    return size == prefix
+        || (take(kStartCode, sizeof(kStartCode))
+            && std::memcmp(wire + at, trailer.constData() + 2,
+                           static_cast<size_t>(trailer.size()) - 2)
+                == 0);
+}
+
 QByteArray CallFrameCryptor::deriveKey(const QByteArray &rawKey)
 {
     if (rawKey.isEmpty())

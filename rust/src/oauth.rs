@@ -200,11 +200,60 @@ pub(crate) fn http_failure_reason(err: &matrix_sdk::HttpError) -> String {
     }
 }
 
+fn oauth_finish_failure(
+    err: &matrix_sdk::Error,
+    exhausted: bool,
+    route_kind: Option<String>,
+) -> (String, &'static str) {
+    const GENERIC: &str = "The sign-in could not be completed. \
+                           The authorization may have been denied, \
+                           cancelled, or it expired. Please try again.";
+    if let Some(kind) = route_kind {
+        return (kind, GENERIC);
+    }
+    if exhausted {
+        return (
+            "http_429_rate_limited".to_owned(),
+            "The server is still limiting sign-ins. \
+             Wait a moment, then try signing in again.",
+        );
+    }
+    (sdk_failure_reason(err), GENERIC)
+}
+
 pub(crate) fn sdk_failure_reason(err: &matrix_sdk::Error) -> String {
     match err {
         matrix_sdk::Error::OAuth(err) => oauth_failure_reason(err),
         matrix_sdk::Error::Http(err) => http_failure_reason(err),
         _ => "other".to_owned(),
+    }
+}
+
+// Outer `None`: not a rate limit. Inner `None`: a 429 with no server hint.
+pub(crate) fn http_rate_limit_retry_after_ms(err: &matrix_sdk::HttpError) -> Option<Option<u64>> {
+    if let Some(api) = err.as_client_api_error() {
+        if api.status_code.as_u16() == 429 {
+            use matrix_sdk::ruma::api::error::{ErrorKind, LimitExceededErrorData};
+            let hint = match api.error_kind() {
+                Some(ErrorKind::LimitExceeded(LimitExceededErrorData { retry_after, .. })) => {
+                    retry_after.as_ref().and_then(crate::presence::retry_after_to_ms)
+                }
+                _ => None,
+            };
+            return Some(hint);
+        }
+        return None;
+    }
+    match err {
+        matrix_sdk::HttpError::Cached(inner) => http_rate_limit_retry_after_ms(inner),
+        _ => None,
+    }
+}
+
+pub(crate) fn sdk_rate_limit_retry_after_ms(err: &matrix_sdk::Error) -> Option<Option<u64>> {
+    match err {
+        matrix_sdk::Error::Http(inner) => http_rate_limit_retry_after_ms(inner),
+        _ => None,
     }
 }
 
@@ -626,6 +675,7 @@ pub unsafe extern "C" fn mx_rust_oauth_finish(
             .map_err(|_| "malformed OAuth callback".to_owned())?;
 
         let client_slot = Arc::clone(&bridge.client);
+        let finish_slot = Arc::clone(&bridge.oauth_finish_client);
         let state_slot = Arc::clone(&bridge.oauth_state);
         let events = Arc::clone(&bridge.events);
         let shared_runtime = Arc::clone(&bridge.runtime);
@@ -649,10 +699,43 @@ pub unsafe extern "C" fn mx_rust_oauth_finish(
                     }
                 };
 
-                if let Err(err) = client.oauth().finish_login(callback_url.into()).await {
-                    let reason = crate::route::failure_kind(&route_of, &err.to_string())
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| sdk_failure_reason(&err));
+                if let Ok(mut guard) = finish_slot.lock() {
+                    *guard = Some(client.clone());
+                }
+                let oauth = client.oauth();
+                let exhausted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                {
+                    let seen = Arc::clone(&exhausted);
+                    let listener_events = Arc::clone(&events);
+                    oauth.set_rate_limit_listener(Arc::new(move |notice| {
+                        use matrix_sdk::authentication::oauth::RateLimitNotice;
+                        match notice {
+                            RateLimitNotice::Waiting(wait_ms) => {
+                                enqueue(
+                                    &listener_events,
+                                    json!({
+                                        "type": "oauth_rate_limited",
+                                        "retry_after_ms": wait_ms,
+                                    }),
+                                );
+                            }
+                            RateLimitNotice::Exhausted => {
+                                seen.store(true, std::sync::atomic::Ordering::SeqCst);
+                            }
+                        }
+                    }));
+                }
+                if let Err(err) = oauth.finish_login(callback_url.into()).await {
+                    let route_kind = crate::route::failure_kind(&route_of, &err.to_string())
+                        .map(str::to_owned);
+                    let (reason, message) = oauth_finish_failure(
+                        &err,
+                        exhausted.load(std::sync::atomic::Ordering::SeqCst),
+                        route_kind,
+                    );
+                    if let Ok(mut guard) = finish_slot.lock() {
+                        *guard = None;
+                    }
                     drop(client);
                     if let Ok(mut guard) = state_slot.lock() {
                         *guard = None;
@@ -663,12 +746,13 @@ pub unsafe extern "C" fn mx_rust_oauth_finish(
                             "type": "oauth_failed",
                             "stage": "finish",
                             "reason": reason,
-                            "message": "The sign-in could not be completed. \
-                                        The authorization may have been denied, \
-                                        cancelled, or it expired. Please try again.",
+                            "message": message,
                         }),
                     );
                     return;
+                }
+                if let Ok(mut guard) = finish_slot.lock() {
+                    *guard = None;
                 }
 
                 let session = match client.oauth().full_session() {
@@ -719,16 +803,23 @@ pub unsafe extern "C" fn mx_rust_oauth_abort(ptr: *mut c_void) -> *mut c_char {
         let bridge = unsafe { bridge(ptr)? };
 
         let client_slot = Arc::clone(&bridge.client);
+        let finish_slot = Arc::clone(&bridge.oauth_finish_client);
         let state_slot = Arc::clone(&bridge.oauth_state);
         let events = Arc::clone(&bridge.events);
         let shared_runtime = Arc::clone(&bridge.runtime);
         crate::spawn_session_thread(None, move || {
             let runtime_events = Arc::clone(&events);
             run_async_on(shared_runtime, runtime_events, "oauth_abort", async move {
+                let finishing = finish_slot.lock().ok().and_then(|g| g.clone());
+                if let Some(client) = finishing.as_ref() {
+                    client.oauth().cancel_rate_limit_retry();
+                }
                 let client = client_slot.lock().ok().and_then(|mut g| g.take());
                 let state = state_slot.lock().ok().and_then(|mut g| g.take());
                 if let (Some(client), Some(state)) = (client.as_ref(), state.as_ref()) {
-                    client.oauth().abort_login(state).await;
+                    let oauth = client.oauth();
+                    oauth.cancel_rate_limit_retry();
+                    oauth.abort_login(state).await;
                 }
                 drop(client);
             });
@@ -1148,6 +1239,10 @@ pub unsafe extern "C" fn mx_rust_oauth_logout(ptr: *mut c_void) -> *mut c_char {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use serde_json::Value;
+
     use super::*;
 
     fn metadata_json(redirect: &str) -> serde_json::Value {
@@ -1375,6 +1470,51 @@ mod tests {
     }
 
     #[test]
+    fn a_429_carries_the_servers_retry_after_hint() {
+        use std::time::Duration;
+        use matrix_sdk::ruma::api::error::{
+            Error as ApiError, ErrorBody, ErrorKind, FromHttpResponseError,
+            LimitExceededErrorData, RetryAfter, StandardErrorBody,
+        };
+        fn limited(ms: Option<u64>) -> matrix_sdk::Error {
+            let mut data = LimitExceededErrorData::new();
+            data.retry_after = ms.map(|v| RetryAfter::Delay(Duration::from_millis(v)));
+            let api = ApiError::new(
+                matrix_sdk::reqwest::StatusCode::from_u16(429).unwrap(),
+                ErrorBody::Standard(StandardErrorBody::new(
+                    ErrorKind::LimitExceeded(data),
+                    "limited".to_owned(),
+                )),
+            );
+            matrix_sdk::HttpError::from(FromHttpResponseError::Server(
+                matrix_sdk::RumaApiError::MatrixError(api),
+            ))
+            .into()
+        }
+        assert_eq!(sdk_rate_limit_retry_after_ms(&limited(Some(2500))), Some(Some(2500)));
+        assert_eq!(sdk_rate_limit_retry_after_ms(&limited(None)), Some(None));
+        let err = limited(None);
+        let matrix_sdk::Error::Http(http_err) = &err else { panic!("http error") };
+        assert_eq!(http_failure_reason(http_err), "http_429_M_LIMIT_EXCEEDED");
+    }
+
+    #[test]
+    fn a_finish_failure_names_the_exhausted_429_only_when_the_last_answer_was_one() {
+        use matrix_sdk::authentication::oauth::error::BasicErrorResponseType;
+        let refused = token_refusal(BasicErrorResponseType::InvalidGrant, "used already");
+        let err = matrix_sdk::Error::OAuth(Box::new(refused));
+        let (reason, message) = oauth_finish_failure(&err, false, None);
+        assert_eq!(reason, "token_invalid_grant");
+        assert!(message.contains("could not be completed"), "{message}");
+        let (reason, message) = oauth_finish_failure(&err, true, None);
+        assert_eq!(reason, "http_429_rate_limited");
+        assert!(message.contains("still limiting"), "{message}");
+        let (reason, _) =
+            oauth_finish_failure(&err, true, Some("proxy_unreachable".to_owned()));
+        assert_eq!(reason, "proxy_unreachable");
+    }
+
+    #[test]
     fn a_state_mismatch_is_named_as_one() {
         use matrix_sdk::authentication::oauth::error::OAuthAuthorizationCodeError;
         let err = OAuthError::AuthorizationCode(OAuthAuthorizationCodeError::InvalidState);
@@ -1458,6 +1598,267 @@ mod tests {
             "discovery_not_supported"
         );
         assert_eq!(oauth_failure_reason(&OAuthError::NotRegistered), "not_registered");
+    }
+
+    fn fake_oauth_server(
+        retry_once: bool,
+    ) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{Read, Write};
+
+        fn read_request(stream: &mut std::net::TcpStream) -> Option<String> {
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let header_end = loop {
+                let n = stream.read(&mut chunk).ok()?;
+                if n == 0 {
+                    return None;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+                if buf.len() > 65536 {
+                    return None;
+                }
+            };
+            let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+            let need = head
+                .lines()
+                .find_map(|l| {
+                    l.to_ascii_lowercase()
+                        .strip_prefix("content-length:")
+                        .map(|v| v.trim().to_owned())
+                })
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(0);
+            while buf.len() < header_end + need {
+                let n = stream.read(&mut chunk).ok()?;
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+            }
+            Some(head.lines().next().unwrap_or("").to_owned())
+        }
+
+        fn respond(stream: &mut std::net::TcpStream, status: &str, extra: &str, body: &str) {
+            let text = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(text.as_bytes());
+        }
+
+        let posts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://{addr}");
+        {
+            let posts = Arc::clone(&posts);
+            let base = base.clone();
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { continue };
+                    let Some(line) = read_request(&mut stream) else { continue };
+                    let target = line.split_whitespace().nth(1).unwrap_or("");
+                    if target.contains("/.well-known/matrix/client") {
+                        respond(
+                            &mut stream,
+                            "200 OK",
+                            "",
+                            &format!(r#"{{"m.homeserver":{{"base_url":"{base}"}}}}"#),
+                        );
+                    } else if target.contains("/_matrix/client/versions") {
+                        respond(
+                            &mut stream,
+                            "200 OK",
+                            "",
+                            r#"{"versions":["v1.12"],"unstable_features":{}}"#,
+                        );
+                    } else if target.contains("auth_metadata") {
+                        respond(
+                            &mut stream,
+                            "200 OK",
+                            "",
+                            &format!(
+                                r#"{{"issuer":"{base}","authorization_endpoint":"{base}/oauth2/authorize","token_endpoint":"{base}/oauth2/token","response_types_supported":["code"],"response_modes_supported":["query","fragment"],"grant_types_supported":["authorization_code","refresh_token"],"revocation_endpoint":"{base}/oauth2/revoke","code_challenge_methods_supported":["S256"],"account_management_uri":"{base}/account","registration_endpoint":"{base}/oauth2/registration","prompt_values_supported":["create"]}}"#
+                            ),
+                        );
+                    } else if target.contains("/oauth2/registration") {
+                        respond(
+                            &mut stream,
+                            "200 OK",
+                            "",
+                            r#"{"client_id":"test_client_id","client_id_issued_at":1716375696}"#,
+                        );
+                    } else if target.contains("/oauth2/token") {
+                        let n = posts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        if retry_once && n > 0 {
+                            respond(
+                                &mut stream,
+                                "200 OK",
+                                "",
+                                r#"{"access_token":"test-access","expires_in":300,"refresh_token":"test-refresh","token_type":"Bearer"}"#,
+                            );
+                        } else {
+                            respond(
+                                &mut stream,
+                                "429 Too Many Requests",
+                                "Retry-After: 1\r\n",
+                                r#"{"error":"slow_down"}"#,
+                            );
+                        }
+                    } else if target.contains("/account/whoami") {
+                        respond(
+                            &mut stream,
+                            "200 OK",
+                            "",
+                            r#"{"user_id":"@alice:example.org","device_id":"TESTDEV","is_guest":false}"#,
+                        );
+                    } else {
+                        respond(
+                            &mut stream,
+                            "404 Not Found",
+                            "",
+                            r#"{"errcode":"M_NOT_FOUND","error":"nope"}"#,
+                        );
+                    }
+                }
+            });
+        }
+        (base, posts)
+    }
+
+    fn oauth_ffi_begin(
+        handle: *mut std::ffi::c_void,
+        homeserver: &str,
+    ) -> String {
+        use std::ffi::CString;
+        let hs = CString::new(homeserver).unwrap();
+        let redirect = CString::new("http://127.0.0.1:18099/callback/abc").unwrap();
+        let r = take_ffi_str(unsafe {
+            mx_rust_oauth_begin(handle, hs.as_ptr(), redirect.as_ptr(), 0)
+        });
+        assert!(r.is_empty(), "oauth begin dispatch: {r}");
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let raw = take_ffi_str(unsafe { crate::mx_rust_poll_event(handle) });
+            if !raw.trim().is_empty() {
+                if let Ok(ev) = serde_json::from_str::<Value>(&raw) {
+                    if ev["type"] == "oauth_url" {
+                        return ev["url"].as_str().unwrap_or("").to_owned();
+                    }
+                    if ev["type"] == "oauth_failed" {
+                        panic!("oauth begin failed: {ev}");
+                    }
+                }
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no oauth_url within the deadline"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn take_ffi_str(ptr: *mut std::ffi::c_char) -> String {
+        use std::ffi::CStr;
+        if ptr.is_null() {
+            return String::new();
+        }
+        let s = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
+        unsafe { crate::mx_rust_free_cstring(ptr) };
+        s
+    }
+
+    fn oauth_ffi_finish(
+        handle: *mut std::ffi::c_void,
+        auth_url: &str,
+        abort_after_limited: bool,
+    ) -> Vec<Value> {
+        use std::ffi::CString;
+        let state = Url::parse(auth_url)
+            .ok()
+            .and_then(|u| {
+                u.query_pairs()
+                    .find(|(k, _)| k == "state")
+                    .map(|(_, v)| v.into_owned())
+            })
+            .expect("authorization URL carries a state");
+        let callback = CString::new(format!(
+            "http://127.0.0.1:18099/callback/abc?code=testcode&state={state}"
+        ))
+        .unwrap();
+        let r = take_ffi_str(unsafe { mx_rust_oauth_finish(handle, callback.as_ptr()) });
+        assert!(r.is_empty(), "oauth finish dispatch: {r}");
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let mut seen = Vec::new();
+        let mut aborted = false;
+        loop {
+            let raw = take_ffi_str(unsafe { crate::mx_rust_poll_event(handle) });
+            if !raw.trim().is_empty() {
+                if let Ok(ev) = serde_json::from_str::<Value>(&raw) {
+                    let done = ev["type"] == "oauth_ok" || ev["type"] == "oauth_failed";
+                    if ev["type"] == "oauth_rate_limited" && abort_after_limited && !aborted {
+                        aborted = true;
+                        let r = take_ffi_str(unsafe { mx_rust_oauth_abort(handle) });
+                        assert!(r.is_empty(), "oauth abort dispatch: {r}");
+                    }
+                    seen.push(ev);
+                    if done {
+                        break;
+                    }
+                }
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no oauth outcome within the deadline; seen: {seen:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        seen
+    }
+
+    #[test]
+    fn oauth_finish_retries_after_a_429_then_succeeds() {
+        let (homeserver, posts) = fake_oauth_server(true);
+        let handle = mx_rust_oauth_bootstrap_create();
+        assert!(!handle.is_null(), "bootstrap handle");
+        let auth_url = oauth_ffi_begin(handle, &homeserver);
+        let seen = oauth_ffi_finish(handle, &auth_url, false);
+        unsafe { crate::mx_rust_destroy(handle) };
+        let limited: Vec<&Value> =
+            seen.iter().filter(|e| e["type"] == "oauth_rate_limited").collect();
+        assert_eq!(limited.len(), 1, "one rate-limit notice: {seen:?}");
+        assert_eq!(limited[0]["retry_after_ms"], 1000, "{seen:?}");
+        let last = seen.last().expect("outcome");
+        assert_eq!(last["type"], "oauth_ok", "{seen:?}");
+        assert_eq!(posts.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn oauth_finish_after_a_429_stops_when_aborted() {
+        let (homeserver, posts) = fake_oauth_server(false);
+        let handle = mx_rust_oauth_bootstrap_create();
+        assert!(!handle.is_null(), "bootstrap handle");
+        let auth_url = oauth_ffi_begin(handle, &homeserver);
+        let started = std::time::Instant::now();
+        let seen = oauth_ffi_finish(handle, &auth_url, true);
+        let elapsed = started.elapsed();
+        unsafe { crate::mx_rust_destroy(handle) };
+        let last = seen.last().expect("outcome");
+        assert_eq!(last["type"], "oauth_failed", "{seen:?}");
+        assert!(
+            seen.iter().any(|e| e["type"] == "oauth_rate_limited"),
+            "the wait was announced: {seen:?}"
+        );
+        assert_eq!(
+            posts.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "no second token POST after the abort"
+        );
+        assert!(elapsed < Duration::from_secs(20), "abort took {elapsed:?}");
     }
 
     #[test]
