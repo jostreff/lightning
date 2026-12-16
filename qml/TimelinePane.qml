@@ -4444,7 +4444,9 @@ Rectangle {
                             ? pane.timeline.rowForStableId(snapshot.eventId) : -1
                     if (row < 0)
                         return ids
-                    for (var distance = 1; distance < pane.timeline.count; ++distance) {
+                    // Nearest neighbours only: one Q_INVOKABLE call per loaded
+                    // row made every main-view thread open O(room size).
+                    for (var distance = 1; distance <= 32; ++distance) {
                         var older = row - distance
                         var newer = row + distance
                         var id = older >= 0 ? pane.timeline.eventIdAt(older) : ""
