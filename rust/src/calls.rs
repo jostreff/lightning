@@ -299,7 +299,7 @@ where
     )
 }
 
-fn is_fresh(origin_server_ts: matrix_sdk::ruma::MilliSecondsSinceUnixEpoch) -> bool {
+pub(crate) fn is_fresh(origin_server_ts: matrix_sdk::ruma::MilliSecondsSinceUnixEpoch) -> bool {
     let now = u64::from(matrix_sdk::ruma::MilliSecondsSinceUnixEpoch::now().get());
     now.saturating_sub(u64::from(origin_server_ts.get())) <= MAX_INVITE_LIFETIME_MS
 }
@@ -816,6 +816,58 @@ fn invite_payload(
     if let Some(sdp) =
         carried_sdp(&media_capable, &ev.content.offer.sdp)
     {
+        payload["offer_sdp"] = json!(sdp);
+    }
+    Some(payload)
+}
+
+/// `invite_payload` rebuilt from a decrypted timeline event's content.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn invite_payload_from_content(
+    content: &serde_json::Value,
+    room_id: &str,
+    event_id: &str,
+    sender: &str,
+    own: bool,
+    origin_server_ts: u64,
+    lifecycle: u64,
+    media_capable: &AtomicBool,
+) -> Option<serde_json::Value> {
+    let call_id = wire_id(content.get("call_id")?.as_str()?)?;
+    let party_id = optional_wire_id(
+        content.get("party_id").and_then(|value| value.as_str()))?;
+    let invitee = content.get("invitee").and_then(|value| value.as_str())
+        .and_then(wire_id).unwrap_or_default();
+    let sdp = content.pointer("/offer/sdp").and_then(|value| value.as_str())
+        .unwrap_or_default();
+    let mut payload = json!({
+        "type": "call_invite",
+        "lifecycle": lifecycle,
+        "room_id": room_id,
+        "event_id": event_id,
+        "sender": sender,
+        "own": own,
+        "call_id": call_id,
+        "party_id": party_id,
+        "invitee": invitee,
+        "lifetime_ms": content.get("lifetime").and_then(|value| value.as_u64())
+            .unwrap_or_default().min(MAX_INVITE_LIFETIME_MS),
+        "origin_server_ts": origin_server_ts,
+        "version": match content.get("version").and_then(|value| value.as_str()) {
+            Some("0") => "0",
+            _ => "1",
+        },
+        "offer_type": session_type_str(content.pointer("/offer/session_type")
+            .and_then(|value| value.as_str()).unwrap_or_default()),
+        "has_offer": !sdp.trim().is_empty(),
+        "has_video": sdp_offers_video(sdp),
+    });
+    if let Some(metadata) = content.get("sdp_stream_metadata") {
+        if let Ok(map) = parse_stream_metadata(&metadata.to_string()) {
+            add_stream_metadata(&mut payload, &map);
+        }
+    }
+    if let Some(sdp) = carried_sdp(media_capable, sdp) {
         payload["offer_sdp"] = json!(sdp);
     }
     Some(payload)
@@ -1497,6 +1549,85 @@ mod tests {
         assert!(require_sdp("").is_err());
         assert!(require_sdp("   \n").is_err());
         assert!(require_sdp("v=0\r\no=- 0 0 IN IP4 0.0.0.0").is_ok());
+    }
+
+    #[test]
+    fn a_late_decrypted_invite_rebuilds_the_sync_payload() {
+        let content = json!({
+            "call_id": "call-1",
+            "party_id": "party-1",
+            "invitee": "@bob:example.org",
+            "lifetime": 120_000,
+            "version": "1",
+            "offer": {
+                "type": "offer",
+                "sdp": "v=0\r\nm=audio 9 UDP\r\nm=video 9 UDP\r\n",
+            },
+            "sdp_stream_metadata": {
+                "s1": { "purpose": "m.usermedia", "audio_muted": true, "video_muted": false },
+            },
+        });
+        let on = AtomicBool::new(true);
+        let payload = invite_payload_from_content(
+            &content, "!room:example.org", "$invite:example.org",
+            "@alice:example.org", false, 1_700_000_000_000, 7, &on,
+        )
+        .expect("a decrypted invite builds its payload");
+        assert_eq!(payload["type"], json!("call_invite"));
+        assert_eq!(payload["lifecycle"], json!(7));
+        assert_eq!(payload["room_id"], json!("!room:example.org"));
+        assert_eq!(payload["event_id"], json!("$invite:example.org"));
+        assert_eq!(payload["sender"], json!("@alice:example.org"));
+        assert_eq!(payload["own"], json!(false));
+        assert_eq!(payload["call_id"], json!("call-1"));
+        assert_eq!(payload["party_id"], json!("party-1"));
+        assert_eq!(payload["invitee"], json!("@bob:example.org"));
+        assert_eq!(payload["lifetime_ms"], json!(120_000));
+        assert_eq!(payload["origin_server_ts"], json!(1_700_000_000_000u64));
+        assert_eq!(payload["offer_type"], json!("offer"));
+        assert_eq!(payload["has_offer"], json!(true));
+        assert_eq!(payload["has_video"], json!(true));
+        assert_eq!(payload["has_stream_metadata"], json!(true));
+        assert_eq!(payload["remote_audio_muted"], json!(true));
+        assert_eq!(
+            payload["offer_sdp"],
+            json!("v=0\r\nm=audio 9 UDP\r\nm=video 9 UDP\r\n")
+        );
+
+        let off = AtomicBool::new(false);
+        let payload = invite_payload_from_content(
+            &content, "!room:example.org", "$invite:example.org",
+            "@alice:example.org", false, 1_700_000_000_000, 7, &off,
+        )
+        .expect("the payload exists without the media engine");
+        assert!(payload.get("offer_sdp").is_none());
+
+        let ciphertext = json!({ "ciphertext": "x", "session_id": "s" });
+        assert!(
+            invite_payload_from_content(
+                &ciphertext, "!room:example.org", "$e:x", "@a:x", false, 1, 1, &on,
+            )
+            .is_none()
+        );
+        let bad_call = json!({ "call_id": "bad\nid", "offer": { "sdp": "v=0" } });
+        assert!(
+            invite_payload_from_content(
+                &bad_call, "!room:example.org", "$e:x", "@a:x", false, 1, 1, &on,
+            )
+            .is_none()
+        );
+        let long_lived = json!({
+            "call_id": "c", "lifetime": 9_999_999, "offer": { "sdp": "" },
+        });
+        let payload = invite_payload_from_content(
+            &long_lived, "!room:example.org", "$e:x", "@a:x", true, 5, 1, &on,
+        )
+        .expect("defaults keep the payload");
+        assert_eq!(payload["lifetime_ms"], json!(MAX_INVITE_LIFETIME_MS));
+        assert_eq!(payload["own"], json!(true));
+        assert_eq!(payload["has_offer"], json!(false));
+        assert_eq!(payload["party_id"], json!(""));
+        assert_eq!(payload["version"], json!("1"));
     }
 
     #[test]
