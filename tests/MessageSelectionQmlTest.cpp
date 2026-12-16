@@ -2571,6 +2571,80 @@ Item {
         QTest::keyClick(m_window, Qt::Key_Escape);
     }
 
+    void aHoldOnTextAcrossAGroupedBlockPaintsFromThePressPoint()
+    {
+        openJoinedRoom();
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString room = m_controller->currentRoomId();
+        QList<TimelineEvent> events;
+        const QStringList texts = {
+            QStringLiteral("t301 alpha hello one from bob"),
+            QStringLiteral("t301 alpha hello two from bob"),
+            QStringLiteral("t301 alpha hello three from bob"),
+        };
+        for (int i = 0; i < texts.size(); ++i) {
+            TimelineEvent event;
+            event.eventId = QStringLiteral("$hold-group-%1:lightning.example").arg(i);
+            event.sender = QStringLiteral("@bob:example.org");
+            event.timestamp = QDateTime::currentDateTimeUtc().addSecs(i - 2);
+            event.body = texts.at(i);
+            events.append(event);
+        }
+        mock->resetTimelineForTest(room, events, 0);
+        auto *view = item("timelineListView");
+        QVERIFY(view);
+        QTRY_VERIFY(view->property("presentationReady").toBool());
+
+        QList<QQuickItem *> bodies;
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            bodies = bodiesOnScreen();
+            if (bodies.size() != 3)
+                return false;
+            for (int i = 0; i < 3; ++i) {
+                if (bodies.at(i)->property("length").toInt() < 8)
+                    return false;
+            }
+            return true;
+        })(), 5000);
+        QQuickItem *first = bodies.at(0);
+        QQuickItem *second = bodies.at(1);
+        QQuickItem *third = bodies.at(2);
+        const int anchor = posAt(first, QPointF(12, 4));
+        QVERIFY(anchor > 0);
+        QVERIFY(anchor < first->property("length").toInt() / 2);
+        const QPoint press = scenePoint(first, 12, 4);
+        const QPoint end = scenePoint(third, third->width() - 6,
+                                       third->height() - 4);
+        auto *selection = item("timelineDragSelection");
+        QVERIFY(selection);
+        QTest::mousePress(m_window, Qt::LeftButton, {}, press);
+        QTest::qWait(1200);
+        for (int step = 1; step <= 8; ++step)
+            QTest::mouseMove(m_window, press + (end - press) * step / 8);
+        QTest::mouseRelease(m_window, Qt::LeftButton, {}, end);
+
+        QCOMPARE(first->property("selectionStart").toInt(), anchor);
+        QCOMPARE(first->property("selectionEnd").toInt(),
+                 first->property("length").toInt());
+        QCOMPARE(second->property("selectionStart").toInt(), 0);
+        QCOMPARE(second->property("selectionEnd").toInt(),
+                 second->property("length").toInt());
+        QCOMPARE(third->property("selectionStart").toInt(), 0);
+        QVariant idsValue = selection->property("ids");
+        if (idsValue.userType() == qMetaTypeId<QJSValue>())
+            idsValue = idsValue.value<QJSValue>().toVariant();
+        QCOMPARE(idsValue.toStringList().size(), 3);
+
+        QGuiApplication::clipboard()->clear();
+        QTest::keyClick(m_window, Qt::Key_C, Qt::ControlModifier);
+        QTRY_VERIFY(!QGuiApplication::clipboard()->text().isEmpty());
+        const QString copied = QGuiApplication::clipboard()->text();
+        for (const QString &text : texts)
+            QVERIFY2(copied.contains(text), qPrintable(copied));
+        QTest::keyClick(m_window, Qt::Key_Escape);
+    }
+
     void aQuickClickOrDragInThePaddingDoesNotSelect()
     {
         openJoinedRoom();
