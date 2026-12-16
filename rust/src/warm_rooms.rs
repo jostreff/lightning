@@ -192,6 +192,23 @@ mod tests {
     }
 
     #[test]
+    fn a_forced_invite_rescue_cycle_reissues_a_warm_room() {
+        let mut set = SubscriptionSet::default();
+        set.open(room(1));
+        set.open(room(2));
+        assert!(set.pending(false).is_some());
+        assert_eq!(set.pending(false), None, "warm and already sent");
+        let (without, with) = set.forced_cycle(&room(2));
+        assert_eq!(without, vec![room(1)], "the room leaves the set first");
+        assert_eq!(with, vec![room(2), room(1)], "then it is subscribed again");
+        assert_eq!(
+            set.pending(false),
+            None,
+            "the forced cycle marks the sent set current"
+        );
+    }
+
+    #[test]
     fn only_a_return_to_running_resends_the_set() {
         assert!(must_resubscribe(false, true));
         assert!(!must_resubscribe(true, true));
