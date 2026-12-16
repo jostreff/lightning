@@ -19,6 +19,66 @@ Rectangle {
     readonly property var forumThreads:
         pane.thread.forumList(pane.thread.threadList, forumSort, forumFilter, forumTag)
     readonly property var forumTagList: pane.thread.forumTags(pane.thread.threadList)
+    property var forumDisplayThreads: []
+    property string _forumAnchorRootId: ""
+    property string _forumAnchorRoomId: ""
+    property real _forumAnchorOffset: 0
+    property bool _forumRestorePending: false
+    function cancelForumAnchor() {
+        _forumRestorePending = false
+        _forumAnchorRootId = ""
+        _forumAnchorRoomId = ""
+        _forumAnchorOffset = 0
+        forumAnchorTimer.stop()
+    }
+    function forumAnchorStale() {
+        return _forumAnchorRootId === ""
+               || _forumAnchorRoomId !== panelRoomId
+               || !pane.thread.listOpen || pane.thread.active
+    }
+    function forumAnchorRow() {
+        for (var i = 0; i < forumDisplayThreads.length; ++i)
+            if ((forumDisplayThreads[i].rootEventId || "") === _forumAnchorRootId)
+                return i
+        return -1
+    }
+    onForumThreadsChanged: {
+        if (!_forumRestorePending) {
+            _forumAnchorRootId = ""
+            _forumAnchorRoomId = ""
+            _forumAnchorOffset = 0
+            if (pane.thread.listOpen && !pane.thread.active
+                    && threadListView.count > 0) {
+                var row = threadListView.indexAt(threadListView.width / 2,
+                                                 threadListView.contentY + 1)
+                if (row >= 0 && row < threadListView.model.length) {
+                    var it = threadListView.itemAtIndex(row)
+                    if (it) {
+                        _forumAnchorRootId = threadListView.model[row].rootEventId || ""
+                        _forumAnchorRoomId = panelRoomId
+                        _forumAnchorOffset = Math.max(0, threadListView.contentY - it.y)
+                    }
+                }
+            }
+        } else if (forumAnchorStale()) {
+            cancelForumAnchor()
+        }
+        forumDisplayThreads = forumThreads
+        if (_forumAnchorRootId !== "") {
+            _forumRestorePending = true
+            Qt.callLater(panel.restoreForumAnchor)
+        }
+    }
+    function restoreForumAnchor() {
+        if (forumAnchorStale() || forumAnchorRow() < 0) {
+            cancelForumAnchor()
+            return
+        }
+        threadListView.positionViewAtIndex(forumAnchorRow(), ListView.Beginning)
+        forumAnchorTimer.tries = 0
+        forumAnchorTimer.settled = 0
+        forumAnchorTimer.restart()
+    }
     readonly property bool forumNarrowed: forumFilter !== "all" || forumTag !== ""
     property string threadSearchQuery: ""
     readonly property bool openPostFactsAreOurs:
@@ -325,6 +385,7 @@ Rectangle {
                                        : app.roomList.findRoom(panelRoomId)
     }
     onPanelRoomIdChanged: {
+        cancelForumAnchor()
         refreshPanelRoom()
         forumSort = "activity"
         forumFilter = "all"
@@ -523,6 +584,7 @@ Rectangle {
         }
     }
     Component.onCompleted: {
+        forumDisplayThreads = forumThreads
         refreshRoot()
         refreshPanelRoom()
         traceLayout()
@@ -806,15 +868,66 @@ Rectangle {
                 }
             }
 
+            Timer {
+                id: forumAnchorTimer
+                interval: 25
+                repeat: true
+                property int tries: 0
+                property int settled: 0
+                onTriggered: {
+                    if (!panel._forumRestorePending
+                            || panel.forumAnchorStale()
+                            || threadListView.dragging) {
+                        panel.cancelForumAnchor()
+                        return
+                    }
+                    var idx = panel.forumAnchorRow()
+                    if (idx < 0) {
+                        panel.cancelForumAnchor()
+                        return
+                    }
+                    threadListView.forceLayout()
+                    var it = threadListView.itemAtIndex(idx)
+                    if (!it) {
+                        settled = 0
+                        if (++tries >= 40)
+                            panel.cancelForumAnchor()
+                        return
+                    }
+                    var maxY = Math.max(threadListView.originY,
+                                        threadListView.originY
+                                        + threadListView.contentHeight
+                                        - threadListView.height)
+                    var target = it.y + panel._forumAnchorOffset
+                    if (target > maxY + 1 || target < threadListView.originY - 1) {
+                        threadListView.contentY =
+                            Math.max(threadListView.originY, Math.min(maxY, target))
+                        panel.cancelForumAnchor()
+                        return
+                    }
+                    if (Math.abs(threadListView.contentY - target) > 1)
+                        threadListView.contentY = target
+                    if (Math.abs(threadListView.contentY - target) <= 1) {
+                        if (++settled >= 5 || ++tries >= 40)
+                            panel.cancelForumAnchor()
+                    } else {
+                        settled = 0
+                        if (++tries >= 40)
+                            panel.cancelForumAnchor()
+                    }
+                }
+            }
+
             ListView {
                 id: threadListView
                 objectName: "threadListView"
                 anchors.fill: parent
                 clip: true
-                model: panel.forumThreads
+                model: panel.forumDisplayThreads
                 spacing: 1
                 onCountChanged: if (count > 0 && panel._focusListPending)
                     Qt.callLater(panel.focusFirstThreadRow)
+                onMovementStarted: panel.cancelForumAnchor()
                 header: Flow {
                     objectName: "forumToolbar"
                     width: threadListView.width
