@@ -265,6 +265,7 @@ RUN set -eu; \
         libgstlevel.dll \
         libgstaudiomixer.dll \
         libgstsrtp.dll libgstvideoconvertscale.dll libgstvideorate.dll \
+        libgstcompositor.dll \
         libgstvideotestsrc.dll libgstvolume.dll libgstvpx.dll \
         libgstopengl.dll \
         libgstwasapi.dll libgstwasapi2.dll libgstwebrtc.dll \
