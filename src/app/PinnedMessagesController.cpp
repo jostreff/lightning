@@ -77,6 +77,7 @@ void PinnedMessagesController::setClient(MatrixClient *client)
         m_total = snapshot.value(QStringLiteral("total")).toInt();
         m_truncated = snapshot.value(QStringLiteral("truncated")).toBool();
         m_canPin = snapshot.value(QStringLiteral("canPin")).toBool();
+        m_error.clear();
         emitStateChanged();
         settleOwedRefresh();
     });
@@ -101,6 +102,13 @@ void PinnedMessagesController::setClient(MatrixClient *client)
     connect(m_client, &MatrixClient::pinnedEventsChanged, this,
             [this](const QString &roomId) {
         if (roomId == m_roomId && !m_roomId.isEmpty())
+            fetch(true);
+    });
+
+    connect(m_client, &MatrixClient::connectionStateChanged, this,
+            [this](MatrixClient::ConnectionState state) {
+        if (state == MatrixClient::Syncing && !m_error.isEmpty()
+            && !m_roomId.isEmpty())
             fetch(true);
     });
 
