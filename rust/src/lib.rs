@@ -16001,7 +16001,10 @@ pub unsafe extern "C" fn mx_rust_bg_promote(ptr: *mut c_void) -> *mut c_char {
             .rooms()
             .into_iter()
             .filter(|room| {
-                !matches!(room.state(), RoomState::Left | RoomState::Banned)
+                !matches!(
+                    room.state(),
+                    matrix_sdk::RoomState::Left | matrix_sdk::RoomState::Banned
+                )
             })
             .collect();
         bridge.identities.clear(&bridge.events);
