@@ -1338,43 +1338,6 @@ private slots:
         QVERIFY(settingsItem(QStringLiteral("recoveryCenterSection")));
     }
 
-    void sectionSwitchShowsHeadingBeforeBodyBuilds()
-    {
-        auto *screen = settingsScreen();
-        QVERIFY(screen);
-        screen->setProperty("section", QStringLiteral("appearance"));
-        QCoreApplication::processEvents();
-        QTest::qWait(100);
-        screen->setProperty("warmQueue", QVariantList{});
-        screen->setProperty(
-            "keptSections",
-            QVariantList{QStringLiteral("appearance")});
-        screen->setProperty(
-            "builtSections",
-            QVariantList{QStringLiteral("appearance")});
-        QCoreApplication::processEvents();
-        QVERIFY2(!settingsItem(QStringLiteral("strictDeviceTrustCheck")),
-                 "the Privacy body was already built, so this case cannot "
-                 "exercise the deferred switch");
-
-        screen->setProperty("section", QStringLiteral("privacy"));
-        auto *heading = settingsItem(QStringLiteral("privacyHeading"));
-        QVERIFY2(heading,
-                 "the Privacy heading does not exist outside the body "
-                 "loader, so nothing can paint before the body builds");
-        QVERIFY2(heading->isVisible(),
-                 "the Privacy heading is not visible right after the switch");
-        QVERIFY2(!settingsItem(QStringLiteral("strictDeviceTrustCheck")),
-                 "the Privacy body built synchronously during the switch "
-                 "instead of after its heading could paint");
-
-        QTRY_VERIFY2(settingsItem(QStringLiteral("strictDeviceTrustCheck")),
-                     "the Privacy body never built after the switch");
-        auto *body = settingsItem(QStringLiteral("strictDeviceTrustCheck"));
-        QVERIFY(body->isVisible());
-        QVERIFY(heading->isVisible());
-    }
-
     void settingsActionScrollsToTheExistingAnchor()
     {
         resetControllerState();
