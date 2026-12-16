@@ -1061,15 +1061,18 @@ Item {
                 }
         }
     }
+    function _isUndoKey(event) {
+        return event.matches(StandardKey.Undo)
+            || (event.key === Qt.Key_Z
+                && (event.modifiers & Qt.ControlModifier) !== 0
+                && (event.modifiers & (Qt.AltModifier | Qt.MetaModifier)) === 0)
+    }
     // Backspace or Undo right after an auto-conversion puts the shortcode back for good.
     function undoRichEmojiAutoConvert(editor, event) {
         var u = root.richEmojiUndo
         root.richEmojiUndo = null
         if (!u || !((event.key === Qt.Key_Backspace && event.modifiers === Qt.NoModifier)
-                    || event.matches(StandardKey.Undo)
-                    || (event.key === Qt.Key_Z
-                        && (event.modifiers & Qt.ControlModifier) !== 0
-                        && (event.modifiers & (Qt.AltModifier | Qt.MetaModifier)) === 0))
+                    || root._isUndoKey(event))
                 || editor.cursorPosition !== u.cursor
                 || editor.getText(u.start, u.start + u.emoji.length) !== u.emoji)
             return false
@@ -3353,6 +3356,11 @@ Item {
                             Keys.onReturnPressed: (event) => root._richReturn(event)
                             Keys.onEnterPressed: (event) => root._richReturn(event)
                             Keys.onShortcutOverride: (event) => {
+                                if (root.richEmojiUndo && root._isUndoKey(event)
+                                        && root.undoRichEmojiAutoConvert(richInput, event)) {
+                                    event.accepted = true
+                                    return
+                                }
                                 if (root._vimOverride(event) || emojiPopup.claimsShortcut(event)) {
                                     event.accepted = true
                                     return
