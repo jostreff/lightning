@@ -684,6 +684,8 @@ set(APP_SOURCES
     src/app/AutoMarkReadController.cpp
     src/app/PinnedMessagesController.h
     src/app/PinnedMessagesController.cpp
+    src/app/RoomPollsController.h
+    src/app/RoomPollsController.cpp
     src/app/SavedMessagesController.h
     src/app/SavedMessagesController.cpp
     src/app/RoomUpgradeController.h
@@ -5472,6 +5474,17 @@ if(BUILD_TESTING)
     target_link_libraries(pinned-messages-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME pinned-messages COMMAND pinned-messages-test)
 
+    qt_add_executable(room-polls-test
+        tests/RoomPollsTest.cpp
+        src/app/RoomPollsController.h
+        src/app/RoomPollsController.cpp
+        src/matrix/MatrixClient.h
+        src/matrix/MatrixClient.cpp
+    )
+    target_include_directories(room-polls-test PRIVATE src)
+    target_link_libraries(room-polls-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME room-polls COMMAND room-polls-test)
+
     qt_add_executable(saved-messages-test
         tests/SavedMessagesControllerTest.cpp
         src/app/SavedMessagesController.h
@@ -7033,6 +7046,7 @@ if(BUILD_TESTING)
             main-lock-qml:MainLockQmlTest
             quick-switcher-keyboard-qml:QuickSwitcherKeyboardQmlTest
             room-info-keyboard-qml:RoomInfoKeyboardQmlTest
+            room-polls-qml:RoomPollsQmlTest
             room-tab-bar-qml:RoomTabBarQmlTest
             room-list-classic-qml:RoomListClassicQmlTest
             room-list-default-sort:RoomListDefaultSortTest
@@ -11513,4 +11527,8 @@ if(BUILD_TESTING AND LIGHTNING_ENABLE_LOCAL_AI)
         COMMAND "${CMAKE_COMMAND}"
             "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/AiNixPackageTest.cmake")
+    add_test(NAME ai-tristate-mode
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/AiTriStateModeTest.cmake")
 endif()

@@ -30,7 +30,10 @@ use reqwest::tls;
 use ruma::api::{IncomingResponse, IncomingResponseExt as _, error::FromHttpResponseError};
 use tracing::{debug, info, warn};
 
-use super::{DEFAULT_REQUEST_TIMEOUT, HttpClient, TransmissionProgress, response_to_http_response};
+use super::{
+    DEFAULT_REQUEST_TIMEOUT, HttpClient, RetryNotice, TransmissionProgress,
+    response_to_http_response,
+};
 use crate::{
     HttpResult,
     config::RequestConfig,
@@ -170,8 +173,15 @@ impl HttpClient {
             .adjust(|err, backon_suggested_timeout| {
                 adjust_backoff(err, backon_suggested_timeout, has_retry_limit)
             })
-            .notify(|error, duration| {
+            .notify(move |error, duration| {
                 warn!("Error {error:?} received, will retry in {duration:?}");
+                if let Some(hook) = self.retry_hook() {
+                    hook(RetryNotice {
+                        rate_limited: error.is_rate_limited(),
+                        retry_after: error.retry_after(),
+                        delay: duration,
+                    });
+                }
             })
             .await
     }

@@ -56,8 +56,8 @@ case (`ffi-wrapper-contract`) unless a runtime suite already owns the row (`oper
 
 ## Totals
 
-- Exported declarations: **420** (375 string/buffer-returning `char*`/`unsigned char*`, 45 handle/status/void/number returns).
-- Kinds: accepted 177, send 69, auth 37, sub 36, sync 59, control 28, job 14.
+- Exported declarations: **421** (376 string/buffer-returning `char*`/`unsigned char*`, 45 handle/status/void/number returns).
+- Kinds: accepted 178, send 69, auth 37, sub 36, sync 59, control 28, job 14.
 - Asynchronous rows without a usable correlation key: **134** (recorded per row in the residual block below).
 - Ignored-return call sites in `src/matrix/RustSdkMatrixClient.cpp`: **57**
   (32 legacy-contract, 25 fire-and-forget).
@@ -443,6 +443,7 @@ mx_rust_event_at_timestamp	accepted	eventAtTimestamp	op_id	checked (error string
 mx_rust_set_room_canonical_alias	accepted	setRoomCanonicalAlias	op_id	checked (error string)	room_edit_result	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_room_pinned	accepted	requestPinnedMessages	op_id	checked (error string)	room_pinned	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_set_room_pinned	accepted	setEventPinned	op_id	checked (error string)	room_pin_result	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
+mx_rust_room_polls	accepted	requestRoomPolls	op_id	checked (error string)	room_polls	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_resolve_room_target	accepted	resolveRoomTarget	op_id	checked (error string)	room_target_resolved	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_search_public_rooms	accepted	searchPublicRooms	op_id	checked (error string)	public_rooms_result	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_join_room	accepted	joinRoomByIdOrAlias	op_id	checked (error string)	room_join_result	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.

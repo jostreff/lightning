@@ -2402,6 +2402,16 @@ void RustSdkMatrixClient::drainAuthEvents()
         const QJsonObject event = doc.object();
         const QString type = event.value(QStringLiteral("type")).toString();
 
+        if (type == QLatin1String("auth_discovery_rate_limited")) {
+            qCInfo(lcRust) << "discovery request rate-limited; retrying"
+                           << "retry_after_ms=" << event.value(QStringLiteral("retry_after_ms")).toInteger()
+                           << "delay_ms=" << event.value(QStringLiteral("delay_ms")).toInteger();
+            Q_EMIT authDiscoveryRateLimited(
+                event.value(QStringLiteral("homeserver")).toString(),
+                event.value(QStringLiteral("retry_after_ms")).toInteger());
+            continue;
+        }
+
         if (type == QLatin1String("auth_discovery")) {
             const QString homeserver = event.value(QStringLiteral("homeserver")).toString();
             const QJsonValue error = event.value(QStringLiteral("error"));
@@ -6352,8 +6362,13 @@ void RustSdkMatrixClient::handleThreadDiff(const QJsonObject &event,
 
     using matrix::rust_timeline::DiffOutcome;
     auto &mirror = m_timelines[timelineId];
+    const QHash<QString, matrix::rust_timeline::PollFlags> pollsBefore =
+        matrix::rust_timeline::pollFlagsOf(mirror);
     const DiffOutcome outcome =
         matrix::rust_timeline::applyTimelineDiff(mirror, event, timelineId);
+    if (matrix::rust_timeline::pollDiffChangesRoomPolls(pollsBefore,
+                                                        outcome.items))
+        Q_EMIT roomPollsChanged(roomId);
     const auto notificationFacts = qScopeGuard(
         [this, roomId, rootId, outcome, accountGeneration] {
             emitDiffNotificationFacts(accountGeneration, roomId, rootId, outcome);
@@ -8041,6 +8056,13 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
             setState(Error);
         return;
     }
+    if (type == QLatin1String("login_rate_limited")) {
+        qCInfo(lcRust) << "sign-in request rate-limited; retrying"
+                       << "retry_after_ms=" << event.value(QStringLiteral("retry_after_ms")).toInteger()
+                       << "delay_ms=" << event.value(QStringLiteral("delay_ms")).toInteger();
+        Q_EMIT loginRateLimited(event.value(QStringLiteral("retry_after_ms")).toInteger());
+        return;
+    }
 
     if (type == QLatin1String("session_tokens_refreshed")) {
         // SENSITIVE: carries the rotated access and refresh tokens; never log
@@ -8407,12 +8429,6 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
             Q_EMIT loginSucceeded(m_userId);
         else
             Q_EMIT loginFailed(tr("Rust SDK login response did not include a user id."));
-        return;
-    }
-
-    if (type == QLatin1String("login_rate_limited")) {
-        Q_EMIT loginRateLimited(static_cast<qint64>(
-            event.value(QStringLiteral("retry_after_ms")).toDouble(0)));
         return;
     }
 
@@ -10579,8 +10595,13 @@ void RustSdkMatrixClient::handleTimelineDiff(const QJsonObject &event,
 
     using matrix::rust_timeline::DiffOutcome;
     auto &mirror = m_timelines[roomId];
+    const QHash<QString, matrix::rust_timeline::PollFlags> pollsBefore =
+        matrix::rust_timeline::pollFlagsOf(mirror);
     const DiffOutcome outcome =
         matrix::rust_timeline::applyTimelineDiff(mirror, event, roomId);
+    if (matrix::rust_timeline::pollDiffChangesRoomPolls(pollsBefore,
+                                                        outcome.items))
+        Q_EMIT roomPollsChanged(roomId);
     const auto notificationFacts = qScopeGuard(
         [this, roomId, outcome, accountGeneration] {
             emitDiffNotificationFacts(accountGeneration, roomId, QString(), outcome);
@@ -13289,6 +13310,19 @@ quint64 RustSdkMatrixClient::setEventPinned(const QString &roomId,
         m_rustHandle, room.constData(), event.constData(),
         pin ? static_cast<unsigned char>(1) : static_cast<unsigned char>(0),
         opId));
+    return result.isEmpty() ? opId : 0;
+}
+
+quint64 RustSdkMatrixClient::requestRoomPolls(const QString &roomId,
+                                              int windowDays)
+{
+    if (!m_rustHandle || roomId.isEmpty())
+        return 0;
+    const quint64 opId = nextOpId();
+    const QByteArray room = roomId.toUtf8();
+    const QString result = takeRustString(mx_rust_room_polls(
+        m_rustHandle, room.constData(),
+        static_cast<unsigned int>(qMax(1, windowDays)), opId));
     return result.isEmpty() ? opId : 0;
 }
 
@@ -18480,6 +18514,58 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
         Q_EMIT pinnedReceived(opId(),
                               event.value(QStringLiteral("room_id")).toString(),
                               snapshot);
+        return true;
+    }
+
+    if (type == QLatin1String("room_polls")) {
+        QVariantList entries;
+        const QJsonArray raw =
+            event.value(QStringLiteral("entries")).toArray();
+        entries.reserve(raw.size());
+        for (const QJsonValue &value : raw) {
+            const QJsonObject row = value.toObject();
+            QVariantMap entry;
+            entry.insert(QStringLiteral("eventId"),
+                         row.value(QStringLiteral("event_id")).toString());
+            entry.insert(QStringLiteral("question"),
+                         row.value(QStringLiteral("question")).toString());
+            entry.insert(QStringLiteral("sender"),
+                         row.value(QStringLiteral("sender")).toString());
+            entry.insert(
+                QStringLiteral("senderDisplayName"),
+                row.value(QStringLiteral("sender_display_name")).toString().trimmed());
+            entry.insert(QStringLiteral("senderAvatarUrl"),
+                         row.value(QStringLiteral("sender_avatar_url")).toString());
+            entry.insert(QStringLiteral("timestampMs"),
+                         static_cast<qlonglong>(
+                             row.value(QStringLiteral("timestamp_ms")).toDouble()));
+            entry.insert(QStringLiteral("ended"),
+                         row.value(QStringLiteral("ended")).toBool());
+            entry.insert(QStringLiteral("totalVoters"),
+                         row.value(QStringLiteral("total_voters")).toInt());
+            entry.insert(QStringLiteral("youVoted"),
+                         row.value(QStringLiteral("you_voted")).toBool());
+            entry.insert(QStringLiteral("canEndPoll"),
+                         row.value(QStringLiteral("can_end_poll")).toBool());
+            entry.insert(QStringLiteral("inThread"),
+                         row.value(QStringLiteral("in_thread")).toBool());
+            entry.insert(QStringLiteral("threadRootId"),
+                         row.value(QStringLiteral("thread_root_id")).toString());
+            entries.append(entry);
+        }
+        QVariantMap snapshot;
+        snapshot.insert(QStringLiteral("ok"),
+                        event.value(QStringLiteral("ok")).toBool());
+        snapshot.insert(QStringLiteral("windowDays"),
+                        event.value(QStringLiteral("window_days")).toInt());
+        snapshot.insert(QStringLiteral("hasMore"),
+                        event.value(QStringLiteral("has_more")).toBool());
+        snapshot.insert(QStringLiteral("category"),
+                        event.value(QStringLiteral("category")).toString());
+        snapshot.insert(QStringLiteral("entries"), entries);
+        Q_EMIT roomPollsReceived(opId(),
+                                 event.value(QStringLiteral("room_id")).toString(),
+                                 snapshot);
         return true;
     }
 

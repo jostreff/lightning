@@ -2,6 +2,7 @@
 
 #include "app/OpenRoomPermissions.h"
 #include "app/PinnedMessagesController.h"
+#include "app/RoomPollsController.h"
 #include "app/RichComposerBridge.h"
 #include "models/MentionSuggestionModel.h"
 #include "models/MessageComposer.h"
@@ -49,6 +50,7 @@ class ConversationPane : public QObject
     Q_PROPERTY(TimelineScrollController* threadScroll READ threadScroll CONSTANT)
     Q_PROPERTY(ThreadController* thread READ thread CONSTANT)
     Q_PROPERTY(PinnedMessagesController* pinned READ pinned CONSTANT)
+    Q_PROPERTY(RoomPollsController* roomPolls READ roomPolls CONSTANT)
     Q_PROPERTY(OpenRoomPermissions* openRoomPermissions READ openRoomPermissions
                    CONSTANT)
 
@@ -96,6 +98,7 @@ public:
     TimelineScrollController *threadScroll() const { return m_threadScroll.get(); }
     ThreadController *thread() const { return m_thread.get(); }
     PinnedMessagesController *pinned() const { return m_pinned.get(); }
+    RoomPollsController *roomPolls() const { return m_roomPolls.get(); }
     OpenRoomPermissions *openRoomPermissions() const
     { return m_openRoomPermissions.get(); }
 
@@ -129,6 +132,7 @@ private:
     std::unique_ptr<RichComposerBridge> m_richComposer;
     std::unique_ptr<MentionSuggestionModel> m_mentionSuggestions;
     std::unique_ptr<PinnedMessagesController> m_pinned;
+    std::unique_ptr<RoomPollsController> m_roomPolls;
     std::unique_ptr<OpenRoomPermissions> m_openRoomPermissions;
     std::unique_ptr<ThreadController> m_thread;
     std::unique_ptr<PaginationController> m_pagination;

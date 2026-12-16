@@ -3299,6 +3299,7 @@ true, ringSeconds, acceptOffered,
                 }
             });
     primaryPane()->pinned()->setClient(m_client.get());
+    primaryPane()->roomPolls()->setClient(m_client.get());
     m_savedMessages->setClient(m_client.get());
     m_reminders->setClient(m_client.get());
     m_messageExpiry->setClient(m_client.get());
@@ -5600,6 +5601,7 @@ void AppController::wireExtraPane(ConversationPane *pane)
     });
 
     pane->pinned()->setClient(m_client.get());
+    pane->roomPolls()->setClient(m_client.get());
     pane->openRoomPermissions()->setClient(m_client.get());
     connect(pane->openRoomPermissions(), &OpenRoomPermissions::answerReceived,
             this, &AppController::notifyCallResultChanged);
@@ -8932,6 +8934,7 @@ ConversationPane *AppController::createDetachedPaneForTest()
     pane->readReceipts()->setClient(m_client.get());
     pane->readReceipts()->setTimelineModel(timeline);
     pane->pinned()->setClient(m_client.get());
+    pane->roomPolls()->setClient(m_client.get());
     pane->openRoomPermissions()->setClient(m_client.get());
     pane->timelineScroll()->setWheelSpeedValue(m_settings->timelineWheelSpeed());
     pane->threadScroll()->setWheelSpeedValue(m_settings->timelineWheelSpeed());

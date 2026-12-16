@@ -1,10 +1,26 @@
 # Roadmap
 
-This file is a planning record, not a current roadmap. The latest release is
-0.10.6; release notes are in `docs/releases/`. Each section below is dated or
-version-scoped, and a "planned" section may since have shipped. Open work is
-tracked in the [GitHub issues](https://github.com/lightning-matrix/lightning/issues)
-and in `docs/open-items.md`.
+## In the works for 0.11
+
+0.11 is in development and not released yet; the latest published release is
+0.10.7. This is a short summary of what is being worked on, grouped by
+theme. It is a progress summary, not a promise of exact contents or dates.
+
+- **Calls:** steadier joining for group calls, clearer warnings when a microphone or speaker is missing or disappears, and call-quality settings you can find through Settings search.
+- **Encrypted rooms:** verification and recovery messages that say plainly what went wrong, backup information tied to the right account after you switch accounts, and a saved recovery key that is not lost when a recovery attempt fails.
+- **Local AI (optional):** on-device translation, transcription and captions for voice notes and calls, and message summaries — all running on your own computer and only when you turn them on.
+- **Timeline:** jumping to an older message opens the conversation around that message, with a clear way back to the newest messages.
+- **Rooms and accounts:** room tabs and pane switching that work in narrow windows, and work on keeping other accounts signed in in the background with one inbox for mentions from all of them.
+- **Messages and media:** polls and their voters shown cleanly, captions on media that has them, link previews that give up cleanly when they cannot load, and an image viewer that opens without scanning the whole room history.
+- **Settings and accessibility:** Settings search that finds options by keyword and shortcut, layouts that hold together at large text sizes, keyboard focus kept inside prompts including ringing-call prompts, and custom themes that stay with the account that made them and can be imported.
+- **Speed and memory:** cached rooms shown straight away after an offline start instead of waiting on Loading, no repeated identical writes while the app is idle, and old room data trimmed when you switch rooms so large rooms stay smoother.
+- **Packages and platforms:** tighter checks on the Windows and macOS packages, narrower Flatpak permissions, and NixOS packaging.
+
+For what has already shipped, see the [release notes](releases/) — the
+latest is [v0.10.7](releases/v0.10.7.md). To follow a piece of work, or to
+ask for something, see the [GitHub issues](https://github.com/lightning-matrix/lightning/issues).
+
+## History
 
 ## Milestones (v0.1 to v0.5.x, historical)
 

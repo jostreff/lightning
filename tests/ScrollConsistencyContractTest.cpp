@@ -214,7 +214,7 @@ private Q_SLOTS:
         QVERIFY(!widgets.isEmpty());
         QVERIFY(widgets.contains(QStringLiteral("SmoothWheelArea {}")));
 
-        QCOMPARE(src.count(QStringLiteral("SmoothWheelArea {")), 4);
+        QCOMPARE(src.count(QStringLiteral("SmoothWheelArea {")), 5);
         QCOMPARE(browser.count(QStringLiteral("SmoothWheelArea {")), 2);
     }
 

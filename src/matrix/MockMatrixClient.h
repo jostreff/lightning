@@ -138,6 +138,8 @@ public:
                                   bool allowRemote) override;
     quint64 setEventPinned(const QString &roomId, const QString &eventId,
                            bool pin) override;
+    quint64 requestRoomPolls(const QString &roomId,
+                             int windowDays) override;
     void setOwnPermissionsForTest(const QString &roomId,
                                   const QVariantMap &facts);
     int ownPermissionRequestsForTest() const { return m_ownPermissionRequests; }
@@ -603,6 +605,7 @@ private:
     };
     QList<PendingPollEnd> m_pendingPollEnds;
     QHash<QString, QVariantMap> m_pollVotersForTest;
+    QHash<QString, QList<TimelineEvent>> m_roomPollsForTest;
     QHash<QString, PollCloseState> m_pollCloseStatesForTest;
     QString m_lastPollThreadRoot;
     QString m_lastThreadSendBody;
@@ -817,6 +820,8 @@ public:
     bool mockSupportsPinnedMessages = false;
     bool supportsPinnedMessages() const override
     { return mockSupportsPinnedMessages; }
+    bool mockSupportsRoomPolls = false;
+    bool supportsRoomPolls() const override { return mockSupportsRoomPolls; }
     QString mockMediaKeepState;
     QString mediaKeepState() const override { return mockMediaKeepState; }
     bool mockWidgetsCanManage = true;

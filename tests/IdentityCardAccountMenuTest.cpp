@@ -2110,6 +2110,134 @@ Item {
         QVERIFY(!find(QStringLiteral("profilePopover"))
                      ->property("opened").toBool());
     }
+
+    void signOutDialogContainsItsContentAt150PercentText()
+    {
+        const QSize originalSize = m_window->size();
+        struct Restore {
+            IdentityCardAccountMenuTest *t;
+            QSize size;
+            ~Restore()
+            {
+                if (auto *d = t->find(QStringLiteral("signOutConfirmDialog"))) {
+                    QMetaObject::invokeMethod(d, "close");
+                    for (int i = 0; i < 100 && d->property("opened").toBool(); ++i)
+                        QTest::qWait(10);
+                }
+                if (auto *m = t->find(QStringLiteral("menu"))) {
+                    QMetaObject::invokeMethod(m, "close");
+                    for (int i = 0; i < 100 && m->property("opened").toBool(); ++i)
+                        QTest::qWait(10);
+                }
+                if (t->m_root) {
+                    QQmlExpression scale(qmlContext(t->m_root), nullptr,
+                                         QStringLiteral("AppTheme.textScale = 1.0"));
+                    scale.evaluate();
+                }
+                t->m_window->resize(size);
+                for (int i = 0; i < 100 && t->m_window->size() != size; ++i)
+                    QTest::qWait(10);
+                if (auto *h = t->m_controller->cryptoHealth())
+                    h->setSupported(false);
+                QTest::mouseMove(t->m_window, QPoint(1, 1));
+                QCoreApplication::processEvents();
+            }
+        } restore{this, originalSize};
+
+        auto *health = m_controller->cryptoHealth();
+        health->setSupported(true);
+        health->applySnapshot({ { "recovery_state", "enabled" } },
+                              health->generation());
+        auto *client = m_controller->findChild<MatrixClient *>();
+        QVERIFY(client);
+
+        QQmlExpression scaleExpr(qmlContext(m_root), nullptr,
+                                 QStringLiteral("AppTheme.textScale = 1.5"));
+        scaleExpr.evaluate();
+        QVERIFY2(!scaleExpr.hasError(), qPrintable(scaleExpr.error().toString()));
+        QQmlExpression applied(qmlContext(m_root), nullptr,
+                               QStringLiteral("AppTheme.textScale"));
+        QCOMPARE(applied.evaluate().toReal(), 1.5);
+
+        m_window->resize(900, 700);
+        QTRY_COMPARE(m_window->width(), 900);
+
+        openMenu();
+        QMetaObject::invokeMethod(find(QStringLiteral("accountFooterSignOut")),
+                                  "clicked");
+        auto *dialogObj = find(QStringLiteral("signOutConfirmDialog"));
+        QVERIFY(dialogObj);
+        QTRY_VERIFY(dialogObj->property("opened").toBool());
+
+        health->applySnapshot({ { "recovery_state", "enabled" },
+                                { "backup_exists_on_server", false } },
+                              health->generation());
+        Q_EMIT client->backupProgress(QStringLiteral("unknown"),
+                                      QStringLiteral("unknown"), 0, 0);
+
+        auto *warning = find(QStringLiteral("signOutKeyWarning"));
+        auto *confirm = find(QStringLiteral("signOutConfirmButton"));
+        auto *setUp = find(QStringLiteral("signOutSetUpRecovery"));
+        auto *accountName = find(QStringLiteral("signOutAccountName"));
+        QVERIFY(qobject_cast<QQuickItem *>(warning)
+                && qobject_cast<QQuickItem *>(confirm)
+                && qobject_cast<QQuickItem *>(setUp)
+                && qobject_cast<QQuickItem *>(accountName));
+        QTRY_VERIFY(qobject_cast<QQuickItem *>(warning)->isVisible()
+                    && warning->property("text").toString().contains(
+                        QStringLiteral("not backed up"))
+                    && qobject_cast<QQuickItem *>(setUp)->isVisible()
+                    && confirm->property("text").toString()
+                           == QStringLiteral("Sign out anyway"));
+        QVERIFY2(dialogObj->property("width").toReal() > 420,
+                 qPrintable(QStringLiteral(
+                     "dialog is %1 px wide at 150% in a %2 px window")
+                                .arg(dialogObj->property("width").toReal())
+                                .arg(m_window->width())));
+        for (QObject *candidate : { warning, confirm, setUp, accountName }) {
+            auto *item = qobject_cast<QQuickItem *>(candidate);
+            QVERIFY2(item && item->width() > 0 && item->height() > 0,
+                     qPrintable(QStringLiteral("%1 has no size at 150%")
+                                    .arg(candidate->objectName())));
+        }
+
+        auto *windowContent = m_window->contentItem();
+        QVERIFY(windowContent);
+        const auto offenders = [dialogObj, windowContent]() {
+            const QRectF dialogRect(dialogObj->property("x").toReal(),
+                                    dialogObj->property("y").toReal(),
+                                    dialogObj->property("width").toReal(),
+                                    dialogObj->property("height").toReal());
+            QStringList out;
+            for (QQuickItem *item : dialogObj->findChildren<QQuickItem *>()) {
+                if (!item->isVisible() || item->width() <= 0
+                    || item->height() <= 0)
+                    continue;
+                const QRectF rect = item->mapRectToItem(
+                    windowContent, QRectF(QPointF(), item->size()));
+                if (rect.left() < dialogRect.left() - 0.5
+                    || rect.top() < dialogRect.top() - 0.5
+                    || rect.right() > dialogRect.right() + 0.5
+                    || rect.bottom() > dialogRect.bottom() + 0.5) {
+                    const QString name = item->objectName().isEmpty()
+                        ? QStringLiteral("<%1>")
+                              .arg(QLatin1String(item->metaObject()->className()))
+                        : item->objectName();
+                    out << QStringLiteral("%1 at %2,%3 %4x%5")
+                               .arg(name).arg(rect.left()).arg(rect.top())
+                               .arg(rect.width()).arg(rect.height());
+                }
+            }
+            return out;
+        };
+        QTRY_VERIFY2(offenders().isEmpty(),
+                     qPrintable(QStringLiteral(
+                                    "items outside the %1x%2 dialog at 150%: %3")
+                                    .arg(dialogObj->property("width").toReal())
+                                    .arg(dialogObj->property("height").toReal())
+                                    .arg(offenders().join(QStringLiteral("; ")))));
+    }
+
 };
 
 int main(int argc, char *argv[])
