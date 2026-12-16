@@ -195,6 +195,7 @@ config-tests:
     - python3 ./packaging-ci/tests/test-copr-spec-parity.py
     # The gitlab.com CI gates: producer exit status, first-attempt failures, run == registered.
     - python3 ./packaging-ci/tests/test-ci-test-gates.py
+    - python3 ./packaging-ci/tests/test-release-checks-disk.py
     - ./packaging-ci/tests/test-write-build-info.sh
     # Advisory triage over the locks, and the packaged-ELF executable-stack check.
     - python3 -I packaging-ci/tests/test-advisories.py

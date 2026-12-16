@@ -1058,6 +1058,221 @@ mod tests {
     }
 
     #[test]
+    fn password_login_retries_after_a_429_through_the_proxy() {
+        use std::ffi::{CStr, CString};
+        use std::io::{Read, Write};
+        use std::sync::Arc;
+
+        fn read_request(stream: &mut std::net::TcpStream) -> Option<(String, Vec<u8>)> {
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let header_end = loop {
+                let n = stream.read(&mut chunk).ok()?;
+                if n == 0 {
+                    return None;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+                if buf.len() > 65536 {
+                    return None;
+                }
+            };
+            let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+            let need = head
+                .lines()
+                .find_map(|l| {
+                    l.to_ascii_lowercase()
+                        .strip_prefix("content-length:")
+                        .map(|v| v.trim().to_owned())
+                })
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(0);
+            while buf.len() < header_end + need {
+                let n = stream.read(&mut chunk).ok()?;
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+            }
+            let line = head.lines().next().unwrap_or("").to_owned();
+            Some((line, buf[header_end..].to_vec()))
+        }
+
+        fn respond(stream: &mut std::net::TcpStream, status: &str, body: &str) {
+            let text = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(text.as_bytes());
+        }
+
+        let hs_seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let login_posts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let hs_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let hs_addr = hs_listener.local_addr().unwrap();
+        {
+            let seen = Arc::clone(&hs_seen);
+            let posts = Arc::clone(&login_posts);
+            std::thread::spawn(move || {
+                for stream in hs_listener.incoming() {
+                    let Ok(mut stream) = stream else { continue };
+                    let Some((line, _)) = read_request(&mut stream) else { continue };
+                    seen.lock().unwrap().push(line.clone());
+                    let target = line.split_whitespace().nth(1).unwrap_or("");
+                    if target.contains("/.well-known/matrix/client") {
+                        respond(
+                            &mut stream,
+                            "200 OK",
+                            &format!(r#"{{"m.homeserver":{{"base_url":"http://{hs_addr}"}}}}"#),
+                        );
+                    } else if target.contains("/_matrix/client/versions") {
+                        respond(
+                            &mut stream,
+                            "200 OK",
+                            r#"{"versions":["v1.10","v1.12"],"unstable_features":{}}"#,
+                        );
+                    } else if target.contains("/_matrix/client/v3/login") {
+                        let n = posts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        if n == 0 {
+                            respond(
+                                &mut stream,
+                                "429 Too Many Requests",
+                                r#"{"errcode":"M_LIMIT_EXCEEDED","error":"too many","retry_after_ms":1500}"#,
+                            );
+                        } else {
+                            respond(
+                                &mut stream,
+                                "200 OK",
+                                r#"{"access_token":"syt_test","device_id":"TESTDEV","user_id":"@alice:example.org","refresh_token":"ref_test"}"#,
+                            );
+                        }
+                    } else {
+                        respond(&mut stream, "200 OK", "{}");
+                    }
+                }
+            });
+        }
+        let proxy_seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let proxy_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy_addr = proxy_listener.local_addr().unwrap();
+        {
+            let seen = Arc::clone(&proxy_seen);
+            std::thread::spawn(move || {
+                for stream in proxy_listener.incoming() {
+                    let Ok(mut stream) = stream else { continue };
+                    let Some((line, body)) = read_request(&mut stream) else { continue };
+                    seen.lock().unwrap().push(line.clone());
+                    let mut parts = line.split_whitespace();
+                    let method = parts.next().unwrap_or("").to_owned();
+                    let target = parts.next().unwrap_or("").to_owned();
+                    let origin = match target.find("://") {
+                        Some(scheme) => match target[scheme + 3..].find('/') {
+                            Some(at) => target[scheme + 3 + at..].to_owned(),
+                            None => "/".to_owned(),
+                        },
+                        None => target.clone(),
+                    };
+                    let Ok(mut up) = std::net::TcpStream::connect(hs_addr) else { continue };
+                    let fwd = format!(
+                        "{method} {origin} HTTP/1.1\r\nHost: {hs_addr}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    if up.write_all(fwd.as_bytes()).is_err() || up.write_all(&body).is_err() {
+                        continue;
+                    }
+                    let mut relay = Vec::new();
+                    let _ = up.read_to_end(&mut relay);
+                    let _ = stream.write_all(&relay);
+                }
+            });
+        }
+
+        fn take_ffi(ptr: *mut std::ffi::c_char) -> String {
+            if ptr.is_null() {
+                return String::new();
+            }
+            let s = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
+            unsafe { crate::mx_rust_free_cstring(ptr) };
+            s
+        }
+
+        let dir = std::env::temp_dir().join(format!("route-test-429-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = CString::new(dir.to_string_lossy().as_ref()).unwrap();
+        let handle = unsafe { crate::mx_rust_create(store.as_ptr()) };
+        assert!(!handle.is_null(), "bridge handle");
+        let route = CString::new(format!(
+            r#"{{"state":"configured","kind":"http","host":"127.0.0.1","port":{}}}"#,
+            proxy_addr.port()
+        ))
+        .unwrap();
+        let set_result =
+            take_ffi(unsafe { crate::mx_rust_set_network_route(handle, route.as_ptr()) });
+        assert!(set_result.is_empty(), "set_network_route: {set_result}");
+        let homeserver = CString::new(format!("http://{hs_addr}")).unwrap();
+        let user = CString::new("@alice:example.org").unwrap();
+        let pass = CString::new("test-password").unwrap();
+        let device = CString::new("").unwrap();
+        let dispatch = take_ffi(unsafe {
+            crate::mx_rust_login(
+                handle,
+                homeserver.as_ptr(),
+                user.as_ptr(),
+                pass.as_ptr(),
+                device.as_ptr(),
+            )
+        });
+        assert!(dispatch.is_empty(), "login dispatch: {dispatch}");
+        let deadline = std::time::Instant::now() + Duration::from_secs(45);
+        let mut limited_at: Option<std::time::Instant> = None;
+        let mut ok_at: Option<std::time::Instant> = None;
+        let mut outcome: Option<Value> = None;
+        while std::time::Instant::now() < deadline {
+            let raw = take_ffi(unsafe { crate::mx_rust_poll_event(handle) });
+            if !raw.trim().is_empty() {
+                if let Ok(ev) = serde_json::from_str::<Value>(&raw) {
+                    if ev["type"] == "login_rate_limited" {
+                        assert_eq!(ev["retry_after_ms"], 1500, "the server's hint: {ev}");
+                        limited_at = Some(std::time::Instant::now());
+                    } else if ev["type"] == "login_ok" || ev["type"] == "login_failed" {
+                        ok_at = Some(std::time::Instant::now());
+                        outcome = Some(ev);
+                        break;
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        unsafe { crate::mx_rust_destroy(handle) };
+        let _ = std::fs::remove_dir_all(&dir);
+        let outcome = outcome.expect("a login outcome within the deadline");
+        let limited_at = limited_at.expect("a login_rate_limited event before the retry");
+        assert_eq!(outcome["type"], "login_ok", "the retry signs in: {outcome}");
+        assert!(
+            ok_at.unwrap().duration_since(limited_at) >= Duration::from_millis(1400),
+            "the retry went before the server's wait elapsed"
+        );
+        assert_eq!(
+            login_posts.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "one 429, one retry"
+        );
+        let proxy_log = proxy_seen.lock().unwrap().clone();
+        assert_eq!(
+            proxy_log
+                .iter()
+                .filter(|l| l.starts_with("POST ") && l.contains("/_matrix/client/v3/login"))
+                .count(),
+            2,
+            "both login POSTs went through the proxy\nproxy saw: {proxy_log:?}"
+        );
+    }
+
+    #[test]
     fn password_login_reaches_a_single_request_proxy() {
         use std::ffi::{CStr, CString};
         use std::io::{BufRead, BufReader, Read, Write};
