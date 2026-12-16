@@ -438,9 +438,20 @@ check "Qt's LGPL-3.0 text is in the bundle" \
 check "the staged Qt text is the LGPL-3.0" \
     grep -q "GNU LESSER GENERAL PUBLIC LICENSE" \
         "$APP_DIR/Contents/Resources/licenses/qt/LGPL-3.0.txt"
+check "OpenSSL's Apache-2.0 text is in the bundle" \
+    test -s "$APP_DIR/Contents/Resources/licenses/openssl/LICENSE.txt"
+check "the staged OpenSSL text is the Apache-2.0" \
+    grep -q "Apache License" \
+        "$APP_DIR/Contents/Resources/licenses/openssl/LICENSE.txt"
+# Per-destination swept counts, printed as the runner listing; the floor
+# below is only what the vendored texts guarantee on every runner.
+for subdir in "$APP_DIR/Contents/Resources/licenses"/*/; do
+    swept="$(find "$subdir" -type f 2>/dev/null | wc -l | tr -d ' ')"
+    printf '  licences/%s: %s file(s)\n' "$(basename "$subdir")" "$swept"
+done
 licence_count="$(find "$APP_DIR/Contents/Resources/licenses" -type f 2>/dev/null | wc -l | tr -d ' ')"
 printf '  staged licence files: %s\n' "$licence_count"
-check "at least four licence files are staged" test "$licence_count" -ge 4
+check "at least seven licence files are staged" test "$licence_count" -ge 7
 
 # --- signature ---------------------------------------------------------------
 # An invalid ad-hoc signature will not run on Apple Silicon at all.

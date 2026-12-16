@@ -1182,8 +1182,30 @@ check("licenses/qt/LGPL-3.0.txt" in _macos_validator,
       "the macOS validator asserts the Qt LGPL-3.0 text is in the BUNDLE")
 check("GNU LESSER GENERAL PUBLIC LICENSE" in _macos_validator,
       "the macOS validator checks the staged Qt text is the LGPL, not just a file")
-check("licence_count" in _macos_validator and "-ge 4" in _macos_validator,
+check("licence_count" in _macos_validator and "-ge 7" in _macos_validator,
       "the macOS validator asserts a staged licence-file COUNT")
+_openssl_license = os.path.join(HERE, "..", "packaging", "common", "licenses",
+                                "openssl", "LICENSE.txt")
+check(os.path.isfile(_openssl_license),
+      "the OpenSSL licence text is vendored in the repository")
+_openssl_text = ""
+if os.path.isfile(_openssl_license):
+    with open(_openssl_license, encoding="utf-8") as handle:
+        _openssl_text = handle.read()
+check("Apache License" in _openssl_text and "Version 2.0" in _openssl_text,
+      "the vendored text is the Apache-2.0")
+check("openssl/LICENSE.txt" in _macos_build,
+      "the macOS build stages the vendored OpenSSL licence (statically linked)")
+check('"$OPENSSL_PREFIX/share"' in _macos_build,
+      "the macOS build sweeps licence-shaped files from $OPENSSL_PREFIX/share")
+check('"$BREW_PREFIX/opt/$dep/share"' in _macos_build,
+      "the macOS build sweeps licence-shaped files from the brew dependency "
+      "prefixes macdeployqt bundles from (freetype, harfbuzz, ICU, …)")
+check("licenses/openssl/LICENSE.txt" in _macos_validator,
+      "the macOS validator asserts the OpenSSL licence is in the BUNDLE")
+check("Apache License" in _macos_validator,
+      "the macOS validator checks the staged OpenSSL text is the Apache-2.0, "
+      "not just a file")
 for _needle in ("LSMinimumSystemVersion", "macos_floor_audit_bundle"):
     check(_needle in _macos_validator,
           f"the macOS validator lost part of the bundled-minos audit ({_needle})")
