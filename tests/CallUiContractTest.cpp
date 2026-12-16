@@ -9138,6 +9138,92 @@ Item {
                  "no QML surface may touch QSettings");
     }
 
+    void theCallMenuHeightDoesNotJumpWhenTheMicrophoneGainCrosses100()
+    {
+        AppController controller(AppController::MockBackend);
+        SettingsManager *settings = controller.settings();
+        QVERIFY(settings);
+        settings->setMicrophoneGain(99);
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(R"(
+import QtQuick
+import QtQuick.Controls
+import MatrixClient
+
+ApplicationWindow {
+    width: 800
+    height: 900
+    property alias menu: m
+    CallDeviceMenu { id: m; kind: "microphone" }
+}
+)"), QUrl(QStringLiteral("qrc:/callmenugainheighttest.qml")));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        std::unique_ptr<QObject> owner(component.create());
+        QVERIFY(owner != nullptr);
+        auto *menu = owner->property("menu").value<QObject *>();
+        QVERIFY(menu != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(menu, "open"));
+        QTRY_VERIFY_WITH_TIMEOUT(menu->property("visible").toBool(), 3000);
+        settle(5);
+
+        auto *slider = menu->findChild<QQuickItem *>(
+            QStringLiteral("callMenuMicGainSlider"));
+        auto *gainRow = menu->findChild<QQuickItem *>(
+            QStringLiteral("callMenuMicGainRow"));
+        auto *reset = menu->findChild<QQuickItem *>(
+            QStringLiteral("callMenuMicGainReset"));
+        QVERIFY2(slider && gainRow && reset,
+                 "the in-call menu lost its microphone gain rows");
+        QVERIFY(gainRow->property("visible").toBool());
+
+        auto heightsAt = [&settings, slider, gainRow, menu](
+                             int gain, qreal &rowHeight, qreal &menuHeight) {
+            settings->setMicrophoneGain(gain);
+            settle(5);
+            QCOMPARE(int(slider->property("value").toDouble()), gain);
+            rowHeight = gainRow->property("implicitHeight").toReal();
+            menuHeight = menu->property("implicitHeight").toReal();
+            QVERIFY2(rowHeight > 0 && menuHeight > rowHeight,
+                     "the menu height was not realised");
+        };
+
+        qreal row99 = 0, menu99 = 0, row101 = 0, menu101 = 0, row100 = 0,
+              menu100 = 0;
+        heightsAt(99, row99, menu99);
+        const qreal reset99 = reset->property("implicitHeight").toReal();
+        QVERIFY(reset->property("visible").toBool());
+
+        heightsAt(101, row101, menu101);
+        QVERIFY2(qAbs(row101 - row99) < 0.01 && qAbs(menu101 - menu99) < 0.01,
+                 qPrintable(QStringLiteral(
+                     "gain row %1 -> %2, menu %3 -> %4 across 100%")
+                                 .arg(row99).arg(row101)
+                                 .arg(menu99).arg(menu101)));
+        QVERIFY(reset->property("visible").toBool());
+
+        heightsAt(100, row100, menu100);
+        QVERIFY2(qAbs(row100 - row99) < 0.01 && qAbs(menu100 - menu99) < 0.01,
+                 qPrintable(QStringLiteral(
+                     "gain row %1 -> %2, menu %3 -> %4 at 100%")
+                                 .arg(row99).arg(row100)
+                                 .arg(menu99).arg(menu100)));
+        QVERIFY(!reset->property("visible").toBool());
+        QCOMPARE(reset->property("implicitHeight").toReal(), reset99);
+
+        auto *warning = menu->findChild<QQuickItem *>(
+            QStringLiteral("callMenuMicGainClipWarning"));
+        QVERIFY(warning);
+        settings->setMicrophoneGain(101);
+        settle(5);
+        QVERIFY(warning->property("visible").toBool());
+        settings->setMicrophoneGain(100);
+        settle(5);
+        QVERIFY(!warning->property("visible").toBool());
+    }
+
     void theCallMenuPointsAtTheSoundSectionOfSettings()
     {
         const QString menu =

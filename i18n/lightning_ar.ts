@@ -5298,12 +5298,12 @@ EXIF orientation: %4</source>
         <translation>مستوى صوت الإدخال</translation>
     </message>
     <message>
-        <location line="+56"/>
+        <location line="+63"/>
         <source>Above 100% amplifies and can clip.</source>
         <translation>ما فوق 100% يضخّم الصوت وقد يسبب تشويهًا.</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>Reset input volume</source>
         <translation>إعادة ضبط مستوى صوت الإدخال</translation>
     </message>

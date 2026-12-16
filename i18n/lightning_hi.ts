@@ -5206,12 +5206,12 @@ EXIF ओरिएंटेशन: %4</translation>
         <translation>इनपुट वॉल्यूम</translation>
     </message>
     <message>
-        <location line="+56"/>
+        <location line="+63"/>
         <source>Above 100% amplifies and can clip.</source>
         <translation>100% से ऊपर आवाज़ बढ़ती है और विकृत हो सकती है।</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>Reset input volume</source>
         <translation>इनपुट वॉल्यूम रीसेट करें</translation>
     </message>
