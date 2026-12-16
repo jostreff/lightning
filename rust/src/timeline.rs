@@ -13933,7 +13933,7 @@ mod thread_utd_tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_timeline_call_invite_replays_its_sync_payload() {
-        use matrix_sdk::ruma::api::client::sync::sync_events::v5;
+        use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
         use matrix_sdk::ruma::serde::Raw;
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
         use matrix_sdk_base::RequestedRequiredStates;
