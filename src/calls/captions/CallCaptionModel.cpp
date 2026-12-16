@@ -48,7 +48,7 @@ QHash<int, QByteArray> CallCaptionModel::roleNames() const
 {
     return {
         { TextRole, QByteArrayLiteral("text") },
-        { FinalRole, QByteArrayLiteral("final") },
+        { FinalRole, QByteArrayLiteral("segmentFinal") },
         { StartMsRole, QByteArrayLiteral("startMs") },
         { SequenceRole, QByteArrayLiteral("sequence") },
     };
