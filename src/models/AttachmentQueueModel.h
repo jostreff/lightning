@@ -3,7 +3,10 @@
 #include <QAbstractListModel>
 #include <QByteArray>
 #include <QDateTime>
+#include <QImage>
 #include <QList>
+#include <QPromise>
+#include <QRunnable>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -18,7 +21,6 @@
 #include <functional>
 #include <memory>
 
-class QImage;
 class QMimeData;
 class QTemporaryDir;
 
@@ -179,7 +181,7 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    Q_INVOKABLE QString addFile(const QUrl &fileUrl);
+    Q_INVOKABLE QString addFile(const QUrl &fileUrl, bool deferCapture = false);
     Q_INVOKABLE quint64 inspectPhoto(int row, const QString &mode);
     Q_INVOKABLE void reviewFolder(const QUrl &folder);
     Q_INVOKABLE void cancelFolderReview();
@@ -214,7 +216,7 @@ public:
         std::function<void(const QList<QUrl> &resolved)> done);
 
     QString addImageData(const QByteArray &bytes, const QString &mime,
-                         int width, int height);
+                         int width, int height, bool deferCapture = false);
     Q_INVOKABLE void removeAt(int row);
     Q_INVOKABLE void clearAll();
     Q_INVOKABLE void retryAt(int row);
@@ -228,6 +230,11 @@ public:
         qreal right, qreal bottom, int quarterTurns, bool mirror,
         const QVariantList &strokes);
     static constexpr qint64 kBackgroundEditPixels = 1024 * 1024;
+    // Clipboard images larger than this are scaled down before encoding, so a
+    // paste cannot cause an unbounded allocation or upload.
+    static constexpr int kPasteMaxEdge = 4096;
+    // Above this many pixels a paste is scaled and PNG-encoded on a worker.
+    static constexpr qint64 kAsyncPastePixels = 2000000;
     Q_INVOKABLE bool commitImageEdit(int row);
     Q_INVOKABLE void cancelImageEdit(int row);
 
@@ -382,4 +389,15 @@ private:
     lightning::WorkPermits::QueuedRequest m_archivePermitRequest;
     QHash<QString, lightning::WorkPermits::QueuedRequest> m_stripPermitRequests;
     int m_nextEditRequest = 1;
+};
+
+// Scales (to AttachmentQueueModel::kPasteMaxEdge) and PNG-encodes a pasted
+// image on a worker thread; the QByteArray promise resolves with the encoded
+// bytes, empty on failure.
+struct PasteEncodeRunnable final : public QRunnable
+{
+    QPromise<QByteArray> promise;
+    QImage image;
+
+    void run() override;
 };

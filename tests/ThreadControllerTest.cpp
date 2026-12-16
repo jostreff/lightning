@@ -16,7 +16,9 @@
 #include "crypto/E2eeDiagnostics.h"
 
 #include <QBuffer>
+#include <QClipboard>
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -270,6 +272,63 @@ private Q_SLOTS:
         QCOMPARE(staged.count(), 0);
         controller.openThread(kGeneral, firstRoot);
         QCOMPARE(controller.attachments()->rowCount(), 0);
+    }
+
+    void largeClipboardImagePasteStagesOffTheGuiThread()
+    {
+        MockMatrixClient client;
+        QVERIFY(login(client));
+        ThreadController controller;
+        StagedImageStore staged;
+        controller.setClient(&client);
+        controller.attachments()->setStagedImages(&staged);
+        const QString firstRoot = firstThreadRootId(client, kGeneral);
+        QVERIFY(!firstRoot.isEmpty());
+        controller.openThread(kGeneral, firstRoot);
+        QVERIFY(controller.attachmentsSupported());
+
+        QImage image(2560, 2560, QImage::Format_RGB32);
+        quint32 state = 0x1234567u;
+        uchar *bits = image.bits();
+        for (int y = 0; y < image.height(); ++y) {
+            uchar *row = bits + y * image.bytesPerLine();
+            for (int x = 0; x < image.width(); ++x) {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                row[x * 4 + 0] = uchar(state);
+                row[x * 4 + 1] = uchar(state >> 8);
+                row[x * 4 + 2] = uchar(state >> 16);
+                row[x * 4 + 3] = 0xff;
+            }
+        }
+        QGuiApplication::clipboard()->setImage(image);
+        QVERIFY(controller.pasteFromClipboard());
+        // The scale and PNG encode run on a worker: nothing staged yet.
+        QCOMPARE(controller.attachments()->rowCount(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.attachments()->rowCount(), 1,
+                                  15000);
+        controller.attachments()->removeAt(0);
+
+        // Send pressed while a second paste encodes: the text send cancels
+        // the live reply, so the landed image must carry the snapshot.
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(),
+                                  ThreadController::Ready, kSignalTimeoutMs);
+        auto *model = controller.model();
+        QVERIFY(model->rowCount(QModelIndex()) > 1);
+        const QString replyId = model
+            ->data(model->index(1, 0), TimelineModel::EventIdRole).toString();
+        QVERIFY(!replyId.isEmpty());
+        controller.beginReply(replyId);
+        QVERIFY(controller.inReply());
+        QVERIFY(controller.pasteFromClipboard());
+        QCOMPARE(controller.attachments()->rowCount(), 0);
+        controller.sendText(QStringLiteral("thread caption"));
+        QTRY_COMPARE_WITH_TIMEOUT(client.lastAttachmentReplyToForTest(),
+                                  replyId, 15000);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.attachments()->rowCount(), 0,
+                                  15000);
+        QGuiApplication::clipboard()->setText(QStringLiteral(""));
     }
 
     void aQueuedPictureStaysWithItsThreadUntilSignOut()

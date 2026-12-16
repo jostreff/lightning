@@ -147,6 +147,9 @@ void MentionSuggestionModel::onRoomMembersReceived(quint64 opId,
         mem.avatarMxc = row.value(QStringLiteral("avatarUrl")).toString();
         mem.role = row.value(QStringLiteral("role")).toString();
         mem.ambiguous = row.value(QStringLiteral("ambiguous")).toBool();
+        mem.foldedName = mem.displayName.toCaseFolded();
+        mem.foldedLocalpart = localpartOf(uid).toCaseFolded();
+        mem.foldedUserId = uid.toCaseFolded();
         members.append(mem);
     }
     m_all = members;
@@ -175,6 +178,44 @@ void MentionSuggestionModel::onLoggedOut()
     clearResults();
 }
 
+namespace {
+
+int scoreFoldedHaystack(const QString &q, const QString &hay,
+                        int prefixScore, int subScore)
+{
+    if (hay.isEmpty())
+        return -1;
+    if (hay.startsWith(q))
+        return prefixScore;
+    // Word-start scan over space-separated segments, no allocations.
+    const QStringView sv(hay);
+    const QStringView qv(q);
+    int at = 0;
+    while (at < hay.size()) {
+        const int space = hay.indexOf(QLatin1Char(' '), at);
+        const int end = space < 0 ? hay.size() : space;
+        if (end - at >= q.size() && sv.mid(at, q.size()) == qv)
+            return prefixScore - 10;
+        if (space < 0)
+            break;
+        at = space + 1;
+    }
+    return hay.contains(q) ? subScore : -1;
+}
+
+int scoreMemberFolded(const QString &q, const QString &foldedName,
+                      const QString &foldedLocalpart,
+                      const QString &foldedUserId)
+{
+    int best = -1;
+    best = qMax(best, scoreFoldedHaystack(q, foldedName, 100, 40));
+    best = qMax(best, scoreFoldedHaystack(q, foldedLocalpart, 90, 30));
+    best = qMax(best, scoreFoldedHaystack(q, foldedUserId, 80, 20));
+    return best;
+}
+
+} // namespace
+
 int MentionSuggestionModel::matchScore(const QString &query,
                                        const QString &displayName,
                                        const QString &userId)
@@ -182,38 +223,9 @@ int MentionSuggestionModel::matchScore(const QString &query,
     const QString q = query.trimmed().toCaseFolded();
     if (q.isEmpty())
         return 1;
-
-    const QString name = displayName.toCaseFolded();
-    const QString localpart = localpartOf(userId).toCaseFolded();
-    const QString mxid = userId.toCaseFolded();
-
-    int best = -1;
-    const auto consider = [&](const QString &hay, int prefixScore,
-                              int subScore) {
-        if (hay.isEmpty())
-            return;
-        if (hay.startsWith(q)) {
-            best = qMax(best, prefixScore);
-            return;
-        }
-        bool wordStart = false;
-        const auto words = hay.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-        for (const QString &w : words) {
-            if (w.startsWith(q)) {
-                wordStart = true;
-                break;
-            }
-        }
-        if (wordStart)
-            best = qMax(best, prefixScore - 10);
-        else if (hay.contains(q))
-            best = qMax(best, subScore);
-    };
-
-    consider(name, 100, 40);
-    consider(localpart, 90, 30);
-    consider(mxid, 80, 20);
-    return best;
+    return scoreMemberFolded(q, displayName.toCaseFolded(),
+                             localpartOf(userId).toCaseFolded(),
+                             userId.toCaseFolded());
 }
 
 static bool matchesRoomMention(const QString &query)
@@ -235,6 +247,7 @@ void MentionSuggestionModel::setRoomMentionAllowed(bool allowed)
 
 void MentionSuggestionModel::rebuild()
 {
+    const QString q = m_query.trimmed().toCaseFolded();
     struct Scored {
         const Member *member;
         int score;
@@ -242,7 +255,8 @@ void MentionSuggestionModel::rebuild()
     QList<Scored> scored;
     scored.reserve(m_all.size());
     for (const Member &m : m_all) {
-        const int s = matchScore(m_query, m.displayName, m.userId);
+        const int s = q.isEmpty() ? 1 : scoreMemberFolded(
+            q, m.foldedName, m.foldedLocalpart, m.foldedUserId);
         if (s >= 0)
             scored.append({&m, s});
     }
@@ -268,6 +282,17 @@ void MentionSuggestionModel::rebuild()
     for (int i = 0; i < scored.size() && i < kMaxResults; ++i)
         next.append(*scored.at(i).member);
 
+    bool unchanged = next.size() == m_results.size();
+    for (int i = 0; unchanged && i < next.size(); ++i) {
+        const Member &a = next.at(i);
+        const Member &b = m_results.at(i);
+        unchanged = a.userId == b.userId
+            && a.displayName == b.displayName
+            && a.avatarMxc == b.avatarMxc && a.role == b.role
+            && a.ambiguous == b.ambiguous && a.isRoom == b.isRoom;
+    }
+    if (unchanged)
+        return;
     beginResetModel();
     m_results = next;
     endResetModel();

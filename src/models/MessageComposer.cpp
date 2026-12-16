@@ -18,6 +18,10 @@
 
 #include <QBuffer>
 #include <QClipboard>
+#include <QFutureWatcher>
+#include <QPromise>
+#include <QRunnable>
+#include <QThreadPool>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -36,9 +40,6 @@ namespace {
 // calls itself; renew just before expiry. Text is never forwarded.
 constexpr int kTypingRefreshMs = 3000;
 constexpr int kTypingTimeoutMs = 4000;
-// Clipboard images larger than this are scaled down before encoding, so a
-// paste cannot cause an unbounded allocation or upload.
-constexpr int kMaxPasteEdge = 4096;
 constexpr int kDraftSaveMs = 1000;
 // A Matrix event is capped at 65,536 bytes of canonical JSON (the server answers
 // M_TOO_LARGE); the envelope (sender, room, hashes, signatures, auth and prev
@@ -407,6 +408,25 @@ void MessageComposer::addAttachment(const QUrl &fileUrl)
         Q_EMIT attachmentRejected(reason);
 }
 
+void MessageComposer::addAttachments(const QVariantList &fileUrls)
+{
+    if (!attachmentsSupported()) {
+        Q_EMIT attachmentRejected(
+            tr("Attachments are not supported on this backend."));
+        return;
+    }
+    // Rows land at once; each file copy runs on the artifact worker, so a
+    // multi-file pick does not read and hash every file on the GUI thread.
+    for (const QVariant &value : fileUrls) {
+        const QUrl url = value.toUrl();
+        if (!url.isValid())
+            continue;
+        const QString reason = m_attachments->addFile(url, true);
+        if (!reason.isEmpty())
+            Q_EMIT attachmentRejected(reason);
+    }
+}
+
 void MessageComposer::addDroppedAttachments(const QList<QUrl> &urls,
                                             const QString &portalKey)
 {
@@ -433,8 +453,11 @@ void MessageComposer::addDroppedAttachments(const QList<QUrl> &urls,
                 Q_EMIT attachmentRejected(tr("That file cannot be read."));
                 return;
             }
-            for (const QUrl &url : resolved)
-                addAttachment(url);
+            for (const QUrl &url : resolved) {
+                const QString reason = m_attachments->addFile(url, true);
+                if (!reason.isEmpty())
+                    Q_EMIT attachmentRejected(reason);
+            }
             Q_EMIT droppedAttachmentsResolved();
         });
 }
@@ -464,9 +487,79 @@ bool MessageComposer::pasteFromClipboard()
 
     if (QImage image = AttachmentQueueModel::clipboardImage(mime);
         !image.isNull()) {
-        if (image.width() > kMaxPasteEdge || image.height() > kMaxPasteEdge)
-            image = image.scaled(kMaxPasteEdge, kMaxPasteEdge,
-                                 Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        if (qint64(image.width()) * image.height()
+            > AttachmentQueueModel::kAsyncPastePixels) {
+            const QString roomId = m_roomId;
+            const quint64 generation = m_dropGeneration;
+            const MatrixClient *client = m_client;
+            const QString userId = m_client->currentUserId();
+            const QSize scaledSize =
+                (image.width() > AttachmentQueueModel::kPasteMaxEdge
+                 || image.height() > AttachmentQueueModel::kPasteMaxEdge)
+                ? QSize(image.width(), image.height()).scaled(
+                      AttachmentQueueModel::kPasteMaxEdge,
+                      AttachmentQueueModel::kPasteMaxEdge,
+                      Qt::KeepAspectRatio)
+                : image.size();
+            ++m_pasteEncodePending;
+            auto *watcher = new QFutureWatcher<QByteArray>(this);
+            connect(watcher, &QFutureWatcher<QByteArray>::finished, this,
+                    [this, watcher, roomId, generation, client, userId,
+                     scaledSize]() {
+                        const QByteArray bytes = watcher->result();
+                        watcher->deleteLater();
+                        --m_pasteEncodePending;
+                        const bool drained = m_pasteEncodePending == 0;
+                        const bool sendPending = m_pasteSendPending;
+                        const QString replyTo = m_pasteReplyToEventId;
+                        const QString threadRoot = m_pasteThreadRootId;
+                        if (drained)
+                            clearPasteSendPending();
+                        if (m_roomId != roomId
+                            || m_dropGeneration != generation
+                            || m_client != client || !m_client
+                            || m_client->currentUserId() != userId)
+                            return;
+                        if (bytes.isEmpty()) {
+                            Q_EMIT attachmentRejected(
+                                tr("The clipboard image could not be read."));
+                            return;
+                        }
+                        const QString reason = m_attachments->addImageData(
+                            bytes, QStringLiteral("image/png"),
+                            scaledSize.width(), scaledSize.height(), true);
+                        if (!reason.isEmpty()) {
+                            Q_EMIT attachmentRejected(reason);
+                            return;
+                        }
+                        // A Send pressed while this encode ran owns the row,
+                        // with the target that send captured.
+                        if (sendPending) {
+                            auto &entries = m_attachments->entries();
+                            if (!entries.isEmpty()) {
+                                entries.last().sendRequested = true;
+                                if (!threadRoot.isEmpty())
+                                    entries.last().threadRootId = threadRoot;
+                                if (!replyTo.isEmpty())
+                                    entries.last().replyToEventId = replyTo;
+                                m_attachments->prioritizeSendPreparation(
+                                    entries.last());
+                            }
+                            pumpAttachments();
+                        }
+                    });
+            auto *encode = new PasteEncodeRunnable();
+            encode->image = image;
+            watcher->setFuture(encode->promise.future());
+            QThreadPool::globalInstance()->start(encode);
+            return true;
+        }
+        if (image.width() > AttachmentQueueModel::kPasteMaxEdge
+            || image.height() > AttachmentQueueModel::kPasteMaxEdge)
+            image = image.scaled(AttachmentQueueModel::kPasteMaxEdge,
+                                 AttachmentQueueModel::kPasteMaxEdge,
+                                 Qt::KeepAspectRatio,
+                                 Qt::SmoothTransformation);
         QByteArray bytes;
         QBuffer buffer(&bytes);
         buffer.open(QIODevice::WriteOnly);
@@ -740,6 +833,8 @@ QVariantMap MessageComposer::prepareAttachmentsForSchedule(
     };
     // The dialog snapshot names the room; the composer may have moved since.
     if (!m_client || m_roomId.isEmpty() || roomId != m_roomId)
+        return incomplete();
+    if (m_pasteEncodePending > 0)
         return incomplete();
     // Decide before uploading anything: a row still preparing, a failed row,
     // or a changed source keeps the whole tray and draft for the user.
@@ -1243,6 +1338,8 @@ bool MessageComposer::finishParkedAttachment(quint64 opId, bool settled)
 
 void MessageComposer::discardAllAttachments()
 {
+    ++m_dropGeneration;
+    clearPasteSendPending();
     m_attachments->clearAll();
     for (const auto &entries : std::as_const(m_parkedAttachments))
         m_attachments->discardEntries(entries);
@@ -1260,13 +1357,17 @@ void MessageComposer::setText(const QString &t)
         m_seedEchoSwallowed = true;
         return;
     }
+    const QVariantList oldRanges = mentionRanges();
+    const QVariantList oldCompletions = commandCompletions();
     m_mentionRefs = mention::shiftRefs(m_mentionRefs, m_text, t);
     m_emoticonRefs = shiftEmoticonRefs(m_emoticonRefs, m_text, t);
     m_text = t;
     Q_EMIT textChanged();
-    Q_EMIT mentionRangesChanged();
+    if (mentionRanges() != oldRanges)
+        Q_EMIT mentionRangesChanged();
     setCommandError(QString());
-    Q_EMIT commandCompletionsChanged();
+    if (commandCompletions() != oldCompletions)
+        Q_EMIT commandCompletionsChanged();
     updateCanSend();
     refreshTypingState();
     if (m_drafts && !m_restoringDraft && !m_roomId.isEmpty())
@@ -1401,8 +1502,10 @@ void MessageComposer::sendInternal(bool allowCommands)
                                   editBody, mentionIds, editSpec);
     } else {
         const bool captioned = takeTextAsCaption(body, mentionIds);
+        recordPasteSendPending();
         const bool hold = m_undoSendSeconds > 0 && !captioned
-            && !body.isEmpty() && !hasAttachments();
+            && !body.isEmpty() && !hasAttachments()
+            && m_pasteEncodePending == 0;
         if (!hold)
             dispatchAttachments();
         if (!body.isEmpty() && !captioned) {
@@ -1443,7 +1546,9 @@ void MessageComposer::sendPrepared(const QString &body, const QString &html,
         m_client->editMessage(editTargetTimelineId(), m_editingEventId, body,
                               mentionUserIds, spec);
     } else {
-        if (m_undoSendSeconds > 0 && !hasAttachments()) {
+        recordPasteSendPending();
+        if (m_undoSendSeconds > 0 && !hasAttachments()
+            && m_pasteEncodePending == 0) {
             beginHeldSend(body, mentionUserIds, spec, true);
             finishSuccessfulSend();
             return;
@@ -1685,6 +1790,8 @@ bool MessageComposer::executeCommand(const SlashCommands::Parse &parsed,
         clear();
     };
     actions.clearComposer = [this] {
+        ++m_dropGeneration;
+        clearPasteSendPending();
         if (m_attachments)
             m_attachments->clearAll();
         stopTyping();

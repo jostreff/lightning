@@ -77,6 +77,11 @@ private:
         QString role;
         bool ambiguous = false;
         bool isRoom = false;
+        // Case-folded forms cached at load; a keystroke must not re-fold the
+        // whole member list.
+        QString foldedName;
+        QString foldedLocalpart;
+        QString foldedUserId;
     };
 
     void requestMembers();

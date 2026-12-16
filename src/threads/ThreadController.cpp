@@ -15,6 +15,8 @@
 #include <QBuffer>
 #include <QClipboard>
 #include <QFile>
+#include <QFutureWatcher>
+#include <QThreadPool>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
@@ -25,7 +27,6 @@
 #include <utility>
 
 namespace {
-constexpr int kMaxPasteEdge = 4096;
 Q_LOGGING_CATEGORY(lcThread, "matrix.thread")
 }
 
@@ -634,6 +635,8 @@ void ThreadController::sendTextInternal(const QString &body, bool allowCommands)
                 clearComposerText();
             };
             actions.clearComposer = [this] {
+                ++m_dropGeneration;
+                clearPasteSendPending();
                 m_attachments->clearAll();
                 cancelReply();
                 clearComposerText();
@@ -670,6 +673,7 @@ void ThreadController::sendTextInternal(const QString &body, bool allowCommands)
             break;
         }
     }
+    recordPasteSendPending();
     const bool dispatched = dispatchAttachments();
     if (outBody.isEmpty()) {
         if (dispatched) {
@@ -688,6 +692,7 @@ void ThreadController::sendPrepared(const QString &body, const QString &html,
     if (!m_client || m_state == Closed || m_roomId.isEmpty()
         || m_rootEventId.isEmpty() || body.trimmed().isEmpty())
         return;
+    recordPasteSendPending();
     dispatchAttachments();
     sendThreadBody(body, mentionUserIds,
                    html.isEmpty()
@@ -851,6 +856,23 @@ void ThreadController::addAttachment(const QUrl &fileUrl)
         Q_EMIT attachmentRejected(reason);
 }
 
+void ThreadController::addAttachments(const QVariantList &fileUrls)
+{
+    if (!attachmentsSupported()) {
+        Q_EMIT attachmentRejected(
+            tr("Attachments are not supported on this backend."));
+        return;
+    }
+    for (const QVariant &value : fileUrls) {
+        const QUrl url = value.toUrl();
+        if (!url.isValid())
+            continue;
+        const QString reason = m_attachments->addFile(url, true);
+        if (!reason.isEmpty())
+            Q_EMIT attachmentRejected(reason);
+    }
+}
+
 void ThreadController::addDroppedAttachments(const QList<QUrl> &urls,
                                              const QString &portalKey)
 {
@@ -878,8 +900,11 @@ void ThreadController::addDroppedAttachments(const QList<QUrl> &urls,
                 Q_EMIT attachmentRejected(tr("That file cannot be read."));
                 return;
             }
-            for (const QUrl &url : resolved)
-                addAttachment(url);
+            for (const QUrl &url : resolved) {
+                const QString reason = m_attachments->addFile(url, true);
+                if (!reason.isEmpty())
+                    Q_EMIT attachmentRejected(reason);
+            }
         });
 }
 
@@ -908,9 +933,75 @@ bool ThreadController::pasteFromClipboard()
 
     if (QImage image = AttachmentQueueModel::clipboardImage(mime);
         !image.isNull()) {
-        if (image.width() > kMaxPasteEdge || image.height() > kMaxPasteEdge)
-            image = image.scaled(kMaxPasteEdge, kMaxPasteEdge,
-                                 Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        if (qint64(image.width()) * image.height()
+            > AttachmentQueueModel::kAsyncPastePixels) {
+            const QString roomId = m_roomId;
+            const QString rootId = m_rootEventId;
+            const quint64 generation = m_dropGeneration;
+            const MatrixClient *client = m_client;
+            const QString userId = m_client->currentUserId();
+            const QSize scaledSize =
+                (image.width() > AttachmentQueueModel::kPasteMaxEdge
+                 || image.height() > AttachmentQueueModel::kPasteMaxEdge)
+                ? QSize(image.width(), image.height()).scaled(
+                      AttachmentQueueModel::kPasteMaxEdge,
+                      AttachmentQueueModel::kPasteMaxEdge,
+                      Qt::KeepAspectRatio)
+                : image.size();
+            ++m_pasteEncodePending;
+            auto *watcher = new QFutureWatcher<QByteArray>(this);
+            connect(watcher, &QFutureWatcher<QByteArray>::finished, this,
+                    [this, watcher, roomId, rootId, generation, client,
+                     userId, scaledSize]() {
+                        const QByteArray bytes = watcher->result();
+                        watcher->deleteLater();
+                        --m_pasteEncodePending;
+                        const bool drained = m_pasteEncodePending == 0;
+                        const bool sendPending = m_pasteSendPending;
+                        const QString replyTo = m_pasteReplyToEventId;
+                        if (drained)
+                            clearPasteSendPending();
+                        if (m_roomId != roomId || m_rootEventId != rootId
+                            || m_dropGeneration != generation
+                            || m_client != client || !m_client
+                            || m_client->currentUserId() != userId)
+                            return;
+                        if (bytes.isEmpty()) {
+                            Q_EMIT attachmentRejected(
+                                tr("The clipboard image could not be read."));
+                            return;
+                        }
+                        const QString reason = m_attachments->addImageData(
+                            bytes, QStringLiteral("image/png"),
+                            scaledSize.width(), scaledSize.height(), true);
+                        if (!reason.isEmpty()) {
+                            Q_EMIT attachmentRejected(reason);
+                            return;
+                        }
+                        if (sendPending) {
+                            auto &entries = m_attachments->entries();
+                            if (!entries.isEmpty()) {
+                                entries.last().sendRequested = true;
+                                if (!replyTo.isEmpty())
+                                    entries.last().replyToEventId = replyTo;
+                                m_attachments->prioritizeSendPreparation(
+                                    entries.last());
+                            }
+                            pumpAttachments();
+                        }
+                    });
+            auto *encode = new PasteEncodeRunnable();
+            encode->image = image;
+            watcher->setFuture(encode->promise.future());
+            QThreadPool::globalInstance()->start(encode);
+            return true;
+        }
+        if (image.width() > AttachmentQueueModel::kPasteMaxEdge
+            || image.height() > AttachmentQueueModel::kPasteMaxEdge)
+            image = image.scaled(AttachmentQueueModel::kPasteMaxEdge,
+                                 AttachmentQueueModel::kPasteMaxEdge,
+                                 Qt::KeepAspectRatio,
+                                 Qt::SmoothTransformation);
         QByteArray bytes;
         QBuffer buffer(&bytes);
         buffer.open(QIODevice::WriteOnly);
@@ -1220,6 +1311,8 @@ void ThreadController::pumpParked(const QString &key)
 
 void ThreadController::discardAllAttachments()
 {
+    ++m_dropGeneration;
+    clearPasteSendPending();
     m_attachments->clearAll();
     for (const auto &entries : std::as_const(m_parkedAttachments))
         m_attachments->discardEntries(entries);
