@@ -526,7 +526,7 @@ pub unsafe extern "C" fn mx_rust_oauth_discover(
 
 fn requested_device_id(raw: &str) -> Option<OwnedDeviceId> {
     let device = raw.trim();
-    (!device.isEmpty()).then(|| OwnedDeviceId::from(device))
+    (!device.is_empty()).then(|| OwnedDeviceId::from(device))
 }
 
 #[no_mangle]
