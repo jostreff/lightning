@@ -142,6 +142,7 @@ private Q_SLOTS:
     void cleanup();
 
     void aCallIsNotARoomUpdate();
+    void anIgnoredSendersCallRowIsHidden();
 
     void onlyTheNewestCallRowCanBeJoined();
     void aCallBreaksTheActivityRunAroundIt();
@@ -264,6 +265,63 @@ void StateActivityGroupingTest::aCallIsNotARoomUpdate()
                 .toList().isEmpty());
     QCOMPARE(m_model->data(idx, TimelineModel::CallEventTextRole).toString(),
              QStringLiteral("Alice started a call."));
+}
+
+void StateActivityGroupingTest::anIgnoredSendersCallRowIsHidden()
+{
+    const QString carol = QStringLiteral("@carol:example.org");
+    TimelineEvent bobCall = makeCustomState(QStringLiteral("$bob-call"),
+                                            QStringLiteral("m.call"), QString{},
+                                            {}, QStringLiteral("@bob:example.org"));
+    bobCall.body = QString{};
+    TimelineEvent carolText = makeMessage(QStringLiteral("$carol-text"),
+                                          QStringLiteral("hello"));
+    carolText.sender = carol;
+    TimelineEvent carolCall = makeCustomState(QStringLiteral("$carol-call"),
+                                              QStringLiteral("m.call.video"), QString{},
+                                              {}, carol);
+    carolCall.body = QString{};
+    m_client->mirror = { bobCall, carolText, carolCall };
+    m_model->setRoomId(kRoom);
+
+    QCOMPARE(m_model->latestCallEventId(), QStringLiteral("$carol-call"));
+    QVERIFY(!m_model->data(m_model->index(2), TimelineModel::IgnoredCallRole).toBool());
+
+    Q_EMIT m_client->ignoredUsersChanged({ carol });
+
+    QVERIFY(m_model->data(m_model->index(2), TimelineModel::IgnoredCallRole).toBool());
+    QVERIFY(!m_model->data(m_model->index(0), TimelineModel::IgnoredCallRole).toBool());
+    QVERIFY(!m_model->data(m_model->index(1), TimelineModel::IgnoredCallRole).toBool());
+    QCOMPARE(m_model->latestCallEventId(), QStringLiteral("$bob-call"));
+
+    TimelineEvent carolCall2 = makeCustomState(QStringLiteral("$carol-call-2"),
+                                               QStringLiteral("m.call"), QString{},
+                                               {}, carol);
+    carolCall2.body = QString{};
+    m_client->mirror.append(carolCall2);
+    Q_EMIT m_client->eventAppended(kRoom, carolCall2);
+    QCOMPARE(m_model->rowCount(), 4);
+    QVERIFY(m_model->data(m_model->index(3), TimelineModel::IgnoredCallRole).toBool());
+    QCOMPARE(m_model->latestCallEventId(), QStringLiteral("$bob-call"));
+
+    m_client->mirror = {
+        makeStateChange(QStringLiteral("$s0"), QStringLiteral("Alice changed the topic.")),
+        carolCall,
+        makeStateChange(QStringLiteral("$s1"), QStringLiteral("Bob changed the room name.")),
+    };
+    m_model->setRoomId(QString{});
+    m_model->setRoomId(kRoom);
+    QCOMPARE(m_model->data(m_model->index(0),
+                           TimelineModel::StateGroupEntriesRole).toList().size(),
+             2);
+    QVERIFY(m_model->data(m_model->index(1), TimelineModel::IgnoredCallRole).toBool());
+
+    Q_EMIT m_client->ignoredUsersChanged({});
+    QVERIFY(!m_model->data(m_model->index(1), TimelineModel::IgnoredCallRole).toBool());
+    QCOMPARE(m_model->latestCallEventId(), QStringLiteral("$carol-call"));
+    QCOMPARE(m_model->data(m_model->index(0),
+                           TimelineModel::StateGroupEntriesRole).toList().size(),
+             1);
 }
 
 void StateActivityGroupingTest::aCallBreaksTheActivityRunAroundIt()
