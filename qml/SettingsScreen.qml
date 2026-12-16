@@ -1262,7 +1262,7 @@ Item {
         // Repeat until the pane holds still: a section change relayouts the
         // pane in the polish pass before the next frame, so the first y read
         // can be stale. One frame apart, stopping when two passes agree,
-        // bounded at twelve.
+        // bounded at sixty-four so a late-incubated section is found.
         searchRevealSettle.ticks = 0
         searchRevealSettle.lastTop = -1
         searchRevealSettle.restart()
@@ -1668,15 +1668,20 @@ Item {
         property real lastTop: -1
         onTriggered: {
             var top = root.applySearchReveal(false)
-            if (top < 0 || (lastTop >= 0 && Math.abs(top - lastTop) < 0.5)
-                || ++ticks >= 12) {
+            if (top >= 0 && lastTop < 0)
+                root.applySearchReveal(true)
+            var settled = top >= 0 && lastTop >= 0
+                          && Math.abs(top - lastTop) < 0.5
+            ++ticks
+            if (settled || ticks >= 64) {
                 root.outlinePinnedY = contentFlick.contentY
                 running = false
                 ticks = 0
                 lastTop = -1
                 return
             }
-            lastTop = top
+            if (top >= 0)
+                lastTop = top
         }
     }
 

@@ -157,6 +157,82 @@ private slots:
         delete m_controller;
     }
 
+    void searchRevealIntoUnvisitedShortcutsSectionFlashesHalo()
+    {
+        m_controller->showSettingsSection(QStringLiteral("appearance"));
+        QTRY_VERIFY_WITH_TIMEOUT(item("settingsSearchField"), 5000);
+        QVERIFY2(!item("shortcutRow_nav.historyBack"),
+                 "the shortcuts section was already built before its first visit");
+        auto *screenRoot = screen();
+        auto *search = item("settingsSearchField");
+        auto *flick = item("settingsContentFlick");
+        QVERIFY(screenRoot && search && flick);
+        search->setProperty("text", QStringLiteral("Alt+Left"));
+        QCoreApplication::processEvents();
+        int hitIndex = -1;
+        const QVariantList hits =
+            screenRoot->property("matchedSearchResults").toList();
+        for (int i = 0; i < hits.size(); ++i) {
+            if (hits.at(i).toMap().value(QStringLiteral("anchor")).toString()
+                == QStringLiteral("shortcutRow_nav.historyBack"))
+                hitIndex = i;
+        }
+        QVERIFY2(hitIndex >= 0,
+                 "searching \"Alt+Left\" returns no History Back shortcut");
+        auto *title = item(qPrintable(
+            QStringLiteral("settingsSearchResultTitle_%1").arg(hitIndex)));
+        QVERIFY2(title, "the shortcut search result has no title item");
+
+        clickItem(title);
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (row = item("shortcutRow_nav.historyBack")) != nullptr, 5000);
+        auto *halo = item("settingsSearchRevealHalo");
+        QVERIFY(row && halo);
+
+        qreal top = -1;
+        qreal contentY = -1;
+        qreal haloOpacity = 0;
+        qreal haloY = -1;
+        QString section;
+        bool revealed = false;
+        for (int i = 0; i < 500; ++i) {
+            auto *content =
+                flick->property("contentItem").value<QQuickItem *>();
+            section = screenRoot->property("section").toString();
+            if (content && section == QLatin1String("shortcuts")
+                && row->isVisible() && halo->opacity() > 0.5) {
+                top = row->mapToItem(content, QPointF(0, 0)).y();
+                contentY = flick->property("contentY").toReal();
+                if (top >= contentY && top <= contentY + flick->height()) {
+                    haloOpacity = halo->opacity();
+                    haloY = halo->y();
+                    revealed = true;
+                    break;
+                }
+            }
+            QTest::qWait(10);
+        }
+        search->setProperty("text", QString());
+        QCoreApplication::processEvents();
+
+        QVERIFY2(revealed,
+                 "a search reveal into an unvisited section never scrolled "
+                 "to the row with the halo lit");
+        QCOMPARE(section, QStringLiteral("shortcuts"));
+        QVERIFY2(contentY > 0.0,
+                 "clicking the shortcut result left the page at the top");
+        QVERIFY2(top >= contentY && top <= contentY + flick->height(),
+                 qPrintable(QStringLiteral(
+                     "the shortcut row is at %1 and the viewport shows %2..%3")
+                         .arg(top).arg(contentY).arg(contentY + flick->height())));
+        QVERIFY2(haloOpacity > 0.5, "the reveal halo never lit");
+        QVERIFY2(qAbs(haloY - top) < 12.0,
+                 qPrintable(QStringLiteral(
+                     "the halo is at y=%1 and the row it names at y=%2")
+                         .arg(haloY).arg(top)));
+    }
+
     void navigationSweepKeepsVisitedSectionsAcrossClose()
     {
         QElapsedTimer timer;
@@ -427,13 +503,15 @@ private slots:
                  QStringLiteral(""));
         QCOMPARE(item("healthRecoveryField")->property("text").toString(),
                  QStringLiteral(""));
-
-        m_controller->showSettingsSection(QStringLiteral("sessions"));
         QTRY_VERIFY_WITH_TIMEOUT(item("sessionsRecoveryField"), 5000);
         QCOMPARE(item("sessionsRecoveryField")->property("text").toString(),
                  QStringLiteral(""));
+        QTRY_VERIFY_WITH_TIMEOUT(item("plainVerifyRecoveryField"), 5000);
         QCOMPARE(item("plainVerifyRecoveryField")->property("text").toString(),
                  QStringLiteral(""));
+
+        m_controller->showSettingsSection(QStringLiteral("sessions"));
+        QTRY_VERIFY_WITH_TIMEOUT(item("sessionsRecoveryField"), 5000);
 
         m_controller->showMain();
         QCoreApplication::processEvents();
