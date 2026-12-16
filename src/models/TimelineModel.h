@@ -608,6 +608,10 @@ private:
     QList<TimelineEvent> m_events;
     QSet<QString> m_ignoredUsers;
     void setIgnoredUsers(const QStringList &users);
+    void askIgnoredUsers();
+    quint64 m_ignoredAskOp = 0;
+    quint64 m_ignoredFloorOp = 0;
+    quint64 m_ignoredStaleOp = 0;
     QString m_latestCallEventId;
     QHash<QString, int> m_threadReplyCounts;
     void rebuildThreadReplyIndex();

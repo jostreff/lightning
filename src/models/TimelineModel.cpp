@@ -353,16 +353,40 @@ void TimelineModel::setIgnoredUsers(const QStringList &users)
     for (const QString &user : std::as_const(next))
         if (!m_ignoredUsers.contains(user))
             flipped.insert(user);
-    m_ignoredUsers = next;
+    const bool unreadBefore = firstUnreadShown();
+    const QHash<QString, QString> receiptsBefore = receiptPositionsByEvent();
+    QList<int> flippedRows;
+    QList<bool> hostedBefore;
     for (int row = 0; row < m_events.size(); ++row) {
         const auto &e = m_events.at(row);
         if (isCallEventRow(e) && flipped.contains(e.sender)) {
-            const auto idx = index(row);
-            Q_EMIT dataChanged(idx, idx, { IgnoredCallRole });
-            emitPresentationGroupingChanged(row - 1, row + 1);
+            flippedRows.append(row);
+            hostedBefore.append(rowHostsReceipts(row));
         }
     }
+    m_ignoredUsers = next;
+    for (int i = 0; i < flippedRows.size(); ++i) {
+        const int row = flippedRows.at(i);
+        const auto idx = index(row);
+        Q_EMIT dataChanged(idx, idx, { IgnoredCallRole });
+        emitPresentationGroupingChanged(row - 1, row + 1);
+        announceReceiptHost(row, receiptsBefore,
+                            hostedBefore.at(i) != rowHostsReceipts(row), false);
+    }
+    if (firstUnreadShown() != unreadBefore)
+        Q_EMIT firstUnreadShownChanged();
     refreshLatestCallEvent();
+}
+
+void TimelineModel::askIgnoredUsers()
+{
+    if (!m_client || !m_client->supportsIgnoredUsers())
+        return;
+    const quint64 op = m_client->requestIgnoredUsers();
+    if (op != 0) {
+        m_ignoredAskOp = op;
+        m_ignoredFloorOp = op;
+    }
 }
 
 void TimelineModel::refreshLatestCallEvent()
@@ -662,6 +686,9 @@ void TimelineModel::setClient(MatrixClient *client)
         m_client->disconnect(this);
     m_client = client;
     m_ignoredUsers.clear();
+    m_ignoredAskOp = 0;
+    m_ignoredFloorOp = 0;
+    m_ignoredStaleOp = 0;
     ++m_viewGeneration;
     m_sharedSeekability.clear();
     m_selfUserId = m_client ? m_client->currentUserId() : QString{};
@@ -720,18 +747,34 @@ void TimelineModel::setClient(MatrixClient *client)
                 [this](const QString &userId) {
                     m_selfUserId = userId;
                     refreshSentReceipt();
-                    if (m_client && m_client->supportsIgnoredUsers())
-                        m_client->requestIgnoredUsers();
+                    askIgnoredUsers();
                 });
         connect(m_client, &MatrixClient::ignoredUsersChanged, this,
-                [this](const QStringList &users) { setIgnoredUsers(users); });
+                [this](const QStringList &users) {
+                    if (m_ignoredAskOp != 0) {
+                        m_ignoredStaleOp = m_ignoredAskOp;
+                        m_ignoredAskOp = 0;
+                    }
+                    setIgnoredUsers(users);
+                });
         connect(m_client, &MatrixClient::ignoredUsersReceived, this,
-                [this](quint64, bool ok, const QStringList &users) {
+                [this](quint64 opId, bool ok, const QStringList &users) {
+                    if (opId != 0 && m_ignoredFloorOp != 0
+                        && opId < m_ignoredFloorOp)
+                        return;
+                    if (opId != 0 && m_ignoredStaleOp != 0
+                        && opId == m_ignoredStaleOp) {
+                        m_ignoredStaleOp = 0;
+                        return;
+                    }
+                    if (opId != 0 && m_ignoredAskOp != 0
+                        && opId == m_ignoredAskOp)
+                        m_ignoredAskOp = 0;
                     if (ok)
                         setIgnoredUsers(users);
                 });
-        if (m_client->supportsIgnoredUsers() && m_client->isLoggedIn())
-            m_client->requestIgnoredUsers();
+        if (m_client->isLoggedIn())
+            askIgnoredUsers();
     }
     reload();
     refreshTypingText();
@@ -3382,6 +3425,9 @@ void TimelineModel::onLoggedOut()
     m_cancelRequested.clear();
     m_tooLateToCancel.clear();
     m_ignoredUsers.clear();
+    m_ignoredAskOp = 0;
+    m_ignoredFloorOp = 0;
+    m_ignoredStaleOp = 0;
     m_sharedSeekability.clear();
     ++m_viewGeneration;
     m_imageGridAnnounced.clear();
