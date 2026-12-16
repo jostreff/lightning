@@ -3360,6 +3360,7 @@ pub unsafe extern "C" fn mx_rust_start_sync(ptr: *mut c_void) {
         let sync_sticky_generation = bridge.sticky_generation;
         let sync_bridge_id = bridge.bridge_id;
         let sync_trust = bridge.trust;
+        let sync_persist_handle = bridge.runtime.handle().clone();
         let bg_slot = bridge.bg.as_ref().map(|bg| bg.profile.slot.clone());
         let thread = spawn_session_thread(
             bg_slot.as_deref().map(|slot| labs::thread_name("sync", slot)),
@@ -3380,7 +3381,7 @@ pub unsafe extern "C" fn mx_rust_start_sync(ptr: *mut c_void) {
                         entries_slot, active_subscription, sync_timelines,
                         sync_media_capable, sync_rtc_call, sync_verification_live,
                         sync_notify, sync_sticky, sync_sticky_generation,
-                        sync_bridge_id, sync_trust, cancel_rx,
+                        sync_bridge_id, sync_trust, sync_persist_handle, cancel_rx,
                     )) => {}
                     _ = stale_invites => {}
                     _ = lost_rooms => {}
@@ -11618,19 +11619,21 @@ async fn unread_gap_events(
 ) -> Vec<matrix_sdk::deserialized_responses::TimelineEvent> {
     use matrix_sdk::room::MessagesOptions;
     let counts = room.read_receipts();
-    // Only the server count bounds the fetch: client counts cover delivered events alone and would cut a gap short.
-    // 0 means it is unknown, so only the stop, history end and deadline bound the fetch.
+    // Client counts cover delivered events alone and would cut a gap short; the server count can also lag the tail (it counts only notifying events), so keep the old 200-event floor under it.
     let server_counts = room.unread_notification_counts();
     let unread_bound = server_counts.notification_count.max(server_counts.highlight_count);
+    let stop_after = unread_bound.max(200);
     let receipt = counts.latest_active.map(|r| r.event_id);
     let now_ms = push_verdict::now_ms();
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
     let mut newest_first = Vec::new();
     let mut from = None;
+    let mut previous_first_id: Option<OwnedEventId> = None;
     let mut limit = 30u32;
     loop {
         let mut options = MessagesOptions::backward();
-        options.from = from.take();
+        let request_from = from.take();
+        options.from = request_from.clone();
         options.limit = limit.into();
         limit = 85;
         options.filter = previewbackfill::conversation_filter();
@@ -11644,11 +11647,16 @@ async fn unread_gap_events(
         }
         let reached = messages.chunk.last().is_none_or(|oldest| sent_before(oldest, since_ms, now_ms))
             || messages.chunk.iter().any(|event| is_unread_stop(event, receipt.as_deref(), room.own_user_id()));
+        let first_id = messages.chunk.first().and_then(|event| event.event_id()).map(|id| id.to_owned());
+        let no_progress = (request_from.is_some() && messages.end == request_from)
+            || (first_id.is_some() && first_id == previous_first_id);
+        previous_first_id = first_id;
         newest_first.extend(messages.chunk);
         from = messages.end;
         if reached
+            || no_progress
             || from.is_none()
-            || (unread_bound > 0 && newest_first.len() as u64 >= unread_bound)
+            || newest_first.len() as u64 >= stop_after
         {
             break;
         }
@@ -11940,6 +11948,7 @@ fn spawn_unread_gap_watch(
     events: &Arc<Mutex<VecDeque<String>>>,
     notify: &Arc<syncnotify::SyncNotify>,
     timelines: &Arc<timeline::TimelineRegistry>,
+    persist_handle: tokio::runtime::Handle,
 ) -> tokio::task::JoinHandle<()> {
     let lifecycle = timelines.lifecycle();
     let alive = Arc::clone(timelines);
@@ -11950,6 +11959,7 @@ fn spawn_unread_gap_watch(
         Arc::clone(notify),
         lifecycle,
         move || alive.lifecycle_current(lifecycle),
+        persist_handle,
     )
 }
 
@@ -11983,6 +11993,7 @@ fn spawn_unread_gap_watch_on(
     notify: Arc<syncnotify::SyncNotify>,
     lifecycle: u64,
     current: impl Fn() -> bool + Send + Sync + 'static,
+    persist_handle: tokio::runtime::Handle,
 ) -> tokio::task::JoinHandle<()> {
     use tokio::sync::broadcast::error::RecvError;
     use tokio::time::Instant;
@@ -12013,7 +12024,7 @@ fn spawn_unread_gap_watch_on(
         let persist_armed = Arc::new(AtomicBool::new(true));
         let _persist_on_drop = MarkPersistOnDrop {
             client: client.clone(),
-            handle: tokio::runtime::Handle::current(),
+            handle: persist_handle,
             newest: Arc::clone(&newest_seen),
             armed: Arc::clone(&persist_armed),
         };
@@ -17817,6 +17828,7 @@ async fn run_authoritative_sync(
     sticky_generation: u64,
     bridge_id: u64,
     trust: labs::TrustPolicy,
+    persist_handle: tokio::runtime::Handle,
     mut cancel: tokio::sync::oneshot::Receiver<()>,
 ) {
     let background = bgsession::for_queue(&events);
@@ -17869,7 +17881,7 @@ async fn run_authoritative_sync(
     let _unread_gap_watch = background
         .is_none()
         .then(|| AbortOnDrop(
-            spawn_unread_gap_watch(&client, &events, &sync_notify, &timelines).abort_handle(),
+            spawn_unread_gap_watch(&client, &events, &sync_notify, &timelines, persist_handle.clone()).abort_handle(),
         ));
     let _key_watch = background.is_none().then(|| {
         AbortOnDrop(tokio::spawn(watch_room_keys_for_index_all(
@@ -34928,6 +34940,7 @@ mod sync_probe_selection_tests {
                     0,
                     0,
                     crate::labs::TrustPolicy::default(),
+                    runtime.handle().clone(),
                     cancel_rx,
                 ),
                 watcher
@@ -35064,6 +35077,7 @@ mod sync_probe_selection_tests {
                     7,
                     0,
                     crate::labs::TrustPolicy::default(),
+                    runtime.handle().clone(),
                     cancel_rx,
                 ),
                 watcher
