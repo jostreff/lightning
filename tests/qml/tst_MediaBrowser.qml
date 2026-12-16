@@ -65,13 +65,14 @@ TestCase {
             height: 700
         }
     }
-    // Mirrors the pane slot's focus scope: the browser must still land focus inside it.
+    // Mirrors the pane slot's focus scope (WorkspacePanes): focus bound to a bool.
     Component {
         id: hostedBrowserComponent
         FocusScope {
             id: wrap
             property var model: null
-            focus: true
+            property bool paneFocused: true
+            focus: wrap.paneFocused
             width: 300
             height: 700
             MediaBrowser {
@@ -258,15 +259,18 @@ TestCase {
 
     function test_tabLandingAfterRefillInHostedScopeShowsRingAndOpens() {
         var m = createTemporaryObject(modelComponent, test)
-        var wrap = createTemporaryObject(hostedBrowserComponent, test, { model: m })
+        var wrap = createTemporaryObject(hostedBrowserComponent, test)
         verify(wrap)
         var b = find(wrap, "mediaBrowserHosted")
         verify(b, "hosted browser")
+        var grid = findAll(b, function(i) { return i.objectName === "" && i.cellWidth !== undefined }, [])[0]
+        verify(grid, "grid")
+        wrap.model = m
         fillModel(m, 12, "image")
         m.clear()
         fillModel(m, 12, "image")
-        var grid = findAll(b, function(i) { return i.objectName === "" && i.cellWidth !== undefined }, [])[0]
-        verify(grid, "grid")
+        // A reset refill can leave the current index cleared; landing must reselect.
+        grid.currentIndex = -1
         var search = find(b, "mediaBrowserSearch")
         verify(search, "search field")
         var opened = []
@@ -294,11 +298,11 @@ TestCase {
         keyClick(Qt.Key_Space)
         compare(opened.length, 2)
         compare(opened[1], at)
-        keyClick(Qt.Key_Tab)
-        var bars = findAll(b, function(i) {
-            return i.policy !== undefined && i.activeFocus
-        }, [])
-        compare(bars.length, 0, "Tab past the grid must not land on a scrollbar")
+        var bars = findAll(b, function(i) { return i.policy !== undefined }, [])
+        verify(bars.length >= 1, "media view scrollbars")
+        for (var k = 0; k < bars.length; ++k)
+            compare(bars[k].focusPolicy, Qt.NoFocus,
+                    "pin: media scrollbars take no keyboard focus")
     }
 
     function test_middleClickScrollerIsPresentOverTheResults() {
