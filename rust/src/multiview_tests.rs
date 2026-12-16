@@ -800,3 +800,152 @@ fn identity_ownership_follows_visible_views_and_reload_at_live() {
     });
     timeline.shutdown(&runtime);
 }
+
+#[test]
+fn a_decrypted_thread_reply_missing_from_the_open_thread_enters_it() {
+    use matrix_sdk::ruma::{
+        api::client::sync::sync_events::msc4186 as v5, device_id,
+        events::AnySyncTimelineEvent, serde::Raw, UserId,
+    };
+    use matrix_sdk_base::crypto::olm::{EncryptionSettings, OlmMachine};
+    use matrix_sdk_base::RequestedRequiredStates;
+    use matrix_sdk_ui::timeline::TimelineFocus;
+    use serde_json::json;
+
+    let runtime = runtime();
+    let registry = registry();
+    let room_id = "!threadutd:localhost";
+    let root = "$threadroot:localhost";
+    let reply = "$threadreply:localhost";
+    runtime.block_on(async {
+        let server = MatrixMockServer::new().await;
+        let client = encrypted_client(&server).await;
+        let room_typed = room_id!("!threadutd:localhost");
+
+        let sender =
+            OlmMachine::new(&UserId::parse("@alice:localhost").unwrap(), device_id!("SENDER"))
+                .await;
+        sender
+            .share_room_key(&room_typed, std::iter::empty(), EncryptionSettings::default())
+            .await
+            .unwrap();
+        let root_content = json!({"msgtype": "m.text", "body": "root"});
+        let reply_content = json!({
+            "msgtype": "m.text", "body": "reply",
+            "m.relates_to": {
+                "rel_type": "m.thread", "event_id": root,
+                "is_falling_back": true, "m.in_reply_to": {"event_id": root},
+            },
+        });
+        let mut timeline_events: Vec<Raw<AnySyncTimelineEvent>> = Vec::new();
+        for (event_id, content, ts) in
+            [(root, root_content, 1_000u64), (reply, reply_content, 2_000u64)]
+        {
+            let raw_content = Raw::from_json_string(content.to_string()).unwrap();
+            let encrypted = sender
+                .encrypt_room_event_raw(&room_typed, "m.room.message", &raw_content)
+                .await
+                .unwrap();
+            timeline_events.push(
+                Raw::from_json_string(
+                    json!({
+                        "event_id": event_id, "type": "m.room.encrypted",
+                        "sender": "@alice:localhost", "origin_server_ts": ts,
+                        "content": serde_json::from_str::<serde_json::Value>(
+                            encrypted.content.json().get(),
+                        )
+                        .unwrap(),
+                    })
+                    .to_string(),
+                )
+                .unwrap(),
+            );
+        }
+
+        let mut response = v5::Response::new("pos-1".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.required_state = vec![
+            Raw::from_json_string(
+                json!({
+                    "type": "m.room.encryption", "state_key": "",
+                    "event_id": "$encryption", "origin_server_ts": 500u64,
+                    "sender": "@alice:localhost",
+                    "content": {"algorithm": "m.megolm.v1.aes-sha2"},
+                })
+                .to_string(),
+            )
+            .unwrap(),
+        ];
+        entry.timeline = timeline_events;
+        response.rooms.insert(room_typed.to_owned(), entry);
+        client
+            .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+            .await
+            .expect("sync processed");
+        let room = client.get_room(room_typed).expect("room known");
+
+        let timeline = Arc::new(
+            crate::timeline::lightning_timeline_builder(&room)
+                .with_focus(TimelineFocus::Thread {
+                    thread_id: matrix_sdk::ruma::EventId::parse(root).unwrap(),
+                })
+                .build()
+                .await
+                .expect("thread timeline"),
+        );
+        let reply_id = matrix_sdk::ruma::EventId::parse(reply).unwrap();
+        assert!(
+            timeline.item_by_event_id(&reply_id).await.is_none(),
+            "premise: the undecryptable reply is not in the open thread"
+        );
+        registry.thread_views.lock().unwrap().insert(
+            (room_id.to_owned(), root.to_owned()),
+            ActiveThread {
+                room_id: room_id.to_owned(),
+                root_event_id: root.to_owned(),
+                thread_gen: 1,
+                timeline: Some(Arc::clone(&timeline)),
+                task: None,
+                pagination_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                reached_start: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                clear_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            },
+        );
+
+        let receiver = client.olm_machine_for_testing().await.expect("olm machine");
+        let keys = sender.store().export_room_keys(|_| true).await.unwrap();
+        receiver
+            .store()
+            .import_exported_room_keys(keys, |_, _| {})
+            .await
+            .unwrap();
+        let (cache, _handles) = crate::sdk_room_cache(&room).await.unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let decrypted = cache
+                .find_event(&reply_id)
+                .await
+                .unwrap()
+                .is_some_and(|event| event.encryption_info().is_some());
+            if decrypted {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the reply never decrypted in the room cache");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(
+            timeline.item_by_event_id(&reply_id).await.is_none(),
+            "premise: redecryption alone does not enter the open thread"
+        );
+
+        let still_missing = registry
+            .insert_resolved_replies_into_open_threads(&client, room_id, &[reply.to_owned()])
+            .await;
+        assert_eq!(still_missing, 0);
+        assert!(
+            timeline.item_by_event_id(&reply_id).await.is_some(),
+            "the decrypted reply must enter the open thread"
+        );
+    });
+    registry.shutdown(&runtime);
+}
