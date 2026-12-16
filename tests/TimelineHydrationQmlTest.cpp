@@ -224,6 +224,69 @@ private Q_SLOTS:
                                 .arg(openedAfterMs)));
     }
 
+    void roomSwitchGateStaysClosedUntilNewRowsAreLaidOut()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(login(controller));
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+
+        QList<TimelineEvent> roomA;
+        for (int i = 0; i < 16; ++i) {
+            roomA.append(makeText(QStringLiteral("@alice:mock.local"),
+                                  QStringLiteral("room a message %1\nsecond line")
+                                      .arg(i),
+                                  (30 - i) * 60));
+        }
+        mock->resetTimelineForTest(kRoom, roomA, 0);
+        controller.setCurrentRoomId(kRoom);
+        Pane pane;
+        QVERIFY(createPane(controller, pane));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            pane.timeline->property("presentationReady").toBool(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            pane.timeline->property("layoutRowsAtLastPass").toInt()
+                == pane.timeline->property("count").toInt(),
+            5000);
+        QVERIFY(pane.timeline->property("count").toInt() > 8);
+        const int laidOutRowsA =
+            pane.timeline->property("layoutRowsAtLastPass").toInt();
+
+        const QString kRoomB = QStringLiteral("!devs:mock.local");
+        QList<TimelineEvent> roomB;
+        for (int i = 0; i < 4; ++i) {
+            roomB.append(makeText(QStringLiteral("@bob:mock.local"),
+                                  QStringLiteral("room b message %1").arg(i),
+                                  (10 - i) * 60));
+        }
+        mock->resetTimelineForTest(kRoomB, roomB, 0);
+
+        pane.root->setVisible(false);
+        controller.setCurrentRoomId(kRoomB);
+        QTest::qWait(80);
+
+        auto *loading = pane.root->findChild<QQuickItem *>(
+            QStringLiteral("timelineLoadingSurface"));
+        QVERIFY(loading != nullptr);
+        QVERIFY(pane.timeline->property("count").toInt() > 0);
+        QCOMPARE(pane.timeline->property("layoutRowsAtLastPass").toInt(),
+                 laidOutRowsA);
+        QVERIFY2(!pane.timeline->property("presentationReady").toBool(),
+                 "gate opened before the new room's rows were laid out");
+        QVERIFY(loading->property("visible").toBool());
+        QCOMPARE(pane.timeline->opacity(), 0.0);
+
+        pane.root->setVisible(true);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            pane.timeline->property("presentationReady").toBool(), 1500);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            pane.timeline->property("layoutRowsAtLastPass").toInt()
+                == pane.timeline->property("count").toInt(),
+            1500);
+        QTRY_VERIFY_WITH_TIMEOUT(!loading->isVisible(), 1500);
+        QCOMPARE(pane.warnings, QStringList{});
+    }
+
     void offlineCachedRoomPresentsWithoutWaitingForFill()
     {
         AppController controller(AppController::MockBackend);

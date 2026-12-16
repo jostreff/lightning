@@ -3299,10 +3299,9 @@ Rectangle {
 
                     onPositioningComplete: {
                         timeline.layoutRowsAtLastPass = timeline.count
-                        if (timeline.presentationGeometryStale) {
+                        if (timeline.presentationGeometryStale)
                             timeline.presentationGeometryStale = false
-                            timeline.recomputePresentationReady()
-                        }
+                        timeline.recomputePresentationReady()
                     }
 
                     Repeater {
@@ -3398,7 +3397,8 @@ Rectangle {
                     var fillsViewport = count > 0 && height > 0
                                         && !presentationGeometryStale
                                         && contentHeight >= height - 1
-                    if (fillsViewport || pane.pagination.initialContentSettled) {
+                    var laidOut = count === 0 || layoutRowsAtLastPass === count
+                    if ((fillsViewport || pane.pagination.initialContentSettled) && laidOut) {
                         presentationReady = true
                         presentationGuard.stop()
                         if (stickToBottom)
