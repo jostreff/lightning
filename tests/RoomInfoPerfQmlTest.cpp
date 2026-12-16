@@ -238,12 +238,15 @@ class RoomInfoPerfQmlTest : public QObject
                                       QString::number(ms));
         m_perfLines.append(line);
         qInfo("%s", qPrintable(line));
-        // Passing-test stdout is suppressed in CI logs; the job collects
-        // out/ as artifacts, so leave the table there when that dir exists.
-        QFile out(QStringLiteral("../out/room-info-perf.txt"));
-        if (out.open(QIODevice::WriteOnly | QIODevice::Truncate))
-            out.write((m_perfLines.join(QLatin1Char('\n')) + QLatin1Char('\n'))
-                          .toUtf8());
+        // Passing-test stdout is suppressed in CI logs; when the test is
+        // registered with ROOM_INFO_PERF_DUMP set, leave the table there.
+        const QString dumpPath = qEnvironmentVariable("ROOM_INFO_PERF_DUMP");
+        if (!dumpPath.isEmpty()) {
+            QFile out(dumpPath);
+            if (out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                out.write((m_perfLines.join(QLatin1Char('\n')) + QLatin1Char('\n'))
+                              .toUtf8());
+        }
     }
     // Runs act(), drains the event loop until done() (bounded), reports ms.
     qint64 timed(const char *name, const std::function<void()> &act,
@@ -408,11 +411,26 @@ private Q_SLOTS:
         QCOMPARE(groups.first().toMap().value(QStringLiteral("level")).toLongLong(),
                  50LL);
 
+        // Show the list at level 50 first, so a stale delegate is observable.
+        m_panel->setProperty("section", QStringLiteral("people"));
+        settle();
+        auto delegateLevel = [this] {
+            QQuickItem *delegate = firstMemberDelegate();
+            return delegate ? delegate->property("modelData").toMap()
+                                  .value(QStringLiteral("level")).toLongLong()
+                            : -1LL;
+        };
+        QVERIFY(QTest::qWaitFor([&] { return delegateLevel() == 50; }, 3000));
+
+        QSignalSpy rowsReplaced(info, &RoomInfoController::memberRowsReplaced);
         answerMembers(QVariantMap{
             { QStringLiteral("ok"), false },
             { QStringLiteral("ownMembership"), QStringLiteral("left") },
         });
+        QCOMPARE(rowsReplaced.count(), 1);
         QCOMPARE(info->powerLevelFor(QStringLiteral("@user3:example.org")), 0LL);
+        QVERIFY2(QTest::qWaitFor([&] { return delegateLevel() == 0; }, 3000),
+                 "the shown member delegate kept the stale level");
         const QVariantList cleared =
             info->memberRoleGroups(QString(), QStringLiteral("joined"), false);
         QVERIFY(!cleared.isEmpty());
@@ -436,7 +454,10 @@ private Q_SLOTS:
 
         ms = timed("tab-people", [this] {
             m_panel->setProperty("section", QStringLiteral("people"));
-        }, [this] { return memberCount() > 0; });
+        }, [this, expectedFull] {
+            return firstMemberDelegate() != nullptr
+                   && memberCount() == expectedFull.size();
+        });
         QVERIFY2(ms < 750, qPrintable(QStringLiteral("people tab took %1 ms").arg(ms)));
         QCOMPARE(memberCount(), expectedFull.size());
 

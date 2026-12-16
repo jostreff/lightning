@@ -260,7 +260,7 @@ Q_SIGNALS:
     void mutualSummariesChanged();
     void roomIdChanged();
     void membersChanged();
-    // Only when the member rows themselves were replaced, unlike
+    // When the member rows or their derived levels change, unlike
     // membersChanged which also fires for loading-only transitions.
     void memberRowsReplaced();
     void directoryVisibilityChanged();

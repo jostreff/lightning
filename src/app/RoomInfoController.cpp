@@ -460,6 +460,7 @@ void RoomInfoController::onRoomMembersReceived(quint64 opId,
             m_ownMembership = own;
             clearPermissions();
             m_canPublishCallMembership = false;
+            Q_EMIT memberRowsReplaced();
         }
         Q_EMIT membersChanged();
         return;

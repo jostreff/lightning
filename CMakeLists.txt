@@ -7837,7 +7837,7 @@ if(BUILD_TESTING)
         QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
     add_test(NAME room-info-perf-qml COMMAND room-info-perf-qml-test)
     set_tests_properties(room-info-perf-qml PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ROOM_INFO_PERF_DUMP=../out/room-info-perf.txt")
 
     # Escape steps back out of a conversation (GitHub #27) in the real shell,
     # and every earlier owner of Escape (composer reply/edit, other text
