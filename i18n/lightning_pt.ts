@@ -1595,7 +1595,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12716"/>
+        <location filename="../src/app/AppController.cpp" line="+12718"/>
         <source>Room invitation</source>
         <translation>Convite para a sala</translation>
     </message>
@@ -1718,7 +1718,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation>Chamada recebida</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-9561"/>
+        <location filename="../src/app/AppController.cpp" line="-9563"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>O fim da sessão foi cancelado porque a conta mudou. Nada foi reposto.</translation>
     </message>
@@ -1770,13 +1770,13 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     <message>
         <location line="+1"/>
         <location line="+46"/>
-        <location line="+7811"/>
+        <location line="+7813"/>
         <location line="+1316"/>
         <source>Not connected</source>
         <translation>Sem ligação</translation>
     </message>
     <message>
-        <location line="-9170"/>
+        <location line="-9172"/>
         <source>Connecting…</source>
         <translation>A ligar…</translation>
     </message>
@@ -1847,27 +1847,27 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     </message>
     <message>
         <location line="+4"/>
-        <location line="+6163"/>
+        <location line="+6165"/>
         <location line="+9"/>
         <source>Lightning could not read the selected file.</source>
         <translation>O Lightning não conseguiu ler o ficheiro selecionado.</translation>
     </message>
     <message>
-        <location line="-6169"/>
+        <location line="-6171"/>
         <location line="+23"/>
-        <location line="+6161"/>
+        <location line="+6163"/>
         <source>A room-key import is already in progress.</source>
         <translation>Já está em curso uma importação de chaves de sala.</translation>
     </message>
     <message>
-        <location line="-6181"/>
-        <location line="+6182"/>
+        <location line="-6183"/>
+        <location line="+6184"/>
         <location line="+1368"/>
         <source>Not signed in.</source>
         <translation>Sessão não iniciada.</translation>
     </message>
     <message>
-        <location line="-7545"/>
+        <location line="-7547"/>
         <source>Room-key import failed.</source>
         <translation>A importação de chaves de sala falhou.</translation>
     </message>
@@ -1937,7 +1937,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation>A imagem é grande demais — no máximo %1×%1.</translation>
     </message>
     <message>
-        <location line="+819"/>
+        <location line="+821"/>
         <source>Enter a size limit from 1 to 2000 MB.</source>
         <translation>Introduza um limite de tamanho de 1 a 2000 MB.</translation>
     </message>
@@ -1953,7 +1953,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation>Use datas reais no formato YYYY-MM-DD, com «De» não posterior a «Até».</translation>
     </message>
     <message>
-        <location line="-8661"/>
+        <location line="-8663"/>
         <location line="+3784"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
@@ -2134,14 +2134,14 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
     </message>
     <message>
         <location line="+8"/>
-        <location line="+2628"/>
+        <location line="+2630"/>
         <location line="+41"/>
         <location line="+201"/>
         <source>This build has no Rust SDK backend.</source>
         <translation>Esta compilação não tem backend Rust SDK.</translation>
     </message>
     <message>
-        <location line="-2566"/>
+        <location line="-2568"/>
         <source>That message is no longer available; showing the latest messages.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2202,7 +2202,7 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation>Não foi possível guardar o ícone.</translation>
     </message>
     <message>
-        <location line="+475"/>
+        <location line="+477"/>
         <source>You are no longer in that room, so it cannot be opened.</source>
         <translation>Já não está nessa sala, por isso não pode ser aberta.</translation>
     </message>
@@ -2213,8 +2213,8 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation>Nenhuma sala está aberta.</translation>
     </message>
     <message>
-        <location line="-1035"/>
-        <location line="+989"/>
+        <location line="-1037"/>
+        <location line="+991"/>
         <location line="+66"/>
         <source>Choose a file on this computer.</source>
         <translation>Escolha um ficheiro neste computador.</translation>
@@ -2401,8 +2401,8 @@ Não toca nas suas chaves de encriptação, na sua sessão nem em qualquer mensa
         <translation>Os nomes de exibição estão limitados a %1 caracteres.</translation>
     </message>
     <message>
-        <location line="-7352"/>
-        <location line="+7520"/>
+        <location line="-7354"/>
+        <location line="+7522"/>
         <location line="+987"/>
         <location line="+572"/>
         <source>That account is not signed in on this device.</source>
@@ -5009,7 +5009,7 @@ Orientação EXIF: %4</translation>
 <context>
     <name>CallController</name>
     <message>
-        <location filename="../src/calls/CallController.cpp" line="+2272"/>
+        <location filename="../src/calls/CallController.cpp" line="+2274"/>
         <source>The call ended because the connection was lost.</source>
         <translation>A chamada terminou porque a ligação foi perdida.</translation>
     </message>
@@ -5200,13 +5200,13 @@ Orientação EXIF: %4</translation>
         <translation>Não se ouve nada</translation>
     </message>
     <message>
-        <location line="+49"/>
+        <location line="+62"/>
         <location line="+24"/>
         <source>Input volume</source>
         <translation>Volume de entrada</translation>
     </message>
     <message>
-        <location line="+56"/>
+        <location line="+93"/>
         <source>Above 100% amplifies and can clip.</source>
         <translation>Acima de 100% amplifica e pode provocar distorção.</translation>
     </message>
@@ -6735,7 +6735,7 @@ Orientação EXIF: %4</translation>
 <context>
     <name>CallStage</name>
     <message>
-        <location filename="../qml/CallStage.qml" line="+422"/>
+        <location filename="../qml/CallStage.qml" line="+404"/>
         <source>Nobody to show here yet</source>
         <translation>Ninguém para mostrar aqui ainda</translation>
     </message>
@@ -6770,7 +6770,7 @@ Orientação EXIF: %4</translation>
         <translation>Reconectando…</translation>
     </message>
     <message>
-        <location line="-372"/>
+        <location line="-354"/>
         <source>Media from an unidentified participant is being dropped because their call key hasn&apos;t reached this device.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -6825,7 +6825,7 @@ Orientação EXIF: %4</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+344"/>
+        <location line="+326"/>
         <source>MatrixRTC — identity check pending</source>
         <translation type="unfinished"></translation>
     </message>
@@ -12195,7 +12195,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
     </message>
     <message>
         <location line="+4"/>
-        <location filename="../src/models/TimelineModel.cpp" line="+4034"/>
+        <location filename="../src/models/TimelineModel.cpp" line="+4093"/>
         <source>Voice message</source>
         <translation>Mensagem de voz</translation>
     </message>
@@ -16958,7 +16958,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
 <context>
     <name>MediaBridge</name>
     <message>
-        <location filename="../src/media/MediaBridge.cpp" line="+1703"/>
+        <location filename="../src/media/MediaBridge.cpp" line="+1706"/>
         <location line="+751"/>
         <source>The file could not be downloaded.</source>
         <translation>Não foi possível transferir o ficheiro.</translation>
@@ -22926,7 +22926,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
 <context>
     <name>PaneManager</name>
     <message>
-        <location filename="../src/app/PaneManager.cpp" line="+996"/>
+        <location filename="../src/app/PaneManager.cpp" line="+1027"/>
         <source>Side-by-side panes need the Matrix SDK backend.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -28051,7 +28051,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
 <context>
     <name>RoomInfoController</name>
     <message>
-        <location filename="../src/app/RoomInfoController.cpp" line="+108"/>
+        <location filename="../src/app/RoomInfoController.cpp" line="+112"/>
         <source>The server did not accept the change.</source>
         <translation>O servidor não aceitou a alteração.</translation>
     </message>
@@ -28066,7 +28066,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+371"/>
+        <location line="+432"/>
         <source>You do not have permission to change that.</source>
         <translation>Não tem permissão para alterar isso.</translation>
     </message>
@@ -28091,7 +28091,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
     </message>
     <message>
         <location filename="../src/app/OpenRoomPermissions.cpp" line="+77"/>
-        <location filename="../src/app/RoomInfoController.cpp" line="-304"/>
+        <location filename="../src/app/RoomInfoController.cpp" line="-357"/>
         <source>You are not in this room.</source>
         <translation>Não está nesta sala.</translation>
     </message>
@@ -28102,7 +28102,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation>Não tem permissão para publicar nesta sala.</translation>
     </message>
     <message>
-        <location filename="../src/app/RoomInfoController.cpp" line="+388"/>
+        <location filename="../src/app/RoomInfoController.cpp" line="+440"/>
         <source>The action could not be sent.</source>
         <translation>Não foi possível enviar a ação.</translation>
     </message>
@@ -28123,12 +28123,12 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
     </message>
     <message>
         <location line="+10"/>
-        <location line="+425"/>
+        <location line="+429"/>
         <source>The invite could not be sent.</source>
         <translation>Não foi possível enviar o convite.</translation>
     </message>
     <message>
-        <location line="-394"/>
+        <location line="-396"/>
         <source>Creator</source>
         <translation>Criador</translation>
     </message>
@@ -28154,31 +28154,31 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation>Personalizado (%1)</translation>
     </message>
     <message>
-        <location line="+39"/>
-        <location line="+295"/>
+        <location line="+37"/>
+        <location line="+299"/>
         <source>The change could not be sent. Check your connection and retry.</source>
         <translation>Não foi possível enviar a alteração. Verifique a sua ligação e tente novamente.</translation>
     </message>
     <message>
-        <location line="-272"/>
-        <location line="+296"/>
+        <location line="-276"/>
+        <location line="+300"/>
         <source>The server refused that change. Your permissions may have changed.</source>
         <translation>O servidor recusou essa alteração. As suas permissões podem ter mudado.</translation>
     </message>
     <message>
-        <location line="-293"/>
-        <location line="+296"/>
+        <location line="-297"/>
+        <location line="+300"/>
         <source>The server is rate limiting this action. Try again shortly.</source>
         <translation>O servidor está a limitar a frequência desta ação. Tente novamente daqui a pouco.</translation>
     </message>
     <message>
-        <location line="-294"/>
-        <location line="+296"/>
+        <location line="-298"/>
+        <location line="+300"/>
         <source>The change failed. Check your connection and retry.</source>
         <translation>A alteração falhou. Verifique a sua ligação e tente novamente.</translation>
     </message>
     <message>
-        <location line="-286"/>
+        <location line="-290"/>
         <source>The change could not be sent.</source>
         <translation>Não foi possível enviar a alteração.</translation>
     </message>
@@ -28193,7 +28193,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation>O alias precisa de um nome de servidor.</translation>
     </message>
     <message>
-        <location line="+197"/>
+        <location line="+201"/>
         <source>You do not have permission to invite them.</source>
         <translation>Não tem permissão para os convidar.</translation>
     </message>
@@ -28350,12 +28350,12 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation>Widgets</translation>
     </message>
     <message>
-        <location line="+2497"/>
+        <location line="+2498"/>
         <source>Open</source>
         <translation>Abrir</translation>
     </message>
     <message>
-        <location line="-1785"/>
+        <location line="-1786"/>
         <source>Export room…</source>
         <translation>Exportar sala…</translation>
     </message>
@@ -28621,13 +28621,13 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
     </message>
     <message>
         <location line="+21"/>
-        <location line="+1065"/>
+        <location line="+1066"/>
         <location line="+101"/>
         <source>Remove</source>
         <translation>Remover</translation>
     </message>
     <message>
-        <location line="-1146"/>
+        <location line="-1147"/>
         <source>#another-name</source>
         <translation>#outro-nome</translation>
     </message>
@@ -28831,12 +28831,12 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
     <message>
         <location line="+34"/>
         <location line="+1"/>
-        <location line="+594"/>
+        <location line="+595"/>
         <source>End poll</source>
         <translation type="unfinished">Terminar a sondagem</translation>
     </message>
     <message>
-        <location line="-580"/>
+        <location line="-581"/>
         <source>Look further back</source>
         <translation type="unfinished">Procurar mais para trás</translation>
     </message>
@@ -28906,7 +28906,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation>Nenhum membro para mostrar.</translation>
     </message>
     <message>
-        <location line="+46"/>
+        <location line="+47"/>
         <source>%1 — %2</source>
         <translation>%1 — %2</translation>
     </message>
@@ -28926,7 +28926,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation type="unfinished">Isto fecha a votação e publica o resultado. Uma sondagem não pode ser reaberta.</translation>
     </message>
     <message>
-        <location line="-488"/>
+        <location line="-489"/>
         <source>Invite people to this room</source>
         <translation>Convidar pessoas para esta sala</translation>
     </message>
@@ -29026,7 +29026,7 @@ Terminar a sessão e voltar a iniciá-la é a única solução.</translation>
         <translation>A mostrar os primeiros %1 membros de %2.</translation>
     </message>
     <message>
-        <location line="+172"/>
+        <location line="+173"/>
         <source>Invited</source>
         <translation>Convidado</translation>
     </message>
@@ -40058,12 +40058,12 @@ Escape e algumas teclas que o próprio Lightning usa estão reservadas. Uma tecl
     <message>
         <location line="+8"/>
         <location line="+596"/>
-        <location line="+371"/>
+        <location line="+406"/>
         <source>Couldn&apos;t connect to the call.</source>
         <translation>Não foi possível conectar-se à chamada.</translation>
     </message>
     <message>
-        <location line="-965"/>
+        <location line="-1000"/>
         <source>The calling service is having trouble.</source>
         <translation>O serviço de chamada está com problemas.</translation>
     </message>
@@ -40191,12 +40191,12 @@ Escape e algumas teclas que o próprio Lightning usa estão reservadas. Uma tecl
         <translation>A chamada ainda não está pronta.</translation>
     </message>
     <message>
-        <location line="+790"/>
+        <location line="+825"/>
         <source>You can share your screen once the call has reconnected.</source>
         <translation>Pode partilhar o seu ecrã quando a chamada se voltar a ligar.</translation>
     </message>
     <message>
-        <location line="+928"/>
+        <location line="+937"/>
         <source>Call audio stopped: this computer&apos;s sound output disconnected. It resumes when an output is available again; if it does not, leave and rejoin the call.</source>
         <translation>O áudio da chamada parou: a saída de som deste computador desligou-se. Retoma quando uma saída estiver novamente disponível; se não retomar, saia da chamada e volte a entrar.</translation>
     </message>
@@ -40472,7 +40472,7 @@ Escape e algumas teclas que o próprio Lightning usa estão reservadas. Uma tecl
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7998"/>
+        <location line="-8042"/>
         <source>This room is encrypted, and encrypted calls aren&apos;t available yet on this build.</source>
         <translation>Esta sala está criptografada e as chamadas criptografadas ainda não estão disponíveis nesta versão.</translation>
     </message>
@@ -40482,7 +40482,7 @@ Escape e algumas teclas que o próprio Lightning usa estão reservadas. Uma tecl
         <translation>Não foi possível anunciar você na chamada.</translation>
     </message>
     <message>
-        <location line="+596"/>
+        <location line="+631"/>
         <source>The call ended because the connection was lost.</source>
         <translation>A chamada foi encerrada porque a conexão foi perdida.</translation>
     </message>
@@ -47496,7 +47496,7 @@ Público proposto
 <context>
     <name>ThreadController</name>
     <message>
-        <location filename="../src/threads/ThreadController.cpp" line="+846"/>
+        <location filename="../src/threads/ThreadController.cpp" line="+862"/>
         <location line="+13"/>
         <source>Attachments are not supported on this backend.</source>
         <translation>Os anexos não são suportados neste backend.</translation>
@@ -48468,12 +48468,12 @@ Público proposto
     <message>
         <location filename="../qml/SpaceLobby.qml" line="-541"/>
         <location filename="../qml/TimelinePane.qml" line="+403"/>
-        <location line="+6221"/>
+        <location line="+6230"/>
         <source>Space</source>
         <translation>Espaço</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7208"/>
+        <location filename="../qml/TimelinePane.qml" line="-7217"/>
         <location line="+988"/>
         <source>Home</source>
         <translation>Início</translation>
@@ -48586,12 +48586,12 @@ Público proposto
     <message>
         <location line="+16"/>
         <location line="+2"/>
-        <location line="+4466"/>
+        <location line="+4475"/>
         <source>Room information</source>
         <translation>Informações da sala</translation>
     </message>
     <message>
-        <location line="-4455"/>
+        <location line="-4464"/>
         <location line="+1"/>
         <source>More room actions</source>
         <translation>Mais ações da sala</translation>
@@ -48667,7 +48667,7 @@ Público proposto
         <translation>Voltar à sala</translation>
     </message>
     <message>
-        <location line="+188"/>
+        <location line="+189"/>
         <location line="+7"/>
         <source>Redial</source>
         <translation type="unfinished"></translation>
@@ -48888,7 +48888,7 @@ Público proposto
         <translation>Não foi possível concluir a procura.</translation>
     </message>
     <message>
-        <location line="+3090"/>
+        <location line="+3098"/>
         <location line="+27"/>
         <location line="+470"/>
         <source>Loading older messages…</source>
@@ -49298,9 +49298,9 @@ Público proposto
     </message>
     <message>
         <location line="+308"/>
-        <location filename="../qml/TimelinePane.qml" line="-7706"/>
+        <location filename="../qml/TimelinePane.qml" line="-7715"/>
         <location line="+5"/>
-        <location line="+7878"/>
+        <location line="+7887"/>
         <source>Room</source>
         <translation>Sala</translation>
     </message>
@@ -49367,13 +49367,13 @@ Público proposto
         <translation>Cancelar</translation>
     </message>
     <message>
-        <location line="-6823"/>
+        <location line="-6832"/>
         <location line="+65"/>
         <source>View profile</source>
         <translation>Ver perfil</translation>
     </message>
     <message>
-        <location line="+6040"/>
+        <location line="+6049"/>
         <source>Images (*.png *.jpg *.jpeg *.gif *.webp *.svg)</source>
         <translation>Imagens (*.png *.jpg *.jpeg *.gif *.webp *.svg)</translation>
     </message>
@@ -49450,7 +49450,7 @@ Público proposto
         <translation>Largue ficheiros para os anexar</translation>
     </message>
     <message>
-        <location line="-5972"/>
+        <location line="-5980"/>
         <source>Join space</source>
         <translation>Entrar no espaço</translation>
     </message>
