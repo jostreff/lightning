@@ -2613,7 +2613,244 @@ private Q_SLOTS:
         QVERIFY2(timeline->property("count").toInt() < rowsBefore,
                  qPrintable(QStringLiteral(
                      "a window was established but bounded nothing: %1 rows")
-                                .arg(timeline->property("count").toInt())));
+                                 .arg(timeline->property("count").toInt())));
+    }
+
+    void rowWindowTrimSurvivesAnOlderPageAndReleasesTheRoomOnSwitch()
+    {
+        AppController controller(AppController::MockBackend);
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline =
+            deepHistoryPane(controller, engine, window, 2000, 0.5);
+        QVERIFY(timeline != nullptr);
+        const QString roomId = controller.currentRoomId();
+        QVERIFY(!roomId.isEmpty());
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        auto *rooms = controller.roomList();
+        QVERIFY(rooms->rowCount() > 1);
+        const QString otherRoom = rooms
+            ->data(rooms->index(1, 0), RoomListModel::RoomIdRole)
+            .toString();
+        QVERIFY(!otherRoom.isEmpty());
+        QVERIFY(otherRoom != roomId);
+
+        auto olderChunk = [&roomId](const QString &tag, int baseOffsetSecs) {
+            QList<TimelineEvent> chunk;
+            const QDateTime chunkBase =
+                QDateTime::currentDateTimeUtc().addSecs(baseOffsetSecs);
+            for (int i = 0; i < 100; ++i) {
+                TimelineEvent e;
+                e.eventId = QStringLiteral("$older%1_%2").arg(tag).arg(i);
+                e.itemId = QStringLiteral("uid-older%1_%2").arg(tag).arg(i);
+                e.roomId = roomId;
+                e.sender = QStringLiteral("@alice:mock.local");
+                e.senderDisplayName = QStringLiteral("Alice");
+                e.body = QStringLiteral("older page probe %1 %2")
+                             .arg(tag).arg(i);
+                e.timestamp = chunkBase.addSecs(i * 30);
+                e.type = TimelineEvent::TextMessage;
+                e.status = TimelineEvent::Sent;
+                chunk.append(e);
+            }
+            return chunk;
+        };
+        const QList<TimelineEvent> chunkA =
+            olderChunk(QStringLiteral("a"), -56000);
+        const QList<TimelineEvent> chunkB =
+            olderChunk(QStringLiteral("b"), -50000);
+        mock->setPaginationPagesForTest(roomId, 5);
+        mock->setPaginationDelayForTest(30);
+        mock->setPaginationChunkForTest(chunkA);
+
+        const int rowsBefore = timeline->property("count").toInt();
+        QVERIFY(rowsBefore > 1700);
+        QVERIFY(timeline->setProperty("stickToBottom", false));
+        QQmlExpression probe(
+            qmlContext(timeline), timeline,
+            QStringLiteral("(function(){ updateVisibleRowRange();"
+                           " var r = viewRowAtContentY(contentY);"
+                           " var it = itemAtViewRow(r);"
+                           " return [eventIdAtViewRow(r),"
+                           "         it ? it.y - contentY : 0]; })()"));
+        const QVariantList before = probe.evaluate().toList();
+        QVERIFY2(!probe.hasError(),
+                 probe.error().toString().toUtf8().constData());
+        const QString anchorId = before.value(0).toString();
+        const qreal anchorOffset = before.value(1).toReal();
+        QVERIFY2(!anchorId.isEmpty(), "no anchor event under the viewport");
+
+        QQmlExpression apply(qmlContext(timeline), timeline,
+                             QStringLiteral("applyRowWindow()"));
+        apply.evaluate();
+        QVERIFY2(!apply.hasError(),
+                 apply.error().toString().toUtf8().constData());
+        const int targetRows =
+            timeline->property("pendingWindowOldest").toInt()
+            - timeline->property("pendingWindowSkip").toInt();
+        QVERIFY2(targetRows > 0 && targetRows < rowsBefore,
+                 qPrintable(QStringLiteral("no trim target: %1 rows")
+                                .arg(targetRows)));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("pendingWindowSkip").toInt() >= 0
+                && timeline->property("count").toInt() <= rowsBefore - 100,
+            10000);
+
+        const int sourceBefore = controller.timeline()->rowCount();
+        controller.timeline()->requestOlder();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            controller.timeline()->rowCount() == sourceBefore + 100, 5000);
+        mock->setPaginationChunkForTest(chunkB);
+        mock->setPaginationPagesForTest(roomId, 5);
+        controller.timeline()->requestOlder();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            controller.timeline()->rowCount() == sourceBefore + 200, 5000);
+        QVERIFY2(timeline->property("pendingWindowSkip").toInt() >= 0,
+                 "an older page landing mid-trim cancelled the trim");
+
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("pendingWindowSkip").toInt() < 0
+                && timeline->property("count").toInt() <= targetRows + 8,
+            30000);
+        QQmlExpression after(
+            qmlContext(timeline), timeline,
+            QStringLiteral("(function(id){ var r = viewRowForStableId(id);"
+                           " var it = itemAtViewRow(r);"
+                           " return it ? it.y - contentY : 1e9; })('")
+                + anchorId + QStringLiteral("')"));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            qAbs(after.evaluate().toReal() - anchorOffset) <= 2.0, 5000);
+
+        controller.setCurrentRoomId(otherRoom);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("presentationReady").toBool()
+                && timeline->property("count").toInt() < 100
+                && controller.timeline()->rowCount() < 100,
+            5000);
+        QVERIFY2(controller.timeline()->rowForEventId(
+                     QStringLiteral("$win100")) < 0,
+                 "the previous room's rows survived the switch");
+    }
+
+    void switchingRoomsMidTrimClearsThePendingWindowTrim()
+    {
+        AppController controller(AppController::MockBackend);
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline =
+            deepHistoryPane(controller, engine, window, 2000, 0.5);
+        QVERIFY(timeline != nullptr);
+        const QString roomId = controller.currentRoomId();
+        auto *rooms = controller.roomList();
+        QVERIFY(rooms->rowCount() > 1);
+        const QString otherRoom = rooms
+            ->data(rooms->index(1, 0), RoomListModel::RoomIdRole)
+            .toString();
+        QVERIFY(!otherRoom.isEmpty());
+        QVERIFY(otherRoom != roomId);
+
+        const int rowsBefore = timeline->property("count").toInt();
+        QVERIFY(rowsBefore > 1700);
+        QVERIFY(timeline->setProperty("stickToBottom", false));
+        QQmlExpression apply(qmlContext(timeline), timeline,
+                             QStringLiteral("applyRowWindow()"));
+        apply.evaluate();
+        QVERIFY2(!apply.hasError(),
+                 apply.error().toString().toUtf8().constData());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("pendingWindowSkip").toInt() >= 0
+                && timeline->property("count").toInt() <= rowsBefore - 100,
+            10000);
+
+        controller.setCurrentRoomId(otherRoom);
+        QVERIFY2(timeline->property("pendingWindowSkip").toInt() < 0,
+                 "the pending trim survived the room switch");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("presentationReady").toBool(), 5000);
+        QCOMPARE(timeline->property("rowWindowSkip").toInt(), 0);
+        QCOMPARE(timeline->property("count").toInt(),
+                 controller.timeline()->rowCount());
+    }
+
+    void rowWindowTrimStartsWhileAPageIsInFlight()
+    {
+        AppController controller(AppController::MockBackend);
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline =
+            deepHistoryPane(controller, engine, window, 2000, 0.85);
+        QVERIFY(timeline != nullptr);
+        const QString roomId = controller.currentRoomId();
+        QVERIFY(!roomId.isEmpty());
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        mock->setPaginationPagesForTest(roomId, 50);
+        mock->setPaginationDelayForTest(60000);
+        mock->setPaginationChunkForTest(
+            { TimelineEvent{} });
+
+        const int rowsBefore = timeline->property("count").toInt();
+        QVERIFY(rowsBefore > 1700);
+        const QPointF pos(window.width() / 2.0, window.height() / 2.0);
+        for (int i = 0; i < 240; ++i) {
+            QWheelEvent wheel(pos, window.mapToGlobal(pos.toPoint()),
+                              QPoint(0, 0), QPoint(0, 120),
+                              Qt::NoButton, Qt::NoModifier,
+                              Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(&window, &wheel);
+            QCoreApplication::processEvents();
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(controller.pagination()->busy(), 10000);
+        QVERIFY2(controller.pagination()->busy(),
+                 "fixture: the 60 s mock page never went in flight");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("pendingWindowSkip").toInt() < 0
+                && timeline->property("count").toInt() <= 800
+                && controller.pagination()->busy(),
+            40000);
+    }
+
+    void wheelNotchMidTrimDoesNotCancelTheRowWindowTrim()
+    {
+        AppController controller(AppController::MockBackend);
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline =
+            deepHistoryPane(controller, engine, window, 2000, 0.5);
+        QVERIFY(timeline != nullptr);
+        const int rowsBefore = timeline->property("count").toInt();
+        QVERIFY(rowsBefore > 1700);
+        QVERIFY(timeline->setProperty("stickToBottom", false));
+        QQmlExpression apply(qmlContext(timeline), timeline,
+                             QStringLiteral("applyRowWindow()"));
+        apply.evaluate();
+        QVERIFY2(!apply.hasError(),
+                 apply.error().toString().toUtf8().constData());
+        const int targetRows =
+            timeline->property("pendingWindowOldest").toInt()
+            - timeline->property("pendingWindowSkip").toInt();
+        QVERIFY2(targetRows > 0 && targetRows < rowsBefore,
+                 qPrintable(QStringLiteral("no trim target: %1 rows")
+                                .arg(targetRows)));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("pendingWindowSkip").toInt() >= 0
+                && timeline->property("count").toInt() <= rowsBefore - 100,
+            10000);
+
+        const QPointF pos(window.width() / 2.0, window.height() / 2.0);
+        QWheelEvent wheel(pos, window.mapToGlobal(pos.toPoint()),
+                          QPoint(0, 0), QPoint(0, 120),
+                          Qt::NoButton, Qt::NoModifier,
+                          Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(&window, &wheel);
+        QCoreApplication::processEvents();
+        QVERIFY2(timeline->property("pendingWindowSkip").toInt() >= 0,
+                 "a wheel notch cancelled the pending trim");
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("pendingWindowSkip").toInt() < 0
+                && timeline->property("count").toInt() <= targetRows + 128,
+            30000);
     }
 
     void speculativeMediaIsBlockedDuringAGestureAndResumesOnSettle()
