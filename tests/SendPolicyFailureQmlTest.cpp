@@ -677,7 +677,9 @@ void SendPolicyFailureQmlTest::anUnsupportedEncryptionFailureNamesItsCause()
     auto *status = findVisual(harness.root, QStringLiteral("messageStatusText"));
     QVERIFY(status && status->isVisible());
     const QString text = status->property("text").toString();
-    QVERIFY2(text.contains(QStringLiteral("unsupported encryption")),
+    QVERIFY2(text.contains(QStringLiteral("could not be encrypted")),
+             qPrintable(text));
+    QVERIFY2(!text.contains(QStringLiteral("unsupported encryption")),
              qPrintable(text));
     QVERIFY2(!text.contains(QStringLiteral("unknown error")), qPrintable(text));
     auto *retry = findVisual(harness.root, QStringLiteral("retrySendLink"));

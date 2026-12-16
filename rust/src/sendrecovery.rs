@@ -683,6 +683,89 @@ mod tests {
         );
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_strict_send_from_an_unverified_session_is_refused_before_any_event() {
+        use matrix_sdk::ruma::{device_id, user_id};
+        use matrix_sdk_base::crypto::CollectStrategy;
+
+        let server = MatrixMockServer::new().await;
+        server.mock_crypto_endpoints_preset().await;
+        server
+            .mock_send_to_device()
+            .expect_any_access_token()
+            .ok()
+            .mount()
+            .await;
+        let alice = user_id!("@alice:localhost");
+        let device = device_id!("ALICEDEVICE");
+        let client = server
+            .client_builder_for_crypto_end_to_end(alice, device)
+            .on_builder(|builder| {
+                builder.with_room_key_recipient_strategy(CollectStrategy::IdentityBasedStrategy)
+            })
+            .build()
+            .await;
+        server
+            .mock_room_state_encryption()
+            .expect_any_access_token()
+            .encrypted()
+            .mount()
+            .await;
+        let room = server.sync_joined_room(&client, room_id!("!strict:localhost")).await;
+        let member = |user_id: &str, event_id: &str| {
+            matrix_sdk::ruma::serde::Raw::<
+                matrix_sdk::ruma::events::room::member::RoomMemberEvent,
+            >::from_json_string(
+                serde_json::json!({
+                    "type": "m.room.member",
+                    "state_key": user_id,
+                    "sender": user_id,
+                    "room_id": "!strict:localhost",
+                    "event_id": event_id,
+                    "origin_server_ts": 1_700_000_000_000_u64,
+                    "unsigned": { "age": 0 },
+                    "content": { "membership": "join", "displayname": user_id },
+                })
+                .to_string(),
+            )
+            .expect("member raw")
+        };
+        server
+            .mock_get_members()
+            .ok(vec![
+                member("@alice:localhost", "$member-alice"),
+                member("@bob:localhost", "$member-bob"),
+            ])
+            .mount()
+            .await;
+        server
+            .mock_room_send()
+            .ok(event_id!("$strict-sent"))
+            .expect(0)
+            .mount()
+            .await;
+
+        let mut errors = client.send_queue().subscribe_errors();
+        room.send_queue()
+            .send(RoomMessageEventContent::text_plain("strict").into())
+            .await
+            .unwrap();
+        let room_id = room.room_id().to_owned();
+        let error = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let error = errors.recv().await.expect("send error channel closed");
+                if error.room_id == room_id {
+                    break error;
+                }
+            }
+        })
+        .await
+        .expect("the strict send was never refused");
+        assert!(!error.is_recoverable, "the refusal wedged instead of disabling the queue");
+        assert_eq!(category(&error.error), "cross_verification_required");
+        server.server().verify().await;
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_send_handle_names_its_transaction_id() {
         let server = MatrixMockServer::new().await;

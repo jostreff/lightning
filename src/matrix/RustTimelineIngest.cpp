@@ -9,6 +9,8 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QLoggingCategory>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QTimeZone>
 
 #include <algorithm>
@@ -17,6 +19,7 @@
 // user ids, bodies or event content, to tell a legitimate receipt move from
 // one the SDK never delivered.
 Q_LOGGING_CATEGORY(lcReceiptDiag, "matrix.receipts", QtWarningMsg)
+Q_LOGGING_CATEGORY(lcSendError, "matrix.rust.send", QtInfoMsg)
 
 namespace matrix::rust_timeline {
 
@@ -194,6 +197,42 @@ SyncRoute syncRouteFor(bool roomHasLiveTimeline, const TimelineEvent &event)
     return SyncRoute::MirrorAndAppend;
 }
 
+// Re-ingest must not repeat it, but a rebuilt wedge after restart must log again.
+void noteSendFailureForLog(const QString &roomId, const TimelineEvent &e)
+{
+    if (e.status != TimelineEvent::Failed)
+        return;
+    static const QSet<QString> kFixed = {
+        QStringLiteral("network"),
+        QStringLiteral("rejected"),
+        QStringLiteral("room_gone"),
+        QStringLiteral("cross_signing_missing"),
+        QStringLiteral("own_session_unverified"),
+        QStringLiteral("verified_identity_changed"),
+        QStringLiteral("verified_user_unsigned_device"),
+        QStringLiteral("cross_verification_required"),
+        QStringLiteral("unsupported_encryption"),
+        QStringLiteral("unknown"),
+    };
+    const QString category = kFixed.contains(e.sendErrorCategory)
+        ? e.sendErrorCategory
+        : QStringLiteral("unknown");
+    const QString key = roomId + QLatin1Char('\x1f')
+        + (e.transactionId.isEmpty() ? e.itemId : e.transactionId)
+        + QLatin1Char('\x1f') + category;
+    static QSet<QString> logged;
+    static QMutex mutex;
+    bool first = false;
+    {
+        QMutexLocker locker(&mutex);
+        first = !logged.contains(key);
+        if (first)
+            logged.insert(key);
+    }
+    if (first)
+        qCInfo(lcSendError) << QStringLiteral("send_error category=%1").arg(category);
+}
+
 TimelineEvent eventFromItemJson(const QJsonObject &item, const QString &roomId)
 {
     TimelineEvent e;
@@ -283,6 +322,7 @@ TimelineEvent eventFromItemJson(const QJsonObject &item, const QString &roomId)
         if (user.isString() && !user.toString().isEmpty())
             e.sendErrorUsers.append(user.toString());
     }
+    noteSendFailureForLog(roomId, e);
     e.uploadedBytes = static_cast<qint64>(
         item.value(QStringLiteral("send_upload_current")).toDouble(0));
     e.uploadTotalBytes = static_cast<qint64>(
