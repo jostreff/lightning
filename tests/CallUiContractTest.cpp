@@ -3132,6 +3132,44 @@ ApplicationWindow {
                  "the clause above guards nothing");
     }
 
+    void theCallStageHostIncubatesAsynchronously()
+    {
+        const QString src = read(QStringLiteral(QML_DIR "/TimelinePane.qml"));
+        QVERIFY2(!src.isEmpty(), "TimelinePane.qml is gone");
+        const int hostAt = src.indexOf(
+            QStringLiteral("objectName: \"timelineCallStageHost\""));
+        QVERIFY2(hostAt > 0, "the call stage host is gone");
+        const int sourceAt = src.indexOf(QStringLiteral("sourceComponent:"),
+                                         hostAt);
+        QVERIFY2(sourceAt > hostAt, "the call stage host loads nothing");
+        const QString host = src.mid(hostAt, sourceAt - hostAt);
+        QVERIFY2(host.contains(QStringLiteral("active: root.callStageOwnsColumn")),
+                 "the sliced host no longer keys on callStageOwnsColumn, so "
+                 "the clause below guards nothing");
+        QVERIFY2(host.contains(QStringLiteral("asynchronous: true")),
+                 "the call stage host instantiates synchronously: navigating "
+                 "to the call room rebuilds every tile in the input turn");
+    }
+
+    void deviceSurfacesDeferReenumerationPastTheirOpeningFrame()
+    {
+        const QString menu = read(QStringLiteral(QML_DIR "/CallDeviceMenu.qml"));
+        QVERIFY2(!menu.isEmpty(), "CallDeviceMenu.qml is gone");
+        QVERIFY2(menu.contains(QStringLiteral(
+                     "Qt.callLater(function() { "
+                     "app.callDevices.refreshDevices() })")),
+                 "the device menu re-enumerates devices synchronously on "
+                 "open, before its first frame");
+        const QString settings =
+            read(QStringLiteral(QML_DIR "/CallDeviceSettings.qml"));
+        QVERIFY2(!settings.isEmpty(), "CallDeviceSettings.qml is gone");
+        QVERIFY2(settings.contains(QStringLiteral(
+                     "Qt.callLater(function() { "
+                     "app.callDevices.refreshDevices(); })")),
+                 "call device settings re-enumerate devices synchronously "
+                 "when activated");
+    }
+
     void theFloatingWindowFlagDiesWithTheCall()
     {
         const QString src = read(QStringLiteral(QML_DIR "/CallPipWindow.qml"));

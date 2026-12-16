@@ -477,6 +477,13 @@ ApplicationWindow {
         QVERIFY(open.settleMs >= 0);
         QVERIFY(settle([&] { return picker->property("visible").toBool(); }));
 
+        // The picker's default tab is "screens"; start from "applications"
+        // explicitly (normalize() may already have landed there).
+        picker->setProperty("tab", QStringLiteral("applications"));
+        QVERIFY(settle([&] { return grid->property("count").toInt() == 56; }));
+        QCOMPARE(picker->property("tab").toString(),
+                 QStringLiteral("applications"));
+
         // Tab switch rebuilds the JS-array grid model over the same fixture.
         const Timed tab = timeAction(
             [&] { picker->setProperty("tab", QStringLiteral("screens")); },
