@@ -302,10 +302,29 @@ AppMenu {
 
     AppMenuSeparator { visible: root.isMicrophone }
 
+    // Landing on a plain Item gives it no highlight or focus, so pass the
+    // focus on to its slider.
+    function gainRowIndex() {
+        for (var i = 0; i < root.count; ++i) {
+            if (root.itemAt(i) === gainRow)
+                return i
+        }
+        return -1
+    }
+
+    Connections {
+        target: root
+        function onCurrentIndexChanged() {
+            if (root.isMicrophone && root.currentIndex === root.gainRowIndex())
+                micGain.forceActiveFocus(Qt.ShortcutFocusReason)
+        }
+    }
+
     Item {
         id: gainRow
         objectName: "callMenuMicGainRow"
         visible: root.isMicrophone
+        activeFocusOnTab: visible
         implicitWidth: 200
         implicitHeight: visible
                         ? gainColumn.implicitHeight + AppTheme.spacing6 * 2 : 0
@@ -366,6 +385,38 @@ AppMenu {
                 Component.onDestruction: if (pressed
                         && app.settings.holdWritesWhileDragging)
                     app.settings.holdWritesWhileDragging(false)
+                Keys.onPressed: event => {
+                    if (event.key === Qt.Key_Backtab
+                            || (event.key === Qt.Key_Tab
+                                && (event.modifiers & Qt.ShiftModifier))) {
+                        root.moveHighlight(-1)
+                        event.accepted = true
+                        return
+                    }
+                    if (event.key === Qt.Key_Tab) {
+                        root.moveHighlight(1)
+                        event.accepted = true
+                        return
+                    }
+                    let handled = true
+                    let target = 0
+                    const cur = Math.round(value)
+                    if (event.key === Qt.Key_Home) target = from
+                    else if (event.key === Qt.Key_End) target = to
+                    else if (event.key === Qt.Key_PageUp) target = cur + 10
+                    else if (event.key === Qt.Key_PageDown) target = cur - 10
+                    else if (event.key === Qt.Key_Up) target = cur + 1
+                    else if (event.key === Qt.Key_Down) target = cur - 1
+                    else if (event.key === Qt.Key_Right)
+                        target = cur + (mirrored ? -1 : 1)
+                    else if (event.key === Qt.Key_Left)
+                        target = cur + (mirrored ? 1 : -1)
+                    else handled = false
+                    if (!handled)
+                        return
+                    app.settings.microphoneGain = Math.max(from, Math.min(to, target))
+                    event.accepted = true
+                }
 
                 background: Rectangle {
                     x: micGain.leftPadding
