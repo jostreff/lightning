@@ -1070,6 +1070,26 @@ QByteArray roomTrailer()
     return QByteArray("k3P9dQ2mZ7xW4vB8nT1cY6hJ0fL5sG2aE9rU3oKqXiR");
 }
 
+QByteArray vp8BlankFrame(const QByteArray &trailer)
+{
+    return QByteArray::fromHex(
+               "1002009d012a080008000047088585888584880202000c0d6000feffab5080")
+        + trailer;
+}
+
+QByteArray h264BlankFrame(const QByteArray &trailer, bool withTrailerNal)
+{
+    const QByteArray startCode("\x00\x00\x00\x01", 4);
+    QByteArray frame = startCode
+        + QByteArray::fromHex(
+              "6742c01f0fd91f888884000003000400000300c83c60c920")
+        + startCode + QByteArray::fromHex("6887cb83cb20") + startCode
+        + QByteArray::fromHex("6588840af2628000a7be");
+    if (withTrailerNal)
+        frame += startCode + trailer.mid(2);
+    return frame;
+}
+
 struct ScriptedListing {
     QList<lightning::shareaudio::Stream> live;
     QSet<QString> running;
@@ -4166,9 +4186,18 @@ true,-1, fds[0]);
         QCOMPARE(disagreements, 0);
     }
 
+    void ourPayloaderEmitsTheDescriptorLibwebrtcExpects_data()
+    {
+        QTest::addColumn<int>("seed");
+        QTest::newRow("random seed") << -1;
+        QTest::newRow("wrap at 32767") << 0x7ffe;
+    }
+
     void ourPayloaderEmitsTheDescriptorLibwebrtcExpects()
     {
+        QFETCH(int, seed);
         lightning::rtp::registerVp8Payloader();
+        lightning::rtp::setNextVp8PictureIdForTest(seed);
         const QString desc =
             QStringLiteral("videotestsrc num-buffers=6 is-live=false "
                            "! video/x-raw,width=320,height=240,framerate=15/1 "
@@ -4182,8 +4211,10 @@ true,-1, fds[0]);
         if (error) {
             const QString why = QString::fromUtf8(error->message);
             g_error_free(error);
+            lightning::rtp::setNextVp8PictureIdForTest(-1);
             QSKIP(qPrintable(QStringLiteral("no vp8 encoder: %1").arg(why)));
         }
+        lightning::rtp::setNextVp8PictureIdForTest(-1);
         QVERIFY(pipeline);
         gst_element_set_state(pipeline, GST_STATE_PLAYING);
         GstElement *sink = gst_bin_get_by_name(GST_BIN(pipeline), "pkts");
@@ -4193,6 +4224,7 @@ true,-1, fds[0]);
         int starts = 0;
         int markers = 0;
         QSet<int> pictureIds;
+        QList<int> framePictureIds;
         QList<quint32> frameTimestamps;
         quint32 lastTimestamp = 0;
         bool haveTimestamp = false;
@@ -4213,9 +4245,11 @@ true,-1, fds[0]);
                 QVERIFY2((p[0] & 0x80) != 0, "the X (extended) bit is not set");
                 QVERIFY2((p[1] & 0x80) != 0, "the I (picture id) bit is not set");
                 QVERIFY2((p[2] & 0x80) != 0, "the picture id is not 15-bit (M)");
-                pictureIds.insert(((p[2] & 0x7f) << 8) | p[3]);
+                const int pictureId = ((p[2] & 0x7f) << 8) | p[3];
+                pictureIds.insert(pictureId);
                 if ((p[0] & 0x10) != 0) {
                     ++starts;
+                    framePictureIds.append(pictureId);
                     frameTimestamps.append(gst_rtp_buffer_get_timestamp(&rtp));
                 }
                 const quint32 ts = gst_rtp_buffer_get_timestamp(&rtp);
@@ -4237,8 +4271,20 @@ true,-1, fds[0]);
         QVERIFY2(packets >= 6, qPrintable(QStringLiteral(
                      "only %1 packets were produced").arg(packets)));
         QCOMPARE(starts, markers);
-        QVERIFY2(!pictureIds.contains(0),
-                 "the picture id sequence started at 0");
+        QVERIFY2(framePictureIds.size() >= 3,
+                 "too few frames to judge the picture ids");
+        if (seed >= 0) {
+            QCOMPARE(framePictureIds.at(0), seed);
+            QCOMPARE(framePictureIds.at(1), 0x7fff);
+            QCOMPARE(framePictureIds.at(2), 0);
+        } else {
+            QVERIFY2(framePictureIds.at(0) != 0,
+                     "the picture id sequence started at 0");
+        }
+        for (int i = 1; i < framePictureIds.size(); ++i) {
+            QCOMPARE(framePictureIds.at(i),
+                     (framePictureIds.at(i - 1) + 1) & 0x7fff);
+        }
         QVERIFY2(pictureIds.size() == starts,
                  qPrintable(QStringLiteral("%1 frames carried %2 distinct "
                                            "picture ids")
@@ -9385,19 +9431,29 @@ true);
         const auto video = SfuMediaEngine::receiveJitterbuffer(QStringLiteral("video"));
         QVERIFY(video.retransmit);
         QVERIFY(video.latencyMs > 100 + 100);
-        // LiveKit ignores a NACK within 100 ms of the send: retries must
-        // keep coming, several of them past that, inside the latency.
-        QVERIFY(video.retryTimeoutMs > 0 && video.retryTimeoutMs < 100);
+        // LiveKit ignores a NACK within 100 ms of the send: the first NACK
+        // and each retry wait at least that long, then follow the measured
+        // RTT instead of a pinned interval.
+        QCOMPARE(video.retryTimeoutMs, -1);
+        QCOMPARE(video.minDelayMs, SfuMediaEngine::kVideoRtxMinDelayMs);
+        QCOMPARE(video.minRetryTimeoutMs,
+                 SfuMediaEngine::kVideoRtxMinRetryTimeoutMs);
+        QVERIFY(video.minDelayMs >= 100);
+        QVERIFY(video.minRetryTimeoutMs >= 100);
+        QVERIFY(video.minDelayMs < video.latencyMs);
         QVERIFY(video.maxRetries > 0);
-        QVERIFY(video.retryTimeoutMs * video.maxRetries > 100 + 100);
-        QVERIFY(video.retryTimeoutMs * video.maxRetries < video.latencyMs);
         const auto audio = SfuMediaEngine::receiveJitterbuffer(QStringLiteral("audio"));
         QVERIFY(!audio.retransmit);
         QCOMPARE(audio.latencyMs, -1);
         QCOMPARE(audio.retryTimeoutMs, -1);
+        QCOMPARE(audio.minDelayMs, -1);
+        QCOMPARE(audio.minRetryTimeoutMs, -1);
         const auto unknown = SfuMediaEngine::receiveJitterbuffer(QString());
         QVERIFY(unknown.retransmit);
         QCOMPARE(unknown.latencyMs, -1);
+        QCOMPARE(unknown.retryTimeoutMs, -1);
+        QCOMPARE(unknown.minDelayMs, -1);
+        QCOMPARE(unknown.minRetryTimeoutMs, -1);
     }
 
     void aVideoJitterbufferRetransmitsWhenAnAudioSectionFollowsIt()
@@ -9413,13 +9469,14 @@ true);
         QVERIFY(!answerTo(engine, videoThenAudioOffer()).isEmpty());
         GstElement *rtpbin = gst_bin_get_by_name(GST_BIN(engine.m_subscriber.webrtc), "rtpbin");
         QVERIFY(rtpbin);
-        struct Want { guint ssrc; bool retransmit; guint latency; gint retryTimeout; gint maxRetries; };
-        const gint videoRetry = SfuMediaEngine::kVideoRtxRetryTimeoutMs;
+        struct Want { guint ssrc; bool retransmit; guint latency; gint retryTimeout; guint minDelay; gint minRetryTimeout; gint maxRetries; };
+        const gint videoMinDelay = SfuMediaEngine::kVideoRtxMinDelayMs;
+        const gint videoMinRetry = SfuMediaEngine::kVideoRtxMinRetryTimeoutMs;
         const gint videoMax = SfuMediaEngine::kVideoRtxMaxRetries;
-        const QList<Want> wants{{2000, true, SfuMediaEngine::kVideoJitterbufferMs, videoRetry, videoMax},
-                                {3000, true, SfuMediaEngine::kVideoJitterbufferMs, videoRetry, videoMax},
-                                {1000, false, 100, -1, -1}, {4000, false, 100, -1, -1},
-                                {7777, true, 100, -1, -1}};
+        const QList<Want> wants{{2000, true, SfuMediaEngine::kVideoJitterbufferMs, -1, videoMinDelay, videoMinRetry, videoMax},
+                                {3000, true, SfuMediaEngine::kVideoJitterbufferMs, -1, videoMinDelay, videoMinRetry, videoMax},
+                                {1000, false, 100, -1, 0, -1, -1}, {4000, false, 100, -1, 0, -1, -1},
+                                {7777, true, 100, -1, 0, -1, -1}};
         for (const Want &want : wants) {
             GstElement *jitterbuffer = gst_element_factory_make("rtpjitterbuffer", nullptr);
             QVERIFY(jitterbuffer);
@@ -9431,19 +9488,129 @@ true);
             gint retryTimeout = 0;
             gint maxRetries = 0;
             gint minRetryTimeout = 0;
+            guint minDelay = 0;
             g_object_get(jitterbuffer, "do-retransmission", &retransmit,
                          "latency", &latency, "rtx-retry-timeout", &retryTimeout,
+                         "rtx-min-delay", &minDelay,
                          "rtx-min-retry-timeout", &minRetryTimeout,
                          "rtx-max-retries", &maxRetries, nullptr);
             gst_object_unref(jitterbuffer);
-            QVERIFY2(minRetryTimeout == want.retryTimeout, qPrintable(QString::number(want.ssrc)));
+            QVERIFY2(minRetryTimeout == want.minRetryTimeout, qPrintable(QString::number(want.ssrc)));
             QVERIFY2(retryTimeout == want.retryTimeout, qPrintable(QString::number(want.ssrc)));
+            QVERIFY2(minDelay == want.minDelay, qPrintable(QString::number(want.ssrc)));
             QVERIFY2(maxRetries == want.maxRetries, qPrintable(QString::number(want.ssrc)));
             QVERIFY2(bool(retransmit) == want.retransmit, qPrintable(QString::number(want.ssrc)));
             QVERIFY2(latency == want.latency, qPrintable(QString::number(want.ssrc)));
         }
         gst_object_unref(rtpbin);
         engine.stop();
+    }
+
+    void aLatePacketDrawsNoResendButALostOneDoes_data()
+    {
+        QTest::addColumn<bool>("lost");
+        QTest::newRow("reordered") << false;
+        QTest::newRow("lost") << true;
+    }
+
+    void aLatePacketDrawsNoResendButALostOneDoes()
+    {
+        QFETCH(bool, lost);
+        if (!gst_init_check(nullptr, nullptr, nullptr))
+            QSKIP("no GStreamer");
+        const auto restore = qScopeGuard(
+            [] { qunsetenv("LIGHTNING_RECEIVE_VIDEO_CODEC"); });
+        qputenv("LIGHTNING_RECEIVE_VIDEO_CODEC", "vp8");
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        engine.start();
+        QVERIFY(!answerTo(engine, videoThenAudioOffer()).isEmpty());
+        GstElement *rtpbin = gst_bin_get_by_name(GST_BIN(engine.m_subscriber.webrtc), "rtpbin");
+        QVERIFY(rtpbin);
+        GstElement *jitterbuffer = gst_element_factory_make("rtpjitterbuffer", nullptr);
+        QVERIFY(jitterbuffer);
+        gst_object_ref_sink(jitterbuffer);
+        g_signal_emit_by_name(rtpbin, "new-jitterbuffer", jitterbuffer, 0u, 2000u);
+        gst_object_unref(rtpbin);
+
+        GstElement *pipeline = gst_pipeline_new(nullptr);
+        GstElement *src = gst_element_factory_make("appsrc", nullptr);
+        GstElement *sink = gst_element_factory_make("fakesink", nullptr);
+        QVERIFY(pipeline && src && sink);
+        g_object_set(sink, "sync", FALSE, "async", FALSE, nullptr);
+        GstCaps *caps = gst_caps_from_string(
+            "application/x-rtp,media=video,encoding-name=VP8,clock-rate=90000,"
+            "payload=96");
+        g_object_set(src, "format", GST_FORMAT_TIME, "is-live", TRUE,
+                     "caps", caps, nullptr);
+        gst_caps_unref(caps);
+        gst_bin_add_many(GST_BIN(pipeline), src, jitterbuffer, sink, nullptr);
+        gst_object_unref(jitterbuffer);
+        QVERIFY(gst_element_link_many(src, jitterbuffer, sink, nullptr));
+
+        const auto rtxCount = [&jitterbuffer] {
+            GstStructure *stats = nullptr;
+            guint64 count = 0;
+            g_object_get(jitterbuffer, "stats", &stats, nullptr);
+            if (stats) {
+                gst_structure_get_uint64(stats, "rtx-count", &count);
+                gst_structure_free(stats);
+            }
+            return count;
+        };
+
+        QVERIFY(gst_element_set_state(pipeline, GST_STATE_PLAYING)
+                != GST_STATE_CHANGE_FAILURE);
+
+        const auto push = [&src](guint16 seq, guint32 timestamp) {
+            GstBuffer *packet = gst_rtp_buffer_new_allocate(8, 0, 0);
+            GstRTPBuffer rtp = GST_RTP_BUFFER_INIT;
+            if (!gst_rtp_buffer_map(packet, GST_MAP_WRITE, &rtp)) {
+                gst_buffer_unref(packet);
+                return;
+            }
+            gst_rtp_buffer_set_payload_type(&rtp, 96);
+            gst_rtp_buffer_set_seq(&rtp, seq);
+            gst_rtp_buffer_set_timestamp(&rtp, timestamp);
+            gst_rtp_buffer_set_ssrc(&rtp, 2000);
+            memset(gst_rtp_buffer_get_payload(&rtp), 0, 8);
+            gst_rtp_buffer_unmap(&rtp);
+            gst_app_src_push_buffer(GST_APP_SRC(src), packet);
+        };
+
+        // Seq 102 is 60 ms late in the reordered run, absent in the lost one.
+        push(100, 0);
+        QTest::qWait(20);
+        push(101, 1800);
+        QTest::qWait(20);
+        push(103, 5400);
+        QTest::qWait(20);
+        push(104, 7200);
+        QTest::qWait(20);
+        push(105, 9000);
+        if (!lost) {
+            QTest::qWait(20);
+            push(102, 3600);
+        }
+        for (guint16 seq = 106; seq <= 112; ++seq) {
+            QTest::qWait(20);
+            push(seq, 1800u * (seq - 100));
+        }
+
+        if (lost) {
+            const bool asked = QTest::qWaitFor([&] { return rtxCount() > 0; }, 3000);
+            const quint64 requests = rtxCount();
+            gst_element_set_state(pipeline, GST_STATE_NULL);
+            gst_object_unref(pipeline);
+            engine.stop();
+            QVERIFY2(asked && requests > 0, "a lost packet drew no resend request");
+            return;
+        }
+        const quint64 requests = rtxCount();
+        gst_element_set_state(pipeline, GST_STATE_NULL);
+        gst_object_unref(pipeline);
+        engine.stop();
+        QCOMPARE(requests, quint64(0));
     }
 
     void aPublishedCameraOffersRetransmission()
@@ -11478,6 +11645,82 @@ true);
         QVERIFY2(log.text().contains(QRegularExpression(
                      QStringLiteral("decrypt histogram final.*sif= 50"))),
                  qPrintable(log.text()));
+    }
+
+    void h264BlankFramesAreDroppedAsServerInjectedNotDecryptFailures()
+    {
+        SfuMediaEngine engine;
+        const QString stream = QStringLiteral("PA_h264sif");
+        engine.setEncryptionRequired(true);
+        engine.setInboundKey(stream, 0, QByteArray(16, 'e'));
+        engine.setServerInjectedTrailer(roomTrailer());
+
+        LogCapture log;
+        DecryptProbeRig rig(engine, stream, true, QStringLiteral("H264"));
+        QVERIFY(rig.ok());
+        for (int i = 0; i < 25; ++i)
+            rig.push(h264BlankFrame(roomTrailer(), true));
+        for (int i = 0; i < 25; ++i)
+            rig.push(h264BlankFrame(roomTrailer(), false));
+        QVERIFY(rig.drain());
+
+        QCOMPARE(engine.framesServerInjected(), quint64(50));
+        QCOMPARE(engine.framesDropped(), quint64(0));
+        QCOMPARE(rig.passed(), 0);
+        QVERIFY2(!log.contains("will not DECRYPT"),
+                 qPrintable(log.text()));
+        QVERIFY(log.contains("SERVER-INJECTED"));
+        rig.finish();
+    }
+
+    void vp8BlankFramesAreDroppedAsServerInjectedNotDecryptFailures()
+    {
+        SfuMediaEngine engine;
+        const QString stream = QStringLiteral("PA_vp8sif");
+        engine.setEncryptionRequired(true);
+        engine.setInboundKey(stream, 0, QByteArray(16, 'e'));
+        engine.setServerInjectedTrailer(roomTrailer());
+
+        LogCapture log;
+        DecryptProbeRig rig(engine, stream, true, QStringLiteral("VP8"));
+        QVERIFY(rig.ok());
+        for (int i = 0; i < 50; ++i)
+            rig.push(vp8BlankFrame(roomTrailer()));
+        QVERIFY(rig.drain());
+
+        QCOMPARE(engine.framesServerInjected(), quint64(50));
+        QCOMPARE(engine.framesDropped(), quint64(0));
+        QCOMPARE(rig.passed(), 0);
+        QVERIFY2(!log.contains("will not DECRYPT"),
+                 qPrintable(log.text()));
+        QVERIFY(log.contains("SERVER-INJECTED"));
+        rig.finish();
+    }
+
+    void aForgedH264BlankFrameIsNotClassifiedAsServerInjected()
+    {
+        SfuMediaEngine engine;
+        const QString stream = QStringLiteral("PA_h264forged");
+        engine.setEncryptionRequired(true);
+        engine.setInboundKey(stream, 0, QByteArray(16, 'e'));
+        engine.setServerInjectedTrailer(roomTrailer());
+
+        QByteArray forged = h264BlankFrame(roomTrailer(), true);
+        forged[forged.size() - 1] = forged.back() == 'A' ? 'B' : 'A';
+
+        LogCapture log;
+        DecryptProbeRig rig(engine, stream, true, QStringLiteral("H264"));
+        QVERIFY(rig.ok());
+        for (int i = 0; i < 50; ++i)
+            rig.push(forged);
+        QVERIFY(rig.drain());
+
+        QCOMPARE(engine.framesServerInjected(), quint64(0));
+        QCOMPARE(engine.framesDropped(), quint64(50));
+        QCOMPARE(rig.passed(), 0);
+        QVERIFY2(log.contains("will not DECRYPT: reason= bad-iv-length"),
+                 qPrintable(log.text()));
+        rig.finish();
     }
 
     void withoutATrailerTheSameFramesStillFailAsBadIvLength()

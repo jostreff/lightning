@@ -211,6 +211,15 @@ FocusScope {
             app.playback.rememberVideoTracks(sourceKey, trackIntent.audio,
                                              trackIntent.subtitle)
     }
+    function applyTrackIntent() {
+        if (trackIntent.audio >= 0 && trackIntent.audio < player.audioTracks.length
+                && player.activeAudioTrack !== trackIntent.audio)
+            player.activeAudioTrack = trackIntent.audio
+        if (trackIntent.subtitle >= -1
+                && trackIntent.subtitle < player.subtitleTracks.length
+                && player.activeSubtitleTrack !== trackIntent.subtitle)
+            player.activeSubtitleTrack = trackIntent.subtitle
+    }
     function resetPlayback() {
         rememberPosition()
         ended = false
@@ -358,6 +367,11 @@ FocusScope {
     readonly property int stopGen: app.playback.stopGeneration
     onStopGenChanged: resetPlayback()
 
+    Connections {
+        target: player
+        function onTracksChanged() { root.applyTrackIntent() }
+    }
+
     MediaPlayer {
         id: player
         videoOutput: output
@@ -376,8 +390,10 @@ FocusScope {
             if (mediaStatus === MediaPlayer.EndOfMedia)
                 root.handleEndOfMedia()
             else if (mediaStatus === MediaPlayer.LoadedMedia
-                     || mediaStatus === MediaPlayer.BufferedMedia)
+                     || mediaStatus === MediaPlayer.BufferedMedia) {
+                root.applyTrackIntent()
                 root.applyPendingResume()
+            }
         }
         onSeekableChanged: root.applyPendingResume()
         onPlaybackStateChanged: {

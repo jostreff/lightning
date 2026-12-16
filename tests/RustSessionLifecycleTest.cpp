@@ -265,6 +265,9 @@ void RustSessionLifecycleTest::aPasswordSignInFailureNeverShowsTheBackendsMessag
              QStringLiteral("Too many attempts. Wait a minute and try again."));
     QCOMPARE(passwordText(QStringLiteral("http_429_no_errcode"), backend),
              QStringLiteral("Too many attempts. Wait a minute and try again."));
+    QCOMPARE(passwordText(QStringLiteral("cancelled"), backend),
+             QStringLiteral("Stopped waiting for the server. If it still completes this "
+                            "sign-in, the account may open on its own."));
     QCOMPARE(passwordText(QStringLiteral("connect"), backend),
              QStringLiteral("Can't reach the server. Check your connection and try again."));
 

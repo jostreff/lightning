@@ -821,7 +821,7 @@ private Q_SLOTS:
         c.model.setFilterMode(3);
         QCOMPARE(c.model.unreadRoomCount(), 0);
         QCOMPARE(c.model.highlightRoomCount(), 0);
-        QVERIFY(idsOf(c.model).contains(kR1));
+        QVERIFY(!idsOf(c.model).contains(kR1));
 
         mode = 1;
         c.model.notificationModeChanged();
@@ -830,7 +830,7 @@ private Q_SLOTS:
         QVERIFY(idsOf(c.model).contains(kR1));
     }
 
-    void unreadsFilterListsOnlyMutedRoomsThatHaveUnreadMessages()
+    void unreadsFilterExcludesMutedRoomsWithUnreadMessages()
     {
         QList<RoomInfo> rooms = rooms3();
         rooms[0].unreadCount = 3;
@@ -844,10 +844,40 @@ private Q_SLOTS:
         c.build(false, rooms);
         c.model.setFilterMode(3);
         const QStringList ids = idsOf(c.model);
-        QVERIFY(ids.contains(kR1));
+        QVERIFY(!ids.contains(kR1));
         QVERIFY(!ids.contains(kR2));
         QVERIFY(ids.contains(kR3));
         QCOMPARE(c.model.unreadRoomCount(), 1);
+    }
+
+    void unreadsFilterExcludesAMutedRoomWithNewMessagesButAllShowsItsPreview()
+    {
+        QList<RoomInfo> rooms = rooms3();
+        rooms[2].unreadCount = 2;
+        rooms[2].hasUnreadMessages = true;
+        Classic c;
+        c.model.setNotificationModeSource([](const QString &id) { return id == kR1 ? 2 : 0; });
+        c.build(false, rooms);
+
+        c.client.message(kR1, minutesAgo(0), QStringLiteral("muted-probe"));
+        c.client.announce();
+        QCoreApplication::processEvents();
+
+        QVERIFY(idsOf(c.model).contains(kR1));
+        const int row = rowOf(c.model, kR1);
+        QCOMPARE(c.model.data(c.model.index(row),
+                              RoomListModel::LastMessagePreviewRole).toString(),
+                 QStringLiteral("muted-probe"));
+
+        c.model.setFilterMode(3);
+        QVERIFY(!idsOf(c.model).contains(kR1));
+        QVERIFY(idsOf(c.model).contains(kR3));
+
+        c.model.setFilterMode(0);
+        QVERIFY(idsOf(c.model).contains(kR1));
+        QCOMPARE(c.model.data(c.model.index(rowOf(c.model, kR1)),
+                              RoomListModel::LastMessagePreviewRole).toString(),
+                 QStringLiteral("muted-probe"));
     }
 
     void classicUnreadDotSettingDecidesTheDotTheFilterAndTheLocator()
