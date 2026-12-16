@@ -47,6 +47,15 @@ public:
         isRecording = false;
         isProcessing = false;
     }
+
+    void stop() override
+    {
+        if (!isRecording && !isProcessing)
+            return;
+        isRecording = false;
+        isProcessing = false;
+        Q_EMIT ready(QString(), QString(), 0, {});
+    }
 };
 
 }

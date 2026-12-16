@@ -164,6 +164,27 @@ QString withoutKeypad(const QString &portable)
         .toString(QKeySequence::PortableText);
 }
 
+struct FocusedEditor {
+    bool present = false;
+    bool editable = false;
+};
+
+// TextEdit/TextInput focus items (and their TextArea/TextField wrappers) are
+// the only items carrying all four properties.
+FocusedEditor focusedEditor(QWindow *window)
+{
+    QObject *obj = window->focusObject();
+    if (!obj)
+        obj = window->property("activeFocusItem").value<QObject *>();
+    for (int depth = 0; obj && depth < 4; obj = obj->parent(), ++depth) {
+        if (obj->property("cursorPosition").isValid()
+            && obj->property("selectionStart").isValid()
+            && obj->property("readOnly").isValid() && obj->property("text").isValid())
+            return { true, !obj->property("readOnly").toBool() };
+    }
+    return {};
+}
+
 bool isFocusOrNavigationKey(const QKeySequence &seq)
 {
     if (seq.count() <= 0)
@@ -390,19 +411,23 @@ int ShortcutRegistry::layoutShortcutKey(const QKeyEvent &event) const
     return native == key ? 0 : native;
 }
 
-bool ShortcutRegistry::routeLayoutShortcut(QWindow *window, QKeyEvent *event, int layoutKey)
+bool ShortcutRegistry::routeLayoutShortcut(QWindow *window, QKeyEvent *event, int layoutKey,
+                                           bool preferMapped)
 {
     QScopedValueRollback routing(m_routingLayoutShortcut, true);
-    QKeyEvent literal(QEvent::ShortcutOverride, event->key(), event->modifiers(),
-                      event->nativeScanCode(), event->nativeVirtualKey(), event->nativeModifiers(),
-                      event->text(), event->isAutoRepeat(), event->count(), event->device());
-    literal.setTimestamp(event->timestamp());
-    QCoreApplication::sendEvent(window, &literal);
-    if (literal.isAccepted()) {
-        if (event->type() == QEvent::KeyPress)
-            return false;
-        event->accept();
-        return true;
+    if (!preferMapped) {
+        QKeyEvent literal(QEvent::ShortcutOverride, event->key(), event->modifiers(),
+                          event->nativeScanCode(), event->nativeVirtualKey(),
+                          event->nativeModifiers(), event->text(), event->isAutoRepeat(),
+                          event->count(), event->device());
+        literal.setTimestamp(event->timestamp());
+        QCoreApplication::sendEvent(window, &literal);
+        if (literal.isAccepted()) {
+            if (event->type() == QEvent::KeyPress)
+                return false;
+            event->accept();
+            return true;
+        }
     }
 
     QKeyEvent mapped(QEvent::ShortcutOverride, layoutKey, event->modifiers(), event->text(),
@@ -452,8 +477,19 @@ bool ShortcutRegistry::eventFilter(QObject *watched, QEvent *event)
         }
         if (watched->isWindowType() && !m_routingLayoutShortcut) {
             const int layoutKey = layoutShortcutKey(*key);
-            if (layoutKey && routeLayoutShortcut(static_cast<QWindow *>(watched), key, layoutKey))
-                return true;
+            if (layoutKey) {
+                auto *win = static_cast<QWindow *>(watched);
+                const bool plain = !(key->modifiers()
+                                     & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier));
+                const FocusedEditor editor = plain ? focusedEditor(win) : FocusedEditor{};
+                // An editable editor takes the literal press as typing; a
+                // read-only one (Vim Normal) only claimed it generically, so
+                // replay the physical key there instead.
+                if (!(editor.present && editor.editable)
+                    && routeLayoutShortcut(win, key, layoutKey,
+                                           editor.present && !editor.editable))
+                    return true;
+            }
         }
         if (event->type() == QEvent::KeyPress && watched->isWindowType()
             && runKeypadGlobalShortcut(watched, key))

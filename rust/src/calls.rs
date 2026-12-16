@@ -51,7 +51,7 @@ use crate::{enqueue, RustClient};
 const CALL_SEND_TIMEOUT: Duration = Duration::from_secs(15);
 
 const MIN_INVITE_LIFETIME_MS: u64 = 5_000;
-const MAX_INVITE_LIFETIME_MS: u64 = 300_000;
+pub(crate) const MAX_INVITE_LIFETIME_MS: u64 = 300_000;
 
 type EventQueue = Arc<Mutex<VecDeque<String>>>;
 
@@ -299,7 +299,7 @@ where
     )
 }
 
-fn is_fresh(origin_server_ts: matrix_sdk::ruma::MilliSecondsSinceUnixEpoch) -> bool {
+pub(crate) fn is_fresh(origin_server_ts: matrix_sdk::ruma::MilliSecondsSinceUnixEpoch) -> bool {
     let now = u64::from(matrix_sdk::ruma::MilliSecondsSinceUnixEpoch::now().get());
     now.saturating_sub(u64::from(origin_server_ts.get())) <= MAX_INVITE_LIFETIME_MS
 }
@@ -311,10 +311,11 @@ fn is_fresh(origin_server_ts: matrix_sdk::ruma::MilliSecondsSinceUnixEpoch) -> b
 /// real candidates vanished on the first call in every encrypted DM, on both
 /// ends, and ICE never started. A new subscription's first response replays the
 /// recent events, so what was already lost comes back.
-async fn subscribe_call_room(
+pub(crate) async fn subscribe_call_room(
     subscriptions: &Mutex<SubscriptionSet>,
     room_list: &Mutex<Option<Arc<RoomListService>>>,
     room_id: &matrix_sdk::ruma::RoomId,
+    send_lock: &tokio::sync::Mutex<()>,
 ) {
     let desired = subscriptions.lock().ok().and_then(|mut guard| {
         guard.warm(room_id.to_owned());
@@ -325,8 +326,31 @@ async fn subscribe_call_room(
     if let Some(service) = service {
         let refs: Vec<&matrix_sdk::ruma::RoomId> =
             desired.iter().map(|r| r.as_ref()).collect();
+        let _guard = send_lock.lock().await;
         service.set_room_subscriptions(&refs).await;
     }
+}
+
+/// An unchanged subscription set is deduped by the SDK, so cycle the room out and back in.
+pub(crate) async fn subscribe_call_room_forced(
+    subscriptions: &Mutex<SubscriptionSet>,
+    room_list: &Mutex<Option<Arc<RoomListService>>>,
+    room_id: &matrix_sdk::ruma::RoomId,
+    send_lock: &tokio::sync::Mutex<()>,
+) {
+    let (without, with) = {
+        let Ok(mut guard) = subscriptions.lock() else { return };
+        guard.forced_cycle(&room_id.to_owned())
+    };
+    let service = room_list.lock().ok().and_then(|guard| guard.clone());
+    let Some(service) = service else { return };
+    let _guard = send_lock.lock().await;
+    let without_refs: Vec<&matrix_sdk::ruma::RoomId> =
+        without.iter().map(|r| r.as_ref()).collect();
+    service.set_room_subscriptions(&without_refs).await;
+    let with_refs: Vec<&matrix_sdk::ruma::RoomId> =
+        with.iter().map(|r| r.as_ref()).collect();
+    service.set_room_subscriptions(&with_refs).await;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -369,8 +393,9 @@ pub(crate) fn send_invite(
     content.sdp_stream_metadata = parse_stream_metadata(&stream_metadata)?;
     let subscriptions = Arc::clone(&bridge.active_room_subscription);
     let room_list = Arc::clone(&bridge.room_list_service);
+    let send_lock = bridge.timelines.call_send_lock();
     if !spawn_call_send(bridge, op_id, call_id, async move {
-        subscribe_call_room(&subscriptions, &room_list, room.room_id()).await;
+        subscribe_call_room(&subscriptions, &room_list, room.room_id(), &send_lock).await;
         room.send(content).await.map(|result| result.response.event_id)
     }) {
         return Err("the operation queue is busy".to_owned());
@@ -821,6 +846,67 @@ fn invite_payload(
     Some(payload)
 }
 
+/// `invite_payload` rebuilt from a decrypted timeline event's content, for invites the sync handlers never saw.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn invite_payload_from_content(
+    content: &serde_json::Value,
+    room_id: &str,
+    event_id: &str,
+    sender: &str,
+    own: bool,
+    origin_server_ts: u64,
+    lifecycle: u64,
+    media_capable: &AtomicBool,
+) -> Option<serde_json::Value> {
+    let call_id = wire_id(content.get("call_id")?.as_str()?)?;
+    let party_id = optional_wire_id(
+        content.get("party_id").and_then(|value| value.as_str()))?;
+    let invitee = match content.get("invitee") {
+        None | Some(serde_json::Value::Null) => String::new(),
+        Some(value) => {
+            let Some(invitee) = value.as_str().and_then(wire_id) else {
+                return None;
+            };
+            invitee.to_owned()
+        }
+    };
+    let sdp = content.pointer("/offer/sdp").and_then(|value| value.as_str())
+        .unwrap_or_default();
+    let mut payload = json!({
+        "type": "call_invite",
+        "lifecycle": lifecycle,
+        "room_id": room_id,
+        "event_id": event_id,
+        "sender": sender,
+        "own": own,
+        "call_id": call_id,
+        "party_id": party_id,
+        "invitee": invitee,
+        "lifetime_ms": content.get("lifetime").and_then(|value| value.as_u64())
+            .unwrap_or_default().min(MAX_INVITE_LIFETIME_MS),
+        "origin_server_ts": origin_server_ts,
+        "version": match content.get("version").and_then(|value| value.as_str()) {
+            Some("0") => "0",
+            Some("1") => "1",
+            _ => "other",
+        },
+        "offer_type": session_type_str(content.pointer("/offer/type")
+            .or_else(|| content.pointer("/offer/session_type"))
+            .and_then(|value| value.as_str()).unwrap_or_default()),
+        "has_offer": !sdp.trim().is_empty(),
+        "has_video": sdp_offers_video(sdp),
+    });
+    if let Some(metadata) = content.get("sdp_stream_metadata") {
+        if let Ok(map) = parse_stream_metadata(&metadata.to_string()) {
+            add_stream_metadata(&mut payload, &map);
+        }
+    }
+    if let Some(sdp) = carried_sdp(media_capable, sdp) {
+        payload["offer_sdp"] = json!(sdp);
+    }
+    Some(payload)
+}
+
 fn answer_payload(
     ev: &OriginalSyncCallAnswerEvent,
     room: &Room,
@@ -932,6 +1018,7 @@ pub(crate) fn register_handlers(
         let media_capable = Arc::clone(media_capable);
         let subscriptions = Arc::clone(subscriptions);
         let room_list = Arc::clone(room_list);
+        let send_lock = timelines.call_send_lock();
         let handle = client.add_event_handler(
             move |ev: OriginalSyncCallInviteEvent, room: Room, client: Client| {
                 let events = Arc::clone(&events);
@@ -939,6 +1026,7 @@ pub(crate) fn register_handlers(
                 let media_capable = Arc::clone(&media_capable);
                 let subscriptions = Arc::clone(&subscriptions);
                 let room_list = Arc::clone(&room_list);
+                let send_lock = Arc::clone(&send_lock);
                 async move {
                     let own = client
                         .user_id()
@@ -947,8 +1035,13 @@ pub(crate) fn register_handlers(
                         invite_payload(&ev, &room, own, &timelines, &media_capable)
                     {
                         if !own && is_fresh(ev.origin_server_ts) {
-                            subscribe_call_room(&subscriptions, &room_list, room.room_id())
-                                .await;
+                            subscribe_call_room(
+                                &subscriptions,
+                                &room_list,
+                                room.room_id(),
+                                &send_lock,
+                            )
+                            .await;
                         }
                         enqueue(&events, payload);
                     }
@@ -962,6 +1055,8 @@ pub(crate) fn register_handlers(
         let events = Arc::clone(events);
         let timelines = Arc::clone(timelines);
         let media_capable = Arc::clone(media_capable);
+        let subscriptions = Arc::clone(subscriptions);
+        let room_list = Arc::clone(room_list);
         let handle = client.add_event_handler(
             move |ev: OriginalSyncCallAnswerEvent, room: Room, client: Client| {
                 let events = Arc::clone(&events);
@@ -1193,6 +1288,7 @@ pub(crate) fn register_handlers(
         let media_capable = Arc::clone(media_capable);
         let subscriptions = Arc::clone(subscriptions);
         let room_list = Arc::clone(room_list);
+        let send_lock = timelines.call_send_lock();
         let handle = client.add_event_handler(
             move |ev: OriginalSyncCallCandidatesEvent,
                   room: Room,
@@ -1202,6 +1298,7 @@ pub(crate) fn register_handlers(
                 let media_capable = Arc::clone(&media_capable);
                 let subscriptions = Arc::clone(&subscriptions);
                 let room_list = Arc::clone(&room_list);
+                let send_lock = Arc::clone(&send_lock);
                 async move {
                     if !media_capable.load(Ordering::Relaxed) {
                         return;
@@ -1214,8 +1311,13 @@ pub(crate) fn register_handlers(
                     // subscription's first response brings the invite back.
                     if let Some(payload) = candidates_payload(&ev, &room, own, &timelines) {
                         if !own && is_fresh(ev.origin_server_ts) {
-                            subscribe_call_room(&subscriptions, &room_list, room.room_id())
-                                .await;
+                            subscribe_call_room(
+                                &subscriptions,
+                                &room_list,
+                                room.room_id(),
+                                &send_lock,
+                            )
+                            .await;
                         }
                         enqueue(&events, payload);
                     }
@@ -1508,6 +1610,95 @@ mod tests {
         assert_eq!(session_type_str(&description.session_type), "offer");
         assert!(!description.sdp.is_empty());
         assert!(!description.sdp.trim().is_empty());
+    }
+
+    fn late_invite_content() -> serde_json::Value {
+        json!({
+            "call_id": "call-1",
+            "party_id": "party-1",
+            "invitee": "@bob:localhost",
+            "lifetime": 999_999_999u64,
+            "version": "0",
+            "offer": {
+                "type": "offer",
+                "sdp": "v=0\r\nm=video 0 UDP/TLS/RTP/SAVPF 96\r\na=bundle-only\r\n",
+            },
+            "sdp_stream_metadata": {
+                "s1": { "purpose": "m.usermedia", "audio_muted": true, "video_muted": false },
+            },
+        })
+    }
+
+    #[test]
+    fn a_late_decrypted_invite_rebuilds_the_sync_payload() {
+        let on = AtomicBool::new(true);
+        let payload = invite_payload_from_content(
+            &late_invite_content(), "!room:localhost", "$invite:localhost",
+            "@alice:localhost", false, 1_700_000_000_000, 3, &on,
+        )
+        .expect("a valid invite content");
+        assert_eq!(payload["type"], json!("call_invite"));
+        assert_eq!(payload["lifecycle"], json!(3));
+        assert_eq!(payload["room_id"], json!("!room:localhost"));
+        assert_eq!(payload["event_id"], json!("$invite:localhost"));
+        assert_eq!(payload["sender"], json!("@alice:localhost"));
+        assert_eq!(payload["own"], json!(false));
+        assert_eq!(payload["call_id"], json!("call-1"));
+        assert_eq!(payload["party_id"], json!("party-1"));
+        assert_eq!(payload["invitee"], json!("@bob:localhost"));
+        assert_eq!(payload["lifetime_ms"], json!(MAX_INVITE_LIFETIME_MS));
+        assert_eq!(payload["origin_server_ts"], json!(1_700_000_000_000u64));
+        assert_eq!(payload["version"], json!("0"));
+        assert_eq!(payload["offer_type"], json!("offer"));
+        assert_eq!(payload["has_offer"], json!(true));
+        assert_eq!(payload["has_video"], json!(true));
+        assert_eq!(payload["has_stream_metadata"], json!(true));
+        assert_eq!(payload["remote_audio_muted"], json!(true));
+        assert_eq!(payload["remote_video_muted"], json!(false));
+        assert_eq!(
+            payload["offer_sdp"],
+            json!("v=0\r\nm=video 0 UDP/TLS/RTP/SAVPF 96\r\na=bundle-only")
+        );
+    }
+
+    #[test]
+    fn a_late_decrypted_invite_gates_sdp_and_rejects_malformed_fields() {
+        let off = AtomicBool::new(false);
+        let payload = invite_payload_from_content(
+            &late_invite_content(), "!room:localhost", "$i:localhost",
+            "@alice:localhost", true, 5, 1, &off,
+        )
+        .expect("a valid invite content");
+        assert!(payload.get("offer_sdp").is_none());
+
+        let mut missing_call = late_invite_content();
+        missing_call.as_object_mut().unwrap().remove("call_id");
+        assert!(invite_payload_from_content(
+            &missing_call, "!r:x", "$i:x", "@a:x", false, 5, 1, &off,
+        )
+        .is_none());
+
+        let mut bad_party = late_invite_content();
+        bad_party["party_id"] = json!("bad\nparty");
+        assert!(invite_payload_from_content(
+            &bad_party, "!r:x", "$i:x", "@a:x", false, 5, 1, &off,
+        )
+        .is_none());
+
+        let mut bad_invitee = late_invite_content();
+        bad_invitee["invitee"] = json!("x".repeat(300));
+        assert!(invite_payload_from_content(
+            &bad_invitee, "!r:x", "$i:x", "@a:x", false, 5, 1, &off,
+        )
+        .is_none());
+
+        let mut null_invitee = late_invite_content();
+        null_invitee["invitee"] = serde_json::Value::Null;
+        let payload = invite_payload_from_content(
+            &null_invitee, "!r:x", "$i:x", "@a:x", false, 5, 1, &off,
+        )
+        .expect("a null invitee reads as absent");
+        assert_eq!(payload["invitee"], json!(""));
     }
 
     #[test]

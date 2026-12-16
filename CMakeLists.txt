@@ -684,6 +684,8 @@ set(APP_SOURCES
     src/app/AutoMarkReadController.cpp
     src/app/PinnedMessagesController.h
     src/app/PinnedMessagesController.cpp
+    src/app/RoomPollsController.h
+    src/app/RoomPollsController.cpp
     src/app/SavedMessagesController.h
     src/app/SavedMessagesController.cpp
     src/app/RoomUpgradeController.h
@@ -4469,6 +4471,19 @@ if(BUILD_TESTING)
     set_tests_properties(timeline-state-flood-qml-perf PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # GUI-thread settle cost of theme/layout/font-scale/resize changes with
+    # a large timeline open. See tests/ThemeLayoutPerfQmlTest.cpp.
+    qt_add_executable(theme-layout-perf-test
+        tests/ThemeLayoutPerfQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(theme-layout-perf-test)
+    target_link_libraries(theme-layout-perf-test PRIVATE Qt6::Test)
+    add_test(NAME theme-layout-perf
+             COMMAND theme-layout-perf-test)
+    set_tests_properties(theme-layout-perf PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # Media placeholders: reserved geometry for image/video/sticker, compact
     # audio rows, the decrypting skeleton, Skeleton animation eligibility.
     qt_add_executable(media-placeholder-qml-test
@@ -4669,6 +4684,19 @@ if(BUILD_TESTING)
     target_link_libraries(gif-saved-tab-qml-test PRIVATE Qt6::Test)
     add_test(NAME gif-saved-tab-qml COMMAND gif-saved-tab-qml-test)
     set_tests_properties(gif-saved-tab-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Picker latency sweep: open/reopen/typing/tab-switch timings (printed)
+    # plus structural asserts (memory-served local lists, one catalogue
+    # reset per picker open).
+    qt_add_executable(picker-perf-qml-test
+        tests/PickerPerfQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(picker-perf-qml-test)
+    target_link_libraries(picker-perf-qml-test PRIVATE Qt6::Test)
+    add_test(NAME picker-perf-qml COMMAND picker-perf-qml-test)
+    set_tests_properties(picker-perf-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # Startup lifecycle: Boot/RestoringSession, no login UI for valid sessions,
@@ -4968,7 +4996,7 @@ if(BUILD_TESTING)
         src/matrix/EventPreview.cpp
     )
     target_include_directories(timeline-model-diff-test PRIVATE src)
-    target_link_libraries(timeline-model-diff-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(timeline-model-diff-test PRIVATE Qt6::Core Qt6::Quick Qt6::Test)
     add_test(NAME timeline-model-diff COMMAND timeline-model-diff-test)
 
     # Bounded, ordered summary sources and their coverage record. Pure
@@ -5027,7 +5055,7 @@ if(BUILD_TESTING)
         src/models/RoomExportHtml.cpp
     )
     target_include_directories(state-sentence-test PRIVATE src)
-    target_link_libraries(state-sentence-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(state-sentence-test PRIVATE Qt6::Core Qt6::Quick Qt6::Test)
     add_test(NAME state-sentence COMMAND state-sentence-test)
 
     # State-activity grouping passes through virtual rows (date dividers, read
@@ -5046,7 +5074,7 @@ if(BUILD_TESTING)
         src/matrix/MatrixClient.cpp
     )
     target_include_directories(state-activity-grouping-test PRIVATE src)
-    target_link_libraries(state-activity-grouping-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(state-activity-grouping-test PRIVATE Qt6::Core Qt6::Quick Qt6::Test)
     add_test(NAME state-activity-grouping COMMAND state-activity-grouping-test)
 
     # Member-profile change sentences, built translatably from typed old/new
@@ -5068,7 +5096,7 @@ if(BUILD_TESTING)
         src/matrix/MatrixClient.cpp
     )
     target_include_directories(profile-activity-test PRIVATE src)
-    target_link_libraries(profile-activity-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(profile-activity-test PRIVATE Qt6::Core Qt6::Quick Qt6::Test)
     add_test(NAME profile-activity COMMAND profile-activity-test)
 
     # One hover toolbar per row, anchored in place (rows do not clip); only one
@@ -5196,7 +5224,7 @@ if(BUILD_TESTING)
         src/matrix/MatrixClient.cpp
     )
     target_include_directories(timeline-state-flood-perf-test PRIVATE src)
-    target_link_libraries(timeline-state-flood-perf-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(timeline-state-flood-perf-test PRIVATE Qt6::Core Qt6::Quick Qt6::Test)
     add_test(NAME timeline-state-flood-perf COMMAND timeline-state-flood-perf-test)
 
     # CacheStore refuses encrypted-room rows on every write path; decrypted
@@ -5472,6 +5500,17 @@ if(BUILD_TESTING)
     target_include_directories(pinned-messages-test PRIVATE src)
     target_link_libraries(pinned-messages-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME pinned-messages COMMAND pinned-messages-test)
+
+    qt_add_executable(room-polls-test
+        tests/RoomPollsTest.cpp
+        src/app/RoomPollsController.h
+        src/app/RoomPollsController.cpp
+        src/matrix/MatrixClient.h
+        src/matrix/MatrixClient.cpp
+    )
+    target_include_directories(room-polls-test PRIVATE src)
+    target_link_libraries(room-polls-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME room-polls COMMAND room-polls-test)
 
     qt_add_executable(saved-messages-test
         tests/SavedMessagesControllerTest.cpp
@@ -6278,7 +6317,7 @@ if(BUILD_TESTING)
     )
     target_include_directories(draft-store-test PRIVATE src)
     target_link_libraries(draft-store-test PRIVATE
-        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Test)
+        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Quick Qt6::Test)
     add_test(NAME draft-store COMMAND draft-store-test)
 
     # Workspaces: the pure pane layout model and its JSON form.
@@ -7033,6 +7072,7 @@ if(BUILD_TESTING)
             main-lock-qml:MainLockQmlTest
             quick-switcher-keyboard-qml:QuickSwitcherKeyboardQmlTest
             room-info-keyboard-qml:RoomInfoKeyboardQmlTest
+            room-polls-qml:RoomPollsQmlTest
             room-tab-bar-qml:RoomTabBarQmlTest
             room-list-classic-qml:RoomListClassicQmlTest
             room-list-default-sort:RoomListDefaultSortTest
@@ -7253,6 +7293,18 @@ if(BUILD_TESTING)
         SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src")
     add_test(NAME call-ui-contract COMMAND call-ui-contract-test)
     set_tests_properties(call-ui-contract PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Call UI latency sweep: stage create/collapse/pin, speaker storm,
+    # picker open and incoming ring against a large fixture.
+    qt_add_executable(call-stage-perf-test
+        tests/CallStagePerfTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(call-stage-perf-test)
+    target_link_libraries(call-stage-perf-test PRIVATE Qt6::Test)
+    add_test(NAME call-stage-perf COMMAND call-stage-perf-test)
+    set_tests_properties(call-stage-perf PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # A real WebRTC handshake: two GstCallMediaBackends in one process
@@ -7525,7 +7577,7 @@ if(BUILD_TESTING)
     )
     target_include_directories(thread-controller-test PRIVATE src)
     target_link_libraries(thread-controller-test PRIVATE
-        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Test)
+        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Quick Qt6::Test)
     add_test(NAME thread-controller COMMAND thread-controller-test)
 
     # The experimental HTTP backend against a loopback homeserver: replacement
@@ -7594,7 +7646,7 @@ if(BUILD_TESTING)
     )
     target_include_directories(context-controller-test PRIVATE src)
     target_link_libraries(context-controller-test PRIVATE
-        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Test)
+        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Quick Qt6::Test)
     add_test(NAME context-controller COMMAND context-controller-test)
 
     # Read-only E2EE health model: readiness, tri-state trust, backup/recovery
@@ -7826,6 +7878,19 @@ if(BUILD_TESTING)
     add_test(NAME room-info-overflow-qml COMMAND room-info-overflow-qml-test)
     set_tests_properties(room-info-overflow-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Room-info latency sweep: open/tabs/member filter/media/export timings
+    # and structural guards against per-read rescans and hidden-tab rebuilds.
+    qt_add_executable(room-info-perf-qml-test
+        tests/RoomInfoPerfQmlTest.cpp
+    )
+    lightning_configure_qml_test(room-info-perf-qml-test)
+    target_include_directories(room-info-perf-qml-test PRIVATE src)
+    target_compile_definitions(room-info-perf-qml-test PRIVATE
+        QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+    add_test(NAME room-info-perf-qml COMMAND room-info-perf-qml-test)
+    set_tests_properties(room-info-perf-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ROOM_INFO_PERF_DUMP=../out/room-info-perf.txt")
 
     # Escape steps back out of a conversation (GitHub #27) in the real shell,
     # and every earlier owner of Escape (composer reply/edit, other text
@@ -8801,7 +8866,7 @@ if(BUILD_TESTING)
         src/matrix/MatrixClient.cpp
     )
     target_include_directories(pagination-controller-test PRIVATE src)
-    target_link_libraries(pagination-controller-test PRIVATE Qt6::Core Qt6::Qml Qt6::Test)
+    target_link_libraries(pagination-controller-test PRIVATE Qt6::Core Qt6::Qml Qt6::Quick Qt6::Test)
     add_test(NAME pagination-controller COMMAND pagination-controller-test)
 
     # Reader mode extracts the loaded rows in message order with current edit
@@ -8820,7 +8885,7 @@ if(BUILD_TESTING)
         src/matrix/MatrixClient.cpp
     )
     target_include_directories(reader-mode-test PRIVATE src)
-    target_link_libraries(reader-mode-test PRIVATE Qt6::Core Qt6::Qml Qt6::Test)
+    target_link_libraries(reader-mode-test PRIVATE Qt6::Core Qt6::Qml Qt6::Quick Qt6::Test)
     add_test(NAME reader-mode COMMAND reader-mode-test)
 
     # Wheel-scroll math: per-notch distance, coalescing, partial deltas,
@@ -8864,7 +8929,7 @@ if(BUILD_TESTING)
         src/matrix/MatrixClient.cpp
     )
     target_include_directories(read-receipt-coordinator-test PRIVATE src)
-    target_link_libraries(read-receipt-coordinator-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(read-receipt-coordinator-test PRIVATE Qt6::Core Qt6::Quick Qt6::Test)
     add_test(NAME read-receipt-coordinator COMMAND read-receipt-coordinator-test)
 
     qt_add_executable(room-state-model-test
@@ -9548,6 +9613,19 @@ if(BUILD_TESTING)
     target_link_libraries(creation-dialog-qml-test PRIVATE Qt6::Test)
     add_test(NAME creation-dialog-qml COMMAND creation-dialog-qml-test)
     set_tests_properties(creation-dialog-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Dialog open/close latency sweep: creation/invite/join/leave/profile
+    # surfaces and the Settings shortcut rows timed offscreen, plus the
+    # room-roster lookups they drive timed against a large roster.
+    qt_add_executable(dialog-latency-qml-test
+        tests/DialogLatencyQmlTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(dialog-latency-qml-test)
+    target_link_libraries(dialog-latency-qml-test PRIVATE Qt6::Test)
+    add_test(NAME dialog-latency-qml COMMAND dialog-latency-qml-test)
+    set_tests_properties(dialog-latency-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # SendLaterDialog through the keyboard on the real dialog: Return in the
@@ -11513,4 +11591,8 @@ if(BUILD_TESTING AND LIGHTNING_ENABLE_LOCAL_AI)
         COMMAND "${CMAKE_COMMAND}"
             "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/AiNixPackageTest.cmake")
+    add_test(NAME ai-tristate-mode
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/AiTriStateModeTest.cmake")
 endif()

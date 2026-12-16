@@ -122,7 +122,7 @@ install -Dm644 "$ROOT/LICENSE" \
 #   app                                 appsink/appsrc: received video
 #   audioconvert audioresample          audio format conversion
 #   audiotestsrc videotestsrc           required by the engine
-#   videoconvertscale videorate volume  publish chain, per-participant volume
+#   videoconvertscale videorate compositor volume  publish chain, per-participant volume
 #   autodetect pulseaudio alsa          device selection and a sink on any host
 #   pipewire                            pipewiresrc: portal screen capture
 #   ximagesrc                           X11 screen-share fallback (not in
@@ -141,7 +141,7 @@ GST_REQUIRED_PLUGINS=(
     libgstopus libgstrtp libgstrtpmanager libgstvpx
     libgstapp
     libgstaudioconvert libgstaudioresample libgstaudiotestsrc
-    libgstvideotestsrc libgstvideoconvertscale libgstvideorate libgstvolume
+    libgstvideotestsrc libgstvideoconvertscale libgstvideorate libgstcompositor libgstvolume
     libgstopengl
     libgstautodetect libgstpulseaudio libgstalsa
     libgstpipewire libgstvideo4linux2 libgstximagesrc

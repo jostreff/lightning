@@ -436,6 +436,51 @@ ApplicationWindow {
         QCOMPARE(fired.count(), 0);
     }
 
+    void cyrillicLettersTypeInTheComposerOnAnXkbLayout()
+    {
+        openJoinedRoom();
+        auto *registry = m_controller->shortcuts();
+        registry->setKeyboardPlatformForTesting(ShortcutRegistry::KeyboardPlatform::Xkb);
+        QCoreApplication::instance()->installEventFilter(registry);
+        QObject *mute = shortcutOn(registry->sequenceFor(QStringLiteral("call.toggleMute")));
+        QVERIFY(mute);
+        QCOMPARE(registry->setBinding(QStringLiteral("call.toggleMute"), QStringLiteral("G")),
+                 QString());
+        QTRY_COMPARE(boundSequence(mute), QStringLiteral("G"));
+        QSignalSpy fired(mute, SIGNAL(activated()));
+        auto *composer = item("composerInput");
+        QVERIFY(composer->hasActiveFocus());
+        const QString probeText = QChar(ushort(0x043f));
+        QKeyEvent probe(QEvent::ShortcutOverride, 0x043f, Qt::NoModifier, 42, 0x043f, 0,
+                        probeText);
+        QVERIFY(!registry->eventFilter(m_window, &probe));
+        const QString before = composer->property("text").toString();
+        struct Press {
+            int key;
+            quint32 scan;
+        };
+        const Press presses[] = {
+            { 0x043f, 42 },
+            { 0x0440, 43 },
+            { 0x0438, 56 },
+            { 0x0432, 40 },
+            { 0x0435, 28 },
+            { 0x0442, 55 },
+        };
+        for (const Press &p : presses) {
+            const QString text(QChar(ushort(p.key)));
+            QKeyEvent override(QEvent::ShortcutOverride, p.key, Qt::NoModifier, p.scan,
+                               quint32(p.key), 0, text);
+            QCoreApplication::sendEvent(m_window, &override);
+            QKeyEvent press(QEvent::KeyPress, p.key, Qt::NoModifier, p.scan, quint32(p.key), 0,
+                            text);
+            QCoreApplication::sendEvent(m_window, &press);
+        }
+        QCOMPARE(composer->property("text").toString(),
+                 before + QStringLiteral("\u043f\u0440\u0438\u0432\u0435\u0442"));
+        QCOMPARE(fired.count(), 0);
+    }
+
     void aLoneLetterMuteShortcutLeavesTypingAloneAndFiresElsewhere()
     {
         openJoinedRoom();

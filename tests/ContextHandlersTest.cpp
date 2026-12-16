@@ -1,6 +1,7 @@
 
 #include "matrix/RustSdkMatrixClient.h"
 #include "app/SettingsManager.h"
+#include "app/SwitchTrace.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -203,6 +204,40 @@ private Q_SLOTS:
         QCOMPARE(repaired.count(), 0);
         client.handleRustEvent(event, client.m_lifecycle.beginSession());
         QCOMPARE(repaired.count(), 1);
+    }
+
+    void anAdoptedSnapshotResetAppliesRoomsWithoutConsumingTheFirstReset()
+    {
+        namespace st = lightning::switchtrace;
+        st::setEnabledForTest(true);
+        st::resetForTest();
+        SettingsManager settings;
+        RustSdkMatrixClient client(&settings);
+        st::begin(QStringLiteral("@a:example.org"),
+                  QStringLiteral("@b:example.org"));
+        st::stepBegin(st::Step::S9);
+
+        const QString room = QStringLiteral("!warm:example.org");
+        const QJsonArray rooms{QJsonObject{
+            { QStringLiteral("id"), room },
+            { QStringLiteral("name"), QStringLiteral("Warm") },
+        }};
+        client.handleRustEventForTest(QJsonObject{
+            { QStringLiteral("type"), QStringLiteral("room_list_reset") },
+            { QStringLiteral("adopted_snapshot"), true },
+            { QStringLiteral("rooms"), rooms },
+        });
+        QCOMPARE(client.roomInfo(room).id, room);
+        QCOMPARE(st::currentRecordForTest().resetRooms, qint64(-1));
+
+        client.handleRustEventForTest(QJsonObject{
+            { QStringLiteral("type"), QStringLiteral("room_list_reset") },
+            { QStringLiteral("rooms"), rooms },
+        });
+        QCOMPARE(st::currentRecordForTest().resetRooms, qint64(1));
+
+        st::resetForTest();
+        st::setEnabledForTest(false);
     }
 };
 

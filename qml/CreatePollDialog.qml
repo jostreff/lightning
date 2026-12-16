@@ -779,7 +779,7 @@ Dialog {
                                 objectName: "pollCloseSwitch"
                                 Accessible.name: qsTr("Close the poll at a set time")
                                 onToggled: {
-                                    root.closeSwitch.checked = !root.closeSwitch.checked
+                                    checked = !checked
                                     root.closeRevision = root.closeRevision + 1
                                 }
                             }

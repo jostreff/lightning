@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include <QClipboard>
+#include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QMimeData>
 #include <QQmlComponent>
@@ -1489,6 +1490,237 @@ private Q_SLOTS:
             send(-15);
         QCOMPARE(strip->property("contentX").toReal(), x0 + 2 * cell);
         QCOMPARE(call("zoomNow").toReal(), zoom0);
+    }
+
+    void steppingAcrossTheWindowEdgeStaysBounded()
+    {
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString room = QStringLiteral("!general:mock.local");
+        const int before = m_controller->timeline()->imageEntries().size();
+        for (int i = 0; i < 120; ++i)
+            mock->appendEventForTest(room, windowImage(QStringLiteral("$perfA%1").arg(i)));
+        QTRY_VERIFY(m_controller->timeline()->imageEntries().size() >= before + 120);
+
+        QVERIFY(QMetaObject::invokeMethod(
+            m_root, "openFor", Q_ARG(QVariant, QStringLiteral("$perfA60")),
+            Q_ARG(QVariant, QString())));
+        QVERIFY(call("isOpen").toBool());
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$perfA60"));
+
+        for (int i = 0; i < 40; ++i)
+            QTest::keyClick(m_window, Qt::Key_Right);
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$perfA100"));
+        QCoreApplication::processEvents();
+
+        QElapsedTimer timer;
+        timer.start();
+        QTest::keyClick(m_window, Qt::Key_Right);
+        QCoreApplication::processEvents();
+        const qint64 crossingMs = timer.elapsed();
+        qInfo("perf-media-viewer step-cross-window-edge %lld ms",
+              static_cast<long long>(crossingMs));
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$perfA101"));
+        QVERIFY2(call("entryCount").toInt() <= 81,
+                 qPrintable(QStringLiteral("crossing built %1 entries")
+                                .arg(call("entryCount").toInt())));
+        QVERIFY2(crossingMs < 2000,
+                 qPrintable(QStringLiteral("crossing the window edge took %1 ms")
+                                .arg(crossingMs)));
+    }
+
+    void openingPagingZoomingAndClosingStayWithinBudget()
+    {
+        const auto measured = [](const char *label, const auto &act) {
+            QElapsedTimer timer;
+            timer.start();
+            act();
+            QCoreApplication::processEvents();
+            const qint64 ms = timer.elapsed();
+            qInfo("perf-media-viewer %s %lld ms", label,
+                  static_cast<long long>(ms));
+            return ms;
+        };
+
+        bool invoked = false;
+        qint64 ms = measured("openAt-300", [&] {
+            invoked = QMetaObject::invokeMethod(
+                m_root, "openAt", Q_ARG(QVariant, QVariant(manyEntries(300))),
+                Q_ARG(QVariant, QVariant(150)));
+        });
+        QVERIFY(invoked);
+        QVERIFY2(ms < 2000,
+                 qPrintable(QStringLiteral("openAt-300 took %1 ms").arg(ms)));
+        QVERIFY(call("isOpen").toBool());
+        QCOMPARE(call("entryCount").toInt(), 300);
+
+        ms = measured("step-right", [&] { QTest::keyClick(m_window, Qt::Key_Right); });
+        QVERIFY2(ms < 2000,
+                 qPrintable(QStringLiteral("step-right took %1 ms").arg(ms)));
+        QCOMPARE(call("currentIndex").toInt(), 151);
+
+        ms = measured("zoom-in-key", [&] { QTest::keyClick(m_window, Qt::Key_Plus); });
+        QVERIFY2(ms < 2000,
+                 qPrintable(QStringLiteral("zoom-in-key took %1 ms").arg(ms)));
+
+        ms = measured("close-escape", [&] { QTest::keyClick(m_window, Qt::Key_Escape); });
+        QVERIFY2(ms < 2000,
+                 qPrintable(QStringLiteral("close-escape took %1 ms").arg(ms)));
+        QVERIFY2(!call("isOpen").toBool(), "Escape did not close the viewer");
+
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        const QString room = QStringLiteral("!general:mock.local");
+        const int before = m_controller->timeline()->imageEntries().size();
+        for (int i = 0; i < 120; ++i)
+            mock->appendEventForTest(room, windowImage(QStringLiteral("$perfB%1").arg(i)));
+        QTRY_VERIFY(m_controller->timeline()->imageEntries().size() >= before + 120);
+
+        ms = measured("openFor-windowed", [&] {
+            invoked = QMetaObject::invokeMethod(
+                m_root, "openFor", Q_ARG(QVariant, QStringLiteral("$perfB60")),
+                Q_ARG(QVariant, QString()));
+        });
+        QVERIFY(invoked);
+        QVERIFY2(ms < 2000,
+                 qPrintable(QStringLiteral("openFor-windowed took %1 ms").arg(ms)));
+        QVERIFY(call("isOpen").toBool());
+        QVERIFY(call("windowed").toBool());
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$perfB60"));
+        QVERIFY2(call("entryCount").toInt() <= 81,
+                 qPrintable(QStringLiteral("openFor built %1 entries")
+                                .arg(call("entryCount").toInt())));
+
+        ms = measured("step-right-windowed",
+                      [&] { QTest::keyClick(m_window, Qt::Key_Right); });
+        QVERIFY2(ms < 2000,
+                 qPrintable(QStringLiteral("step-right-windowed took %1 ms").arg(ms)));
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$perfB61"));
+
+        QVERIFY(QMetaObject::invokeMethod(
+            m_root, "fitTo", Q_ARG(QVariant, QVariant(4000)),
+            Q_ARG(QVariant, QVariant(4000))));
+        QCoreApplication::processEvents();
+        QMetaObject::invokeMethod(m_root, "fitView");
+        QCoreApplication::processEvents();
+        QTRY_COMPARE(call("zoomNow").toReal(), 1.0);
+
+        ms = measured("zoom-plus-windowed",
+                      [&] { QTest::keyClick(m_window, Qt::Key_Plus); });
+        QVERIFY2(ms < 2000,
+                 qPrintable(QStringLiteral("zoom-plus-windowed took %1 ms").arg(ms)));
+        QTRY_VERIFY(call("zoomNow").toReal() > 1.0);
+
+        ms = measured("zoom-minus-windowed",
+                      [&] { QTest::keyClick(m_window, Qt::Key_Minus); });
+        QVERIFY2(ms < 2000,
+                 qPrintable(QStringLiteral("zoom-minus-windowed took %1 ms").arg(ms)));
+        QTRY_COMPARE(call("zoomNow").toReal(), 1.0);
+
+        ms = measured("close-windowed",
+                      [&] { QTest::keyClick(m_window, Qt::Key_Escape); });
+        QVERIFY2(ms < 2000,
+                 qPrintable(QStringLiteral("close-windowed took %1 ms").arg(ms)));
+        QVERIFY2(!call("isOpen").toBool(), "Escape did not close the viewer");
+    }
+
+    void thumbnailTapWheelScrollAndVideoEntryStayBounded()
+    {
+        const auto measured = [](const char *label, const auto &act) {
+            QElapsedTimer timer;
+            timer.start();
+            act();
+            QCoreApplication::processEvents();
+            const qint64 ms = timer.elapsed();
+            qInfo("perf-media-viewer %s %lld ms", label,
+                  static_cast<long long>(ms));
+            return ms;
+        };
+
+        QVERIFY(QMetaObject::invokeMethod(
+            m_root, "openAt", Q_ARG(QVariant, QVariant(manyEntries(40))),
+            Q_ARG(QVariant, QVariant(0))));
+        QVERIFY(call("isOpen").toBool());
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$e0"));
+
+        auto *strip = m_window->findChild<QQuickItem *>(
+            QStringLiteral("viewerThumbnailStrip"));
+        QVERIFY(strip);
+        QTRY_VERIFY(strip->isVisible());
+        QTRY_VERIFY(strip->opacity() > 0.99);
+        auto *content = strip->property("contentItem").value<QQuickItem *>();
+        QVERIFY(content);
+        QQuickItem *third = nullptr;
+        const auto findThird = [content]() -> QQuickItem * {
+            for (QQuickItem *thumb : content->childItems()) {
+                const QVariant idx = thumb->property("index");
+                if (idx.isValid() && idx.toInt() == 2 && thumb->width() > 0)
+                    return thumb;
+            }
+            return nullptr;
+        };
+        QTRY_VERIFY2((third = findThird()) != nullptr,
+                     "no delegate for the third thumbnail");
+        const QPointF tapAt = third->mapToScene(
+            QPointF(third->width() / 2, third->height() / 2));
+
+        qint64 ms = measured("thumbnail-tap", [&] {
+            QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier,
+                              tapAt.toPoint());
+        });
+        QVERIFY2(ms < 2000,
+                 qPrintable(QStringLiteral("thumbnail-tap took %1 ms").arg(ms)));
+        QVERIFY2(call("isOpen").toBool(),
+                 "tapping a thumbnail closed the viewer");
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$e2"));
+
+        const qreal cell = strip->property("cell").toReal();
+        const qreal x0 = strip->property("contentX").toReal();
+        const qreal zoom0 = call("zoomNow").toReal();
+        const QPointF wheelAt = strip->mapToScene(
+            QPointF(strip->width() / 2, strip->height() / 2));
+        ms = measured("strip-wheel", [&] {
+            QTest::wheelEvent(m_window, wheelAt, QPoint(0, -120));
+        });
+        QVERIFY2(ms < 2000,
+                 qPrintable(QStringLiteral("strip-wheel took %1 ms").arg(ms)));
+        QTRY_COMPARE(strip->property("contentX").toReal(), x0 + cell);
+        QCOMPARE(call("zoomNow").toReal(), zoom0);
+        QVERIFY(call("isOpen").toBool());
+
+        QVariantMap video = historyEntry(QStringLiteral("$perfVideo"));
+        video.insert(QStringLiteral("kind"), QStringLiteral("video"));
+        video.insert(QStringLiteral("mime"), QStringLiteral("video/mp4"));
+        video.insert(QStringLiteral("isImage"), false);
+        video.insert(QStringLiteral("isVideo"), true);
+        video.insert(QStringLiteral("isVisual"), true);
+        video.insert(QStringLiteral("thumbAvailable"), true);
+        const QVariantList withVideo{video,
+                                     historyEntry(QStringLiteral("$perfStill"))};
+        bool invoked = false;
+        ms = measured("open-video-entry", [&] {
+            invoked = QMetaObject::invokeMethod(
+                m_root, "openAt", Q_ARG(QVariant, QVariant(withVideo)),
+                Q_ARG(QVariant, QVariant(0)));
+        });
+        QVERIFY(invoked);
+        QVERIFY2(ms < 2000,
+                 qPrintable(QStringLiteral("open-video-entry took %1 ms").arg(ms)));
+        QVERIFY(call("isOpen").toBool());
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$perfVideo"));
+
+        ms = measured("step-from-video-entry",
+                      [&] { QTest::keyClick(m_window, Qt::Key_Right); });
+        QVERIFY2(ms < 2000,
+                 qPrintable(QStringLiteral("step-from-video-entry took %1 ms")
+                                .arg(ms)));
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$perfStill"));
+
+        ms = measured("close-video-entry",
+                      [&] { QTest::keyClick(m_window, Qt::Key_Escape); });
+        QVERIFY2(ms < 2000,
+                 qPrintable(QStringLiteral("close-video-entry took %1 ms").arg(ms)));
+        QVERIFY2(!call("isOpen").toBool(), "Escape did not close the viewer");
     }
 
 private:

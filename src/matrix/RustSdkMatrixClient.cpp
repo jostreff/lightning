@@ -104,6 +104,17 @@ QString takeRustString(char *raw)
     return out;
 }
 
+bool isOpenableSignInUrl(const QUrl &url)
+{
+    if (url.scheme() == QLatin1String("https"))
+        return !url.host().isEmpty();
+    if (url.scheme() != QLatin1String("http"))
+        return false;
+    const QString host = url.host().toLower();
+    return host == QLatin1String("127.0.0.1") || host == QLatin1String("localhost")
+        || host == QLatin1String("::1") || host == QLatin1String("[::1]");
+}
+
 QPair<quint64, quint64> identityWarningBinding(void *handle,
                                                const QString &roomId)
 {
@@ -2067,11 +2078,45 @@ void RustSdkMatrixClient::endOAuthAttempt()
 {
     m_oauthInFlight = false;
     m_oauthHomeserver.clear();
+    m_browserResumeDeviceId.clear();
     if (m_oauthCallback) {
         m_oauthCallback->stop();
         m_oauthCallback->deleteLater();
         m_oauthCallback = nullptr;
     }
+}
+
+// The user id is unknown until the browser answers, so the device to ask
+// for is the unique saved account on this homeserver whose sign-in this
+// install wrote and the keyring no longer returns; ambiguous means none.
+QString RustSdkMatrixClient::recordedBrowserResumeDevice(
+    const QString &homeserver, const QString &authType) const
+{
+    if (!m_settings)
+        return {};
+    QString found;
+    for (const QString &userId : m_settings->savedAccountUserIds()) {
+        if (m_settings->authTypeFor(userId) != authType)
+            continue;
+        matrix::app_data::AccountIdentity saved;
+        matrix::app_data::AccountIdentity typed;
+        if (!m_settings->resolveSavedIdentity(userId, &saved)
+            || !matrix::app_data::resolveAccountIdentity(homeserver, userId, &typed)
+            || typed.homeserver != saved.homeserver)
+            continue;
+        const QString device = m_settings->accountRecord(userId)
+                                   .value(QStringLiteral("deviceId"))
+                                   .toString()
+                                   .trimmed();
+        if (device.isEmpty() || !QFileInfo::exists(saved.rustStorePath)
+            || !m_settings->accessTokenFor(userId).isEmpty()
+            || !m_settings->secretsWrittenHereForRecordedDevice(userId))
+            continue;
+        if (!found.isEmpty())
+            return {};
+        found = device;
+    }
+    return found;
 }
 
 void RustSdkMatrixClient::discoverAuthMethods(const QString &homeserver)
@@ -2174,18 +2219,28 @@ void RustSdkMatrixClient::startOAuthAttempt(const QString &homeserver,
 
     m_oauthInFlight = true;
     m_oauthHomeserver = hs;
+    m_browserResumeDeviceId = createAccount
+        ? QString{}
+        : recordedBrowserResumeDevice(hs, QStringLiteral("oauth"));
 
     const QByteArray hsBytes = hs.toUtf8();
     const QByteArray redirectBytes = m_oauthCallback->redirectUri().toUtf8();
+    const QByteArray deviceBytes = m_browserResumeDeviceId.toUtf8();
     const QString result = takeRustString(
         mx_rust_oauth_begin(m_authHandle, hsBytes.constData(), redirectBytes.constData(),
-                            createAccount ? 1 : 0));
+                            createAccount ? 1 : 0, deviceBytes.constData()));
     if (!result.isEmpty()) {
         endOAuthAttempt();
         releaseAuthHandle();
         Q_EMIT loginFailed(result.startsWith(QLatin1String("error: ")) ? result.mid(7)
                                                                       : result);
     }
+}
+
+void RustSdkMatrixClient::cancelPasswordLogin()
+{
+    if (m_rustHandle)
+        takeRustString(mx_rust_cancel_login(m_rustHandle));
 }
 
 void RustSdkMatrixClient::cancelOAuthLogin()
@@ -2294,8 +2349,9 @@ void RustSdkMatrixClient::beginSsoLogin(const QString &homeserver,
         if (!m_ssoInFlight || !m_authHandle)
             return;
         const QByteArray tokenBytes = loginToken.toUtf8();
-        const QString result =
-            takeRustString(mx_rust_sso_finish(m_authHandle, tokenBytes.constData()));
+        const QByteArray deviceBytes = m_browserResumeDeviceId.toUtf8();
+        const QString result = takeRustString(mx_rust_sso_finish(
+            m_authHandle, tokenBytes.constData(), deviceBytes.constData()));
         if (!result.isEmpty()) {
             endSsoAttempt();
             releaseAuthHandle();
@@ -2329,6 +2385,7 @@ void RustSdkMatrixClient::beginSsoLogin(const QString &homeserver,
 
     m_ssoInFlight = true;
     m_ssoHomeserver = hs;
+    m_browserResumeDeviceId = recordedBrowserResumeDevice(hs, QStringLiteral("sso"));
 
     const QByteArray hsBytes = hs.toUtf8();
     const QByteArray redirectBytes = m_ssoCallback->redirectUri().toUtf8();
@@ -2360,6 +2417,7 @@ void RustSdkMatrixClient::endSsoAttempt()
 {
     m_ssoInFlight = false;
     m_ssoHomeserver.clear();
+    m_browserResumeDeviceId.clear();
     if (m_ssoCallback) {
         m_ssoCallback->stop();
         m_ssoCallback->deleteLater();
@@ -2384,6 +2442,16 @@ void RustSdkMatrixClient::drainAuthEvents()
             continue;
         const QJsonObject event = doc.object();
         const QString type = event.value(QStringLiteral("type")).toString();
+
+        if (type == QLatin1String("auth_discovery_rate_limited")) {
+            qCInfo(lcRust) << "discovery request rate-limited; retrying"
+                           << "retry_after_ms=" << event.value(QStringLiteral("retry_after_ms")).toInteger()
+                           << "delay_ms=" << event.value(QStringLiteral("delay_ms")).toInteger();
+            Q_EMIT authDiscoveryRateLimited(
+                event.value(QStringLiteral("homeserver")).toString(),
+                event.value(QStringLiteral("retry_after_ms")).toInteger());
+            continue;
+        }
 
         if (type == QLatin1String("auth_discovery")) {
             const QString homeserver = event.value(QStringLiteral("homeserver")).toString();
@@ -2415,8 +2483,7 @@ void RustSdkMatrixClient::drainAuthEvents()
             if (url.isEmpty())
                 continue;
             const QUrl launch(url);
-            if (launch.scheme() != QLatin1String("https")
-                || launch.host().isEmpty()) {
+            if (!isOpenableSignInUrl(launch)) {
                 qCWarning(lcRust) << "refusing a non-https sign-in URL from "
                                      "homeserver discovery";
                 Q_EMIT browserLaunchFailed();
@@ -2447,6 +2514,12 @@ void RustSdkMatrixClient::drainAuthEvents()
             continue;
         }
 
+        if (type == QLatin1String("oauth_rate_limited")) {
+            Q_EMIT loginRateLimited(static_cast<qint64>(
+                event.value(QStringLiteral("retry_after_ms")).toDouble(0)));
+            continue;
+        }
+
         if (type == QLatin1String("oauth_failed")) {
             qCWarning(lcRust) << "browser sign-in failed flow=oauth stage="
                               << event.value(QStringLiteral("stage")).toString()
@@ -2471,8 +2544,7 @@ void RustSdkMatrixClient::drainAuthEvents()
             if (url.isEmpty())
                 continue;
             const QUrl launch(url);
-            if (launch.scheme() != QLatin1String("https")
-                || launch.host().isEmpty()) {
+            if (!isOpenableSignInUrl(launch)) {
                 qCWarning(lcRust) << "refusing a non-https sign-in URL from "
                                      "homeserver discovery";
                 Q_EMIT browserLaunchFailed();
@@ -2544,7 +2616,7 @@ void RustSdkMatrixClient::completeOAuthLogin(const QString &userId,
             const QString result = takeRustString(mx_rust_oauth_restore(
                 m_rustHandle, hsBytes.constData(), userBytes.constData(),
                 deviceBytes.constData(), clientBytes.constData(),
-                tokenBytes.constData(), refreshBytes.constData()));
+                tokenBytes.constData(), refreshBytes.constData(), 0));
             restored = result.isEmpty();
             return result;
         });
@@ -2891,6 +2963,11 @@ void RustSdkMatrixClient::adoptBrowserSession(
         failWithBlockReason(reason, identity);
         return;
     }
+    if (storeExists && m_settings && m_settings->accessTokenFor(identity.userId).isEmpty()
+        && m_settings->secretsWrittenHereForRecordedDevice(identity.userId))
+        qCInfo(lcRust) << "browser sign-in resumes the device whose saved sign-in "
+                          "the keyring lost"
+                       << "slug=" << identity.effectiveStoreSlug();
 
     // Must be set before anything can emit login_failed: the failure handler
     // keys its store-slug rewrite and local-reset prompt on m_openingIdentity,
@@ -3225,14 +3302,19 @@ bool RustSdkMatrixClient::restoreSession()
         return false;
     }
 
+    const bool adoptedOAuthCheck = oauthAccount
+        && m_settings->keyringItemsAdoptedUnverified(userId)
+        && !m_adoptedSessionsChecked.contains(userId);
     if (m_settings->keyringItemsAdoptedUnverified(userId)
         && !m_adoptedSessionsChecked.contains(userId)) {
         if (!oauthAccount)
             return startAdoptedSessionCheck(identity, userId, deviceId, accessToken);
-        m_adoptedSessionsChecked.insert(userId);
-        qCInfo(lcRust) << "an adopted OAuth sign-in is not checked: its access "
-                          "token has usually expired, so the server's answer "
-                          "would decide nothing; restoring it unverified"
+        m_adoptedSessionCheck = {userId, deviceId, identity.homeserver};
+        m_oauthAdoptedAnswered = false;
+        m_oauthAdoptedAnswer.clear();
+        m_oauthAdoptedAnsweredDevice.clear();
+        qCInfo(lcRust) << "checking an adopted OAuth sign-in with the server "
+                          "after its first refresh, before using it"
                        << "slug=" << identity.slug;
     }
 
@@ -3290,7 +3372,8 @@ bool RustSdkMatrixClient::restoreSession()
                                                       deviceBytes.constData(),
                                                       clientBytes.constData(),
                                                       tokenBytes.constData(),
-                                                      refreshBytes.constData()));
+                                                      refreshBytes.constData(),
+                                                      adoptedOAuthCheck ? 1 : 0));
     } else {
         result = takeRustString(mx_rust_restore(m_rustHandle,
                                                 hsBytes.constData(),
@@ -4426,6 +4509,14 @@ void RustSdkMatrixClient::setKeepMediaOnDevice(bool enabled)
         mx_rust_set_keep_media(enabled ? 1 : 0));
     if (!result.isEmpty())
         qCWarning(lcRust) << "keep-media command rejected";
+}
+
+void RustSdkMatrixClient::setEventCacheRetentionDays(int days)
+{
+    const QString result = takeRustString(
+        mx_rust_set_event_cache_retention_days(days));
+    if (!result.isEmpty())
+        qCWarning(lcRust) << "event cache retention command rejected";
 }
 
 void RustSdkMatrixClient::setReadReceiptPrivacy(int mode)
@@ -6323,8 +6414,13 @@ void RustSdkMatrixClient::handleThreadDiff(const QJsonObject &event,
 
     using matrix::rust_timeline::DiffOutcome;
     auto &mirror = m_timelines[timelineId];
+    const QHash<QString, matrix::rust_timeline::PollFlags> pollsBefore =
+        matrix::rust_timeline::pollFlagsOf(mirror);
     const DiffOutcome outcome =
         matrix::rust_timeline::applyTimelineDiff(mirror, event, timelineId);
+    if (matrix::rust_timeline::pollDiffChangesRoomPolls(pollsBefore,
+                                                        outcome.items))
+        Q_EMIT roomPollsChanged(roomId);
     const auto notificationFacts = qScopeGuard(
         [this, roomId, rootId, outcome, accountGeneration] {
             emitDiffNotificationFacts(accountGeneration, roomId, rootId, outcome);
@@ -6376,6 +6472,8 @@ void RustSdkMatrixClient::handleThreadDiff(const QJsonObject &event,
         }
         break;
     }
+    for (const auto &folded : outcome.foldedChanges)
+        Q_EMIT eventChangedAt(timelineId, folded.first, folded.second);
 }
 
 void RustSdkMatrixClient::handleThreadPagination(const QJsonObject &event)
@@ -6623,6 +6721,8 @@ void RustSdkMatrixClient::handleContextDiff(const QJsonObject &event)
         }
         break;
     }
+    for (const auto &folded : outcome.foldedChanges)
+        Q_EMIT eventChangedAt(timelineId, folded.first, folded.second);
 }
 
 void RustSdkMatrixClient::handleContextPagination(const QJsonObject &event)
@@ -8008,6 +8108,23 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
             setState(Error);
         return;
     }
+    if (type == QLatin1String("login_rate_limited")) {
+        qCInfo(lcRust) << "sign-in request rate-limited; retrying"
+                       << "retry_after_ms=" << event.value(QStringLiteral("retry_after_ms")).toInteger()
+                       << "delay_ms=" << event.value(QStringLiteral("delay_ms")).toInteger();
+        Q_EMIT loginRateLimited(event.value(QStringLiteral("retry_after_ms")).toInteger());
+        return;
+    }
+
+    if (type == QLatin1String("whoami_probe")) {
+        if (!m_adoptedSessionCheck.userId.isEmpty()) {
+            m_oauthAdoptedAnswer = event.value(QStringLiteral("result")).toString();
+            m_oauthAdoptedAnsweredDevice =
+                event.value(QStringLiteral("device_id")).toString();
+            m_oauthAdoptedAnswered = true;
+        }
+        return;
+    }
 
     if (type == QLatin1String("session_tokens_refreshed")) {
         // SENSITIVE: carries the rotated access and refresh tokens; never log
@@ -8225,6 +8342,62 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
     }
 
     if (type == QLatin1String("login_ok")) {
+        const AdoptedSessionCheck adoptedCheck =
+            std::exchange(m_adoptedSessionCheck, {});
+        const bool adoptedAnswered = m_oauthAdoptedAnswered;
+        const QString adoptedResult = std::exchange(m_oauthAdoptedAnswer, {});
+        const QString adoptedDevice =
+            std::exchange(m_oauthAdoptedAnsweredDevice, {});
+        m_oauthAdoptedAnswered = false;
+        if (adoptedAnswered && !adoptedCheck.userId.isEmpty() && m_settings
+            && m_settings->userId() == adoptedCheck.userId) {
+            const QString slug =
+                matrix::app_data::safeUserSlug(adoptedCheck.userId);
+            if (adoptedResult == QLatin1String("device")
+                && adoptedDevice == adoptedCheck.deviceId) {
+                m_settings->confirmAdoptedKeyringItems(adoptedCheck.userId);
+                qCInfo(lcRust) << "the adopted OAuth sign-in is this device's; "
+                                  "it is this install's own now"
+                               << "slug=" << slug;
+            } else if (adoptedResult == QLatin1String("device")) {
+                if (!m_settings->declineAdoptedKeyringItems(adoptedCheck.userId,
+                                                            adoptedCheck.deviceId)) {
+                    qCInfo(lcRust)
+                        << "the adopted OAuth check's answer came after the "
+                           "account moved on; nothing changed"
+                        << "slug=" << slug;
+                    releaseRustHandle();
+                    m_loggedIn = false;
+                    if (m_userId == adoptedCheck.userId) {
+                        m_userId.clear();
+                        m_deviceId.clear();
+                    }
+                    setState(Error);
+                    return;
+                }
+                qCWarning(lcRust)
+                    << "the adopted OAuth sign-in belongs to another install's "
+                       "device; this install's copy is removed and the shared "
+                       "item kept"
+                    << "slug=" << slug;
+                releaseRustHandle();
+                m_loggedIn = false;
+                m_userId.clear();
+                m_deviceId.clear();
+                Q_EMIT localSessionBlocked(QStringLiteral("keyring_other_install"),
+                                           adoptedCheck.userId,
+                                           adoptedCheck.homeserver);
+                setState(Error);
+                Q_EMIT loginFailed(tr("This sign-in belongs to another copy of "
+                                      "Lightning on this computer. Sign in again."));
+                return;
+            } else {
+                m_adoptedSessionsChecked.insert(adoptedCheck.userId);
+                qCInfo(lcRust) << "the adopted OAuth sign-in could not be "
+                                  "checked; restoring it unverified"
+                               << "result=" << adoptedResult << "slug=" << slug;
+            }
+        }
         m_trustSnapshot = event.value(QStringLiteral("trust_snapshot")).toObject();
         if (lightning::switchtrace::active()) {
             const qint64 receivedWallMs = QDateTime::currentMSecsSinceEpoch();
@@ -8378,6 +8551,10 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
     }
 
     if (type == QLatin1String("login_failed")) {
+        m_adoptedSessionCheck = {};
+        m_oauthAdoptedAnswered = false;
+        m_oauthAdoptedAnswer.clear();
+        m_oauthAdoptedAnsweredDevice.clear();
         if (lightning::switchtrace::active()) {
             const qint64 receivedWallMs = QDateTime::currentMSecsSinceEpoch();
             const QJsonValue trace = event.value(QStringLiteral("trace"));
@@ -8473,7 +8650,8 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
 
     if (type == QLatin1String("rooms") || type == QLatin1String("room_list_reset")) {
         const QJsonArray rooms = event.value(QStringLiteral("rooms")).toArray();
-        if (!lightning::switchtrace::active()) {
+        if (!lightning::switchtrace::active()
+            || event.value(QStringLiteral("adopted_snapshot")).toBool()) {
             handleRoomsEvent(rooms);
             return;
         }
@@ -9986,6 +10164,31 @@ void RustSdkMatrixClient::handleTimelineEvent(const QJsonObject &event)
             noteNotifiedEvent(roomId, timelineEvent);
             Q_EMIT liveEventObserved(roomId, timelineEvent);
         }
+        if (route == SyncRoute::PreviewOnly && !isEdit) {
+            timelineEvent.senderDisplayName =
+                displayNameFor(roomId, timelineEvent.sender);
+            if (timelineEvent.undecryptable && timelineEvent.body.isEmpty()) {
+                timelineEvent.body = tr("[unable to decrypt yet]");
+                timelineEvent.type = TimelineEvent::Notice;
+            }
+            auto &mirror = m_timelines[roomId];
+            int at = -1;
+            using matrix::rust_timeline::SyncAppendResult;
+            const auto result = matrix::rust_timeline::appendSyncEventAtTail(
+                mirror, timelineEvent, &at);
+            if (result != SyncAppendResult::Duplicate
+                && result != SyncAppendResult::SkippedOld) {
+                noteNotifiedEvent(roomId, timelineEvent);
+                if (result == SyncAppendResult::ReplacedEcho)
+                    Q_EMIT eventChangedAt(roomId, at, timelineEvent);
+                else if (result == SyncAppendResult::Inserted) {
+                    Q_EMIT eventInsertedAt(roomId, at, timelineEvent);
+                    Q_EMIT liveEventObserved(roomId, timelineEvent);
+                }
+                else
+                    Q_EMIT eventAppended(roomId, timelineEvent);
+            }
+        }
         return;
     }
 
@@ -9993,9 +10196,11 @@ void RustSdkMatrixClient::handleTimelineEvent(const QJsonObject &event)
         m_timelines.remove(roomId);
 
     auto &timeline = m_timelines[roomId];
-    for (const auto &existing : timeline) {
-        if (existing.eventId == eventId)
-            return;
+    if (route != SyncRoute::MirrorAndAppend) {
+        for (const auto &existing : timeline) {
+            if (existing.eventId == eventId)
+                return;
+        }
     }
     const bool threadedReply = !timelineEvent.threadRootId.isEmpty()
         && timelineEvent.threadRootId != eventId;
@@ -10030,10 +10235,27 @@ void RustSdkMatrixClient::handleTimelineEvent(const QJsonObject &event)
                                             : timelineEvent.errorKind);
     }
 
-    if (route == SyncRoute::MirrorAndAppend)
-        matrix::rust_timeline::appendBounded(timeline, timelineEvent);
+    using matrix::rust_timeline::SyncAppendResult;
+    SyncAppendResult syncResult = SyncAppendResult::Appended;
+    int syncIndex = -1;
+    if (route == SyncRoute::MirrorAndAppend) {
+        syncResult =
+            matrix::rust_timeline::appendSyncEvent(timeline, timelineEvent, &syncIndex);
+        if (syncResult == SyncAppendResult::Duplicate)
+            return;
+        matrix::rust_timeline::trimToBackgroundBound(timeline);
+    }
     noteNotifiedEvent(roomId, timelineEvent);
-    Q_EMIT eventAppended(roomId, timelineEvent);
+    if (route == SyncRoute::MirrorAndAppend
+        && syncResult == SyncAppendResult::ReplacedEcho)
+        Q_EMIT eventChangedAt(roomId, syncIndex, timelineEvent);
+    else if (route == SyncRoute::MirrorAndAppend
+             && syncResult == SyncAppendResult::Inserted) {
+        Q_EMIT eventInsertedAt(roomId, syncIndex, timelineEvent);
+        Q_EMIT liveEventObserved(roomId, timelineEvent);
+    }
+    else
+        Q_EMIT eventAppended(roomId, timelineEvent);
 
     auto roomIt = m_rooms.find(roomId);
     if (roomIt != m_rooms.end()) {
@@ -10496,8 +10718,13 @@ void RustSdkMatrixClient::handleTimelineDiff(const QJsonObject &event,
 
     using matrix::rust_timeline::DiffOutcome;
     auto &mirror = m_timelines[roomId];
+    const QHash<QString, matrix::rust_timeline::PollFlags> pollsBefore =
+        matrix::rust_timeline::pollFlagsOf(mirror);
     const DiffOutcome outcome =
         matrix::rust_timeline::applyTimelineDiff(mirror, event, roomId);
+    if (matrix::rust_timeline::pollDiffChangesRoomPolls(pollsBefore,
+                                                        outcome.items))
+        Q_EMIT roomPollsChanged(roomId);
     const auto notificationFacts = qScopeGuard(
         [this, roomId, outcome, accountGeneration] {
             emitDiffNotificationFacts(accountGeneration, roomId, QString(), outcome);
@@ -10586,6 +10813,8 @@ void RustSdkMatrixClient::handleTimelineDiff(const QJsonObject &event,
         }
         break;
     }
+    for (const auto &folded : outcome.foldedChanges)
+        Q_EMIT eventChangedAt(roomId, folded.first, folded.second);
 }
 
 void RustSdkMatrixClient::handleTimelinePagination(const QJsonObject &event)
@@ -13204,6 +13433,19 @@ quint64 RustSdkMatrixClient::setEventPinned(const QString &roomId,
         m_rustHandle, room.constData(), event.constData(),
         pin ? static_cast<unsigned char>(1) : static_cast<unsigned char>(0),
         opId));
+    return result.isEmpty() ? opId : 0;
+}
+
+quint64 RustSdkMatrixClient::requestRoomPolls(const QString &roomId,
+                                              int windowDays)
+{
+    if (!m_rustHandle || roomId.isEmpty())
+        return 0;
+    const quint64 opId = nextOpId();
+    const QByteArray room = roomId.toUtf8();
+    const QString result = takeRustString(mx_rust_room_polls(
+        m_rustHandle, room.constData(),
+        static_cast<unsigned int>(qMax(1, windowDays)), opId));
     return result.isEmpty() ? opId : 0;
 }
 
@@ -18395,6 +18637,58 @@ bool RustSdkMatrixClient::handleRoomCommandEvent(const QString &type,
         Q_EMIT pinnedReceived(opId(),
                               event.value(QStringLiteral("room_id")).toString(),
                               snapshot);
+        return true;
+    }
+
+    if (type == QLatin1String("room_polls")) {
+        QVariantList entries;
+        const QJsonArray raw =
+            event.value(QStringLiteral("entries")).toArray();
+        entries.reserve(raw.size());
+        for (const QJsonValue &value : raw) {
+            const QJsonObject row = value.toObject();
+            QVariantMap entry;
+            entry.insert(QStringLiteral("eventId"),
+                         row.value(QStringLiteral("event_id")).toString());
+            entry.insert(QStringLiteral("question"),
+                         row.value(QStringLiteral("question")).toString());
+            entry.insert(QStringLiteral("sender"),
+                         row.value(QStringLiteral("sender")).toString());
+            entry.insert(
+                QStringLiteral("senderDisplayName"),
+                row.value(QStringLiteral("sender_display_name")).toString().trimmed());
+            entry.insert(QStringLiteral("senderAvatarUrl"),
+                         row.value(QStringLiteral("sender_avatar_url")).toString());
+            entry.insert(QStringLiteral("timestampMs"),
+                         static_cast<qlonglong>(
+                             row.value(QStringLiteral("timestamp_ms")).toDouble()));
+            entry.insert(QStringLiteral("ended"),
+                         row.value(QStringLiteral("ended")).toBool());
+            entry.insert(QStringLiteral("totalVoters"),
+                         row.value(QStringLiteral("total_voters")).toInt());
+            entry.insert(QStringLiteral("youVoted"),
+                         row.value(QStringLiteral("you_voted")).toBool());
+            entry.insert(QStringLiteral("canEndPoll"),
+                         row.value(QStringLiteral("can_end_poll")).toBool());
+            entry.insert(QStringLiteral("inThread"),
+                         row.value(QStringLiteral("in_thread")).toBool());
+            entry.insert(QStringLiteral("threadRootId"),
+                         row.value(QStringLiteral("thread_root_id")).toString());
+            entries.append(entry);
+        }
+        QVariantMap snapshot;
+        snapshot.insert(QStringLiteral("ok"),
+                        event.value(QStringLiteral("ok")).toBool());
+        snapshot.insert(QStringLiteral("windowDays"),
+                        event.value(QStringLiteral("window_days")).toInt());
+        snapshot.insert(QStringLiteral("hasMore"),
+                        event.value(QStringLiteral("has_more")).toBool());
+        snapshot.insert(QStringLiteral("category"),
+                        event.value(QStringLiteral("category")).toString());
+        snapshot.insert(QStringLiteral("entries"), entries);
+        Q_EMIT roomPollsReceived(opId(),
+                                 event.value(QStringLiteral("room_id")).toString(),
+                                 snapshot);
         return true;
     }
 

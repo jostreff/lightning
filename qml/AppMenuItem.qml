@@ -13,6 +13,7 @@ MenuItem {
     property bool radio: false
     property bool radioSelected: false
     property bool checkSlot: false
+    property bool wrapText: false
 
     readonly property bool _active: root.highlighted
         || (root.hovered && (!root.menu?.dialogShortcuts || root.menu.currentIndex < 0))
@@ -29,7 +30,10 @@ MenuItem {
     onImplicitWidthChanged: requestMenuFit()
     onVisibleChanged: requestMenuFit()
 
-    implicitHeight: visible ? AppTheme.menuItemHeight : 0
+    implicitHeight: visible ? (wrapText
+        ? Math.max(AppTheme.menuItemHeight,
+                   menuLabel.implicitHeight + AppTheme.spacing4 * 2)
+        : AppTheme.menuItemHeight) : 0
     padding: AppTheme.menuItemPadding
     leftPadding: AppTheme.menuItemPadding + 6
     topPadding: 0
@@ -84,13 +88,15 @@ MenuItem {
                    : AppTheme.stormTextMuted
         }
         ControlLabel {
+            id: menuLabel
             objectName: "menuItemLabel"
             Layout.fillWidth: true
             text: root.text
             // Menu rows carry remote text (room, member, file names) and
             // MenuItem has no textFormat, so this label pins plain text.
             textFormat: Text.PlainText
-            elide: Label.ElideRight
+            wrapMode: root.wrapText ? Text.WordWrap : Text.NoWrap
+            elide: root.wrapText ? Label.ElideNone : Label.ElideRight
             font.family: AppTheme.menuFont
             font.pixelSize: AppTheme.textBody
             font.weight: AppTheme.weightStrong

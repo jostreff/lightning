@@ -11,6 +11,7 @@
 #include "models/UserLookup.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QGuiApplication>
 #include <QLoggingCategory>
 #include <QDir>
@@ -1260,6 +1261,7 @@ void NotificationManager::clearPendingFor(const QString &accountUserId)
         m_balloonQueue.clear();
         m_balloonRooms.clear();
         retireBalloonOnScreen();
+        removeShownBalloonsFor(accountUserId);
         return;
     }
     for (const quint32 id : shown)
@@ -1281,6 +1283,7 @@ void NotificationManager::clearPendingFor(const QString &accountUserId)
         }
         showPendingBalloons();
     }
+    removeShownBalloonsFor(accountUserId);
 }
 
 void NotificationManager::observeRoomUnread(const QString &roomId, bool unread)
@@ -1839,6 +1842,28 @@ int NotificationManager::withdrawWhere(
     m_shownEntries.removeIf([&match, &accountKey](const Balloon &b) {
         return b.accountKey == accountKey && match(b.payload);
     });
+    const bool shownMatches = !m_lastFallbackPayload.isEmpty()
+        && m_lastFallbackAccountKey == accountKey
+        && match(m_lastFallbackPayload);
+    const QString shownKey = shownMatches
+        ? shownBalloonKey(m_lastFallbackAccountKey, m_lastFallbackPayload)
+        : QString();
+    QList<QString> staleKeys;
+    for (auto it = m_shownBalloons.cbegin(); it != m_shownBalloons.cend(); ++it)
+        if (it.key() != shownKey && it->accountKey == accountKey
+            && match(it->payload))
+            staleKeys.append(it.key());
+    for (const QString &key : std::as_const(staleKeys))
+        emitBalloonHistoryRemove(key);
+    if (shownMatches) {
+        const QList<Balloon> rest = std::exchange(m_shownEntries, {});
+        retireBalloonOnScreen();
+        for (Balloon entry : rest) {
+            entry.platformSound = false;
+            enqueueBalloon(std::move(entry), true);
+        }
+        showPendingBalloons();
+    }
     if (dropped > 0) {
         qCInfo(lcNotify) << "dropped" << dropped
                          << "notification(s) not shown yet";
@@ -2743,25 +2768,54 @@ bool NotificationManager::deliverThroughTray(const QString &title,
     m_lastTrayTitle = title;
     m_lastTrayBody = body;
     m_lastTrayPayload = payload;
+    const QString displacedKey = m_balloonMayBeVisible && balloonGate()
+        && !m_lastFallbackPayload.isEmpty()
+        ? shownBalloonKey(m_lastFallbackAccountKey, m_lastFallbackPayload)
+        : QString();
     if (m_fallbackTray) {
-        if (m_balloonMayBeVisible && balloonGate())
-            m_fallbackTray->hideMessage();
         if (!m_fallbackTray->showMessage(title, body, avatar, platformSound))
             return false;
     } else if (!m_trayShowsForTest) {
         return false;
     }
-    noteBalloon(accountKey, payload);
+    if (!displacedKey.isEmpty())
+        emitBalloonHistoryRemove(displacedKey);
+    const QString groupRaw = payload.value(QStringLiteral("group")).toString();
+    const QString groupSeed = groupRaw.isEmpty()
+        ? accountKey + kKeySeparator
+            + routableRoomId(payload.value(QStringLiteral("roomId")).toString())
+        : accountKey + kKeySeparator + groupRaw;
+    const auto hash16 = [](const QString &seed) {
+        return QString::fromLatin1(
+            QCryptographicHash::hash(seed.toUtf8(), QCryptographicHash::Sha256)
+                .toHex()
+                .left(16));
+    };
+    const QString group = hash16(groupSeed);
+    const QString tag = hash16(groupSeed + kKeySeparator
+        + payload.value(QStringLiteral("eventId")).toString() + kKeySeparator
+        + payload.value(QStringLiteral("threadRootId")).toString()
+        + kKeySeparator + title);
+    noteBalloon(accountKey, payload, tag, group);
     if (!payload.value(QStringLiteral("roomId")).toString().isEmpty())
         qCInfo(lcNotify) << "notification delivered through the tray balloon";
     return true;
 }
 
 void NotificationManager::noteBalloon(const QString &accountKey,
-                                      const QVariantMap &payload)
+                                      const QVariantMap &payload,
+                                      const QString &tag, const QString &group)
 {
     m_lastFallbackPayload = payload;
     m_lastFallbackAccountKey = accountKey;
+    const QString key = shownBalloonKey(accountKey, payload);
+    m_shownBalloonOrder.removeOne(key);
+    m_shownBalloons.insert(key, ShownBalloon{ tag, group, payload, accountKey });
+    m_shownBalloonOrder.append(key);
+    while (m_shownBalloons.size() > kMaxPendingPayloads) {
+        const QString oldest = m_shownBalloonOrder.takeFirst();
+        m_shownBalloons.remove(oldest);
+    }
     m_balloonIsCall = false;
     m_shownEntries.clear();
     if (!balloonGate()) {
@@ -2780,6 +2834,82 @@ bool NotificationManager::balloonGate() const
     if (m_balloonWithdrawableOverride >= 0)
         return m_balloonWithdrawableOverride == 1;
     return TrayIcon::canWithdrawBalloon();
+}
+
+QString NotificationManager::shownBalloonKey(const QString &accountKey,
+                                             const QVariantMap &payload)
+{
+    return accountKey + kKeySeparator
+        + routableRoomId(payload.value(QStringLiteral("roomId")).toString())
+        + kKeySeparator
+        + payload.value(QStringLiteral("group")).toString()
+        + kKeySeparator
+        + payload.value(QStringLiteral("eventId")).toString()
+        + kKeySeparator
+        + payload.value(QStringLiteral("threadRootId")).toString();
+}
+
+QString NotificationManager::shownBalloonTagForTest(const QString &eventId) const
+{
+    for (const ShownBalloon &shown : m_shownBalloons)
+        if (shown.payload.value(QStringLiteral("eventId")).toString() == eventId)
+            return shown.tag;
+    return {};
+}
+
+QString NotificationManager::shownBalloonGroupForTest(const QString &eventId) const
+{
+    for (const ShownBalloon &shown : m_shownBalloons)
+        if (shown.payload.value(QStringLiteral("eventId")).toString() == eventId)
+            return shown.group;
+    return {};
+}
+
+QString NotificationManager::shownBalloonTagForGroupForTest(
+    const QString &payloadGroup) const
+{
+    for (const ShownBalloon &shown : m_shownBalloons)
+        if (shown.payload.value(QStringLiteral("group")).toString()
+            == payloadGroup)
+            return shown.tag;
+    return {};
+}
+
+QString NotificationManager::shownBalloonGroupForGroupForTest(
+    const QString &payloadGroup) const
+{
+    for (const ShownBalloon &shown : m_shownBalloons)
+        if (shown.payload.value(QStringLiteral("group")).toString()
+            == payloadGroup)
+            return shown.group;
+    return {};
+}
+
+void NotificationManager::eraseShownBalloon(const QString &key)
+{
+    m_shownBalloonOrder.removeOne(key);
+    m_shownBalloons.remove(key);
+}
+
+void NotificationManager::emitBalloonHistoryRemove(const QString &key)
+{
+    const auto it = m_shownBalloons.constFind(key);
+    if (it == m_shownBalloons.cend())
+        return;
+    const ShownBalloon shown = it.value();
+    eraseShownBalloon(key);
+    if (m_fallbackTray)
+        m_fallbackTray->hideMessage(shown.tag, shown.group);
+}
+
+void NotificationManager::removeShownBalloonsFor(const QString &accountKey)
+{
+    QList<QString> keys;
+    for (auto it = m_shownBalloons.cbegin(); it != m_shownBalloons.cend(); ++it)
+        if (it->accountKey == accountKey)
+            keys.append(it.key());
+    for (const QString &key : std::as_const(keys))
+        emitBalloonHistoryRemove(key);
 }
 
 void NotificationManager::deliverThroughTrayForTest(
@@ -2931,6 +3061,7 @@ void NotificationManager::showPendingBalloons()
 
 void NotificationManager::onBalloonHoldExpired()
 {
+    // The toast's history entry outlives the hold, so its record stays.
     m_lastFallbackPayload.clear();
     m_lastFallbackAccountKey.clear();
     m_balloonMayBeVisible = false;
@@ -2940,13 +3071,17 @@ void NotificationManager::onBalloonHoldExpired()
 
 void NotificationManager::retireBalloonOnScreen()
 {
+    const QString key = m_lastFallbackPayload.isEmpty()
+        ? QString()
+        : shownBalloonKey(m_lastFallbackAccountKey, m_lastFallbackPayload);
     m_lastFallbackPayload.clear();
     m_lastFallbackAccountKey.clear();
     m_balloonHold.stop();
     m_balloonIsCall = false;
     m_shownEntries.clear();
-    if (std::exchange(m_balloonMayBeVisible, false) && m_fallbackTray)
-        m_fallbackTray->hideMessage();
+    m_balloonMayBeVisible = false;
+    if (!key.isEmpty())
+        emitBalloonHistoryRemove(key);
 }
 
 void NotificationManager::onFallbackMessageClicked()
@@ -2966,6 +3101,8 @@ void NotificationManager::onFallbackMessageClicked()
     const qsizetype rooms = m_balloonRooms.size();
     m_balloonRooms.clear();
     m_balloonHold.stop();
+    if (!payload.isEmpty())
+        eraseShownBalloon(shownBalloonKey(accountKey, payload));
     m_balloonMayBeVisible = false;
     m_balloonIsCall = false;
     m_shownEntries.clear();

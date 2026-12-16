@@ -86,7 +86,7 @@ private Q_SLOTS:
         QVERIFY(p.contains(QStringLiteral("objectName: \"threadRootHeader\"")));
         QVERIFY(d.contains(QStringLiteral("id !== root.timelineView.suppressRootEventId")));
         QVERIFY(d.contains(QStringLiteral("root.timelineModel.visibleTextForEvent(id)")));
-        QVERIFY(d.contains(QStringLiteral("!threadSearchVisible) ? 0")));
+        QVERIFY(d.contains(QStringLiteral("!threadSearchVisible || ignoredCallRow) ? 0")));
     }
 
     void unknownTotalNeverBecomesAnExactLabel()

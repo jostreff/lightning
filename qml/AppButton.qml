@@ -42,9 +42,9 @@ AbstractButton {
         return storm ? AppTheme.stormTextSecondary : AppTheme.buttonNeutralInk
     }
 
+    // Filled buttons take the surface ink: the on-fill ink matches pale surfaces at the button's edge.
     readonly property color _focusInk: {
-        if (primary) return AppTheme.buttonPrimaryInk
-        if (dangerPrimary) return AppTheme.buttonDangerInk
+        if (_filled) return AppTheme.textPrimary
         return storm ? AppTheme.bolt : AppTheme.focusRing
     }
 

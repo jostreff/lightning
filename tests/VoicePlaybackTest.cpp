@@ -128,6 +128,13 @@ public:
         return true;
     }
     void cancel() override { isRecording = false; }
+    void stop() override
+    {
+        if (!isRecording)
+            return;
+        isRecording = false;
+        Q_EMIT ready(QString(), QString(), 0, {});
+    }
 };
 
 const QString kAlice = QStringLiteral("@alice:one.example");

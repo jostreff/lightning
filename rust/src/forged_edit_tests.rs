@@ -319,6 +319,93 @@ async fn the_unread_fetch_pages_past_thirty_events_to_a_mention() {
     assert_eq!(recent[0].event_id().unwrap().as_str(), "$g20");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_gap_past_two_hundred_events_is_fetched() {
+    let server = MatrixMockServer::new().await;
+    let client = plain_room(&server).await;
+    let mut response = v5::Response::new("1".to_owned());
+    let mut entry = v5::response::Room::default();
+    entry.timeline = vec![Raw::from_json_string(
+        message(ALICE, "$live", "newest", 9000).to_string(),
+    ).unwrap()];
+    entry.unread_notifications.notification_count = Some(240u32.into());
+    response.rooms.insert(room().to_owned(), entry);
+    client
+        .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+        .await
+        .unwrap();
+
+    let mut newest_first = Vec::new();
+    for i in (0..240u64).rev() {
+        let mut event = message(ALICE, &format!("$g{i}"), "gap line", 2000 + i);
+        if i == 10 {
+            event["content"]["m.mentions"] = json!({"user_ids": [ME]});
+        }
+        newest_first.push(event);
+    }
+    newest_first.push(message(ME, "$mine", "my last words", 1000));
+    server.mock_room_messages().match_limit(30)
+        .ok(messages_page(&newest_first[..30]).end_token("p1")).mount().await;
+    server.mock_room_messages().match_from("p1")
+        .ok(messages_page(&newest_first[30..115]).end_token("p2")).mount().await;
+    server.mock_room_messages().match_from("p2")
+        .ok(messages_page(&newest_first[115..200]).end_token("p3")).mount().await;
+    server.mock_room_messages().match_from("p3")
+        .ok(messages_page(&newest_first[200..])).mount().await;
+
+    let room = client.get_room(room()).unwrap();
+    let tail = unread_gap_events(&room, 0, &|| true).await;
+    let ids: Vec<String> = tail.iter().map(|e| e.event_id().unwrap().to_string()).collect();
+    assert_eq!(ids.len(), 240);
+    assert_eq!(
+        (ids[0].as_str(), ids[10].as_str(), ids[239].as_str()),
+        ("$g0", "$g10", "$g239")
+    );
+    let verdicts = push_verdict::SyncVerdicts::default();
+    let mention = held_event_json(&room, &tail[10], true, &verdicts).await.expect("the deep mention");
+    assert_eq!((mention["event_id"].as_str(), mention["mentions_me"].as_bool()), (Some("$g10"), Some(true)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_first_page_stop_does_not_hide_a_deeper_mention() {
+    let server = MatrixMockServer::new().await;
+    let client = plain_room(&server).await;
+    let mut response = v5::Response::new("1".to_owned());
+    let mut entry = v5::response::Room::default();
+    entry.timeline = vec![Raw::from_json_string(
+        message(ALICE, "$live", "newest", 9000).to_string(),
+    ).unwrap()];
+    entry.unread_notifications.notification_count = Some(1u32.into());
+    response.rooms.insert(room().to_owned(), entry);
+    client
+        .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+        .await
+        .unwrap();
+
+    let mut newest_first = Vec::new();
+    for i in (0..60u64).rev() {
+        let mut event = message(ALICE, &format!("$g{i}"), "gap line", 2000 + i);
+        if i == 15 {
+            event["content"]["m.mentions"] = json!({"user_ids": [ME]});
+        }
+        newest_first.push(event);
+    }
+    newest_first.push(message(ME, "$mine", "my last words", 1000));
+    server.mock_room_messages().match_limit(30)
+        .ok(messages_page(&newest_first[..30]).end_token("p1")).mount().await;
+    server.mock_room_messages().match_from("p1")
+        .ok(messages_page(&newest_first[30..])).mount().await;
+
+    let room = client.get_room(room()).unwrap();
+    let tail = unread_gap_events(&room, 0, &|| true).await;
+    let ids: Vec<String> = tail.iter().map(|e| e.event_id().unwrap().to_string()).collect();
+    assert_eq!(ids.len(), 60);
+    assert_eq!(ids[15].as_str(), "$g15");
+    let verdicts = push_verdict::SyncVerdicts::default();
+    let mention = held_event_json(&room, &tail[15], true, &verdicts).await.expect("the mention past the first page");
+    assert_eq!((mention["event_id"].as_str(), mention["mentions_me"].as_bool()), (Some("$g15"), Some(true)));
+}
+
 async fn sync_limited(client: &Client, room: &RoomId, event: serde_json::Value, pos: &str, limited: bool) {
     let mut response = v5::Response::new(pos.to_owned());
     let mut entry = v5::response::Room::default();
@@ -338,7 +425,7 @@ async fn a_limited_sync_reports_a_gap_only_when_it_may_hide_unread_events() {
     let events: Queue = Arc::new(Mutex::new(VecDeque::new()));
     let notify = Arc::new(syncnotify::SyncNotify::default());
     let timelines = Arc::new(timeline::TimelineRegistry::new(Arc::clone(&events)));
-    let watch = spawn_unread_gap_watch(&client, &events, &notify, &timelines);
+    let watch = spawn_unread_gap_watch(&client, &events, &notify, &timelines, tokio::runtime::Handle::current());
     let gaps = || -> Vec<String> {
         events
             .lock()
@@ -438,7 +525,7 @@ async fn dropped_room_updates_sweep_the_rooms_that_hold_unread_events() {
     }
     let events: Queue = Arc::new(Mutex::new(VecDeque::new()));
     let notify = Arc::new(syncnotify::SyncNotify::default());
-    let watch = spawn_unread_gap_watch_on(&client, &events, receiver, notify, 0, || true);
+    let watch = spawn_unread_gap_watch_on(&client, &events, receiver, notify, 0, || true, tokio::runtime::Handle::current());
     let rows = || -> Vec<serde_json::Value> {
         events.lock().unwrap().iter().map(|raw| serde_json::from_str(raw).unwrap()).collect()
     };
@@ -457,4 +544,223 @@ async fn dropped_room_updates_sweep_the_rooms_that_hold_unread_events() {
     assert_eq!(traces, ["room updates lagged, dropped 2: sweeping unread rooms"]);
     watch.abort();
     drop(updates);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopping_the_watch_persists_the_newest_mark() {
+    let server = MatrixMockServer::new().await;
+    let client = plain_room(&server).await;
+    let seeded = push_verdict::now_ms();
+    let _ = client
+        .state_store()
+        .set_custom_value_no_read(LAST_ROOM_UPDATE_KEY, seeded.to_string().into_bytes())
+        .await;
+    let (updates, receiver) = tokio::sync::broadcast::channel(4);
+    let events: Queue = Arc::new(Mutex::new(VecDeque::new()));
+    let notify = Arc::new(syncnotify::SyncNotify::default());
+    let watch = spawn_unread_gap_watch_on(&client, &events, receiver, notify, 0, || true, tokio::runtime::Handle::current());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    updates.send(matrix_sdk::sync::RoomUpdates::default()).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    watch.abort();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let value = client
+            .state_store()
+            .get_custom_value(LAST_ROOM_UPDATE_KEY)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .and_then(|text| text.parse::<u64>().ok());
+        if let Some(value) = value {
+            if value > seeded {
+                assert!(value <= push_verdict::now_ms() + 1_000);
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "stopping the watch did not persist a newer mark (seeded {seeded}, got {value:?})"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    drop(updates);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_watch_mark_survives_dropping_the_watch_runtime() {
+    let server = MatrixMockServer::new().await;
+    let client = plain_room(&server).await;
+    let seeded = push_verdict::now_ms();
+    let _ = client
+        .state_store()
+        .set_custom_value_no_read(LAST_ROOM_UPDATE_KEY, seeded.to_string().into_bytes())
+        .await;
+    let (updates, receiver) = tokio::sync::broadcast::channel(4);
+    let events: Queue = Arc::new(Mutex::new(VecDeque::new()));
+    let notify = Arc::new(syncnotify::SyncNotify::default());
+    let persist_handle = tokio::runtime::Handle::current();
+    let watch_client = client.clone();
+    let helper = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("watch runtime");
+        runtime.block_on(async move {
+            let watch = spawn_unread_gap_watch_on(
+                &watch_client, &events, receiver, notify, 0, || true, persist_handle,
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let _ = updates.send(matrix_sdk::sync::RoomUpdates::default());
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            watch.abort();
+        });
+        drop(runtime);
+    });
+    tokio::task::spawn_blocking(move || {
+        let _ = helper.join();
+    })
+    .await
+    .expect("helper join task");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let value = client
+            .state_store()
+            .get_custom_value(LAST_ROOM_UPDATE_KEY)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .and_then(|text| text.parse::<u64>().ok());
+        if let Some(value) = value {
+            if value > seeded {
+                assert!(value <= push_verdict::now_ms() + 1_000);
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the mark did not survive dropping the watch runtime (seeded {seeded}, got {value:?})"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_background_client_fetches_a_mention_hidden_in_a_limited_sync_gap() {
+    let _labs = crate::labs::LabsTestGuard::enabled();
+    let server = MatrixMockServer::new().await;
+    server.mock_crypto_endpoints_preset().await;
+    let (client, alice) = encrypted_room(&server).await;
+    let now = push_verdict::now_ms();
+    sync(&client, vec![seal(&alice, message(ALICE, "$live", "newest", now)).await], "1").await;
+    cached(&client, "$live").await;
+    let mut hidden = message(ALICE, "$mention", "hidden mention", now - 1000);
+    hidden["content"]["m.mentions"] = json!({"user_ids": [ME]});
+    let page = vec![
+        seal(&alice, hidden).await,
+        message(ME, "$mine", "my last words", now - 2000),
+    ];
+    server.mock_room_messages().ok(messages_page(&page)).mount().await;
+    {
+        use wiremock::{
+            matchers::{method, path},
+            Mock, ResponseTemplate,
+        };
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(|_request: &wiremock::Request| {
+                std::thread::sleep(Duration::from_millis(200));
+                ResponseTemplate::new(200).set_body_json(json!({"next_batch": "s-bg"}))
+            })
+            .mount(server.server())
+            .await;
+    }
+
+    let events: Queue = Arc::new(Mutex::new(VecDeque::new()));
+    let commands: Queue = Arc::new(Mutex::new(VecDeque::new()));
+    let profile = crate::labs::parse_profile(
+        &json!({
+            "v": 1, "slot": "t0",
+            "require_account": {"user_id": ME, "device_id": "TESTDEVICE"},
+            "strict_trust": false, "receipt_privacy": 2, "index_all_hold": 0,
+            "floor_ms": 0, "local_rule_rooms": [], "max_blocking_threads": 8,
+            "sqlite": "low_memory", "retry_limit": 3, "max_retry_time_ms": 30000,
+            "watch_cap": 3
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let state = Arc::new(crate::bgsession::BgState::new(
+        profile,
+        Arc::new(Mutex::new(None)),
+        &events,
+        &commands,
+    ));
+    crate::bgsession::register(&events, &commands, &state);
+
+    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+    let timelines = Arc::new(timeline::TimelineRegistry::new(Arc::clone(&events)));
+    let verification_live: VerificationLive = Arc::new(|| false);
+    let run = tokio::spawn(run_authoritative_sync(
+        client.clone(),
+        Arc::clone(&events),
+        Arc::new(Mutex::new(None)),
+        Arc::new(Mutex::new(Default::default())),
+        Arc::new(indexall::Control::new(std::path::Path::new(""))),
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        Arc::new(Mutex::new(SyncMode::Probing)),
+        Arc::new(Mutex::new(None)),
+        Arc::new(Mutex::new(None)),
+        Arc::new(Mutex::new(Default::default())),
+        timelines,
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        Arc::new(Mutex::new(None)),
+        verification_live,
+        Arc::new(syncnotify::SyncNotify::default()),
+        Arc::new(Mutex::new(crate::sticky::StickyStore::new(0))),
+        0,
+        0,
+        crate::labs::TrustPolicy::default(),
+        tokio::runtime::Handle::current(),
+        cancel_rx,
+    ));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for i in 0..5u64 {
+        sync_limited(
+            &client,
+            room(),
+            message(ALICE, &format!("$after{i}"), "after a gap", now + i * 1000),
+            &format!("inj{i}"),
+            true,
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    let rows = |events: &Queue| -> Vec<serde_json::Value> {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|raw| serde_json::from_str(raw).unwrap())
+            .collect()
+    };
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let mention = loop {
+        let found = rows(&events).into_iter().find(|row| {
+            row["type"] == "timeline_event" && row["event"]["event_id"] == "$mention"
+        });
+        if found.is_some() {
+            break found.unwrap();
+        }
+        assert!(Instant::now() < deadline, "the hidden mention was never fetched: {:?}", rows(&events));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(mention["room_id"], ROOM);
+    assert_eq!(mention["event"]["mentions_me"], true);
+    assert_eq!(mention["event"]["fetched"], true);
+    let _ = cancel_tx.send(());
+    let _ = tokio::time::timeout(Duration::from_secs(10), run).await;
+    crate::bgsession::unregister(&events, &commands);
 }

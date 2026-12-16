@@ -147,6 +147,15 @@ public:
         isRecording = false;
         isProcessing = false;
     }
+
+    void stop() override
+    {
+        if (!isRecording && !isProcessing)
+            return;
+        isRecording = false;
+        isProcessing = false;
+        Q_EMIT ready(QString(), QString(), 0, {});
+    }
 };
 
 } // namespace
@@ -544,6 +553,20 @@ private Q_SLOTS:
         QVERIFY(!m_app->voiceRecordingBusy());
     }
 
+    void fakeRecorderStopThroughBaseFiresReady()
+    {
+        FakeRecorder recorder;
+        VoiceRecorder *base = &recorder;
+        QSignalSpy ready(base, &VoiceRecorder::ready);
+
+        QVERIFY(base->start());
+        QVERIFY(recorder.isRecording);
+        base->stop();
+
+        QCOMPARE(ready.count(), 1);
+        QVERIFY(!recorder.isRecording);
+        QVERIFY(!recorder.isProcessing);
+    }
 
     void threadCloseCancelsThreadCapture()
     {

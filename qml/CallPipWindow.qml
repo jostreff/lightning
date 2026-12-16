@@ -76,6 +76,83 @@ Window {
         enabled: (!app.appLock.locked) && (root.shareFillActive)
         onActivated: root.shareFills = false
     }
+    function toggleMuteAction() {
+        if (root.groupLive)
+            app.groupCall.toggleMicrophoneMuted()
+        else if (root.legacyLive)
+            app.calls.toggleMicrophoneMuted()
+    }
+    function toggleDeafenAction() {
+        if (root.groupLive)
+            app.groupCall.toggleDeafened()
+        else if (root.legacyLive)
+            app.calls.toggleDeafened()
+    }
+    function toggleCameraAction() {
+        if (root.groupLive)
+            app.groupCall.toggleCamera()
+        else if (root.legacyLive)
+            app.calls.toggleCamera()
+    }
+    function leaveCallAction() {
+        if (root.groupLive)
+            app.groupCall.leave()
+        else if (root.legacyLive)
+            app.calls.hangup()
+    }
+    function toggleScreenShareAction() {
+        if (!root.groupLive)
+            return
+        if (app.groupCall.screenSharing)
+            app.groupCall.stopScreenShare()
+        else
+            app.groupCall.requestScreenShare()
+    }
+    Shortcut {
+        objectName: "pipMuteShortcut"
+        enabled: !app.appLock.locked
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            return [app.shortcuts.sequenceFor("call.toggleMute")]
+        }
+        onActivated: root.toggleMuteAction()
+    }
+    Shortcut {
+        objectName: "pipDeafenShortcut"
+        enabled: !app.appLock.locked
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            return [app.shortcuts.sequenceFor("call.toggleDeafen")]
+        }
+        onActivated: root.toggleDeafenAction()
+    }
+    Shortcut {
+        objectName: "pipCameraShortcut"
+        enabled: !app.appLock.locked
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            return [app.shortcuts.sequenceFor("call.toggleCamera")]
+        }
+        onActivated: root.toggleCameraAction()
+    }
+    Shortcut {
+        objectName: "pipLeaveShortcut"
+        enabled: !app.appLock.locked
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            return [app.shortcuts.sequenceFor("call.leave")]
+        }
+        onActivated: root.leaveCallAction()
+    }
+    Shortcut {
+        objectName: "pipScreenShareShortcut"
+        enabled: !app.appLock.locked
+        sequences: {
+            var _rev = app.shortcuts.bindingRevision
+            return [app.shortcuts.sequenceFor("call.toggleScreenShare")]
+        }
+        onActivated: root.toggleScreenShareAction()
+    }
 
     // No transient parent: several compositors hide or minimise a transient
     // child with its parent, which is exactly when this window is needed.

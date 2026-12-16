@@ -15,6 +15,8 @@
 #include <QBuffer>
 #include <QClipboard>
 #include <QFile>
+#include <QFutureWatcher>
+#include <QThreadPool>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
@@ -25,7 +27,6 @@
 #include <utility>
 
 namespace {
-constexpr int kMaxPasteEdge = 4096;
 Q_LOGGING_CATEGORY(lcThread, "matrix.thread")
 }
 
@@ -217,7 +218,7 @@ void ThreadController::setClient(MatrixClient *client)
     if (m_client)
         m_client->disconnect(this);
     ++m_dropGeneration;
-    close();
+    closeInternal(true);
     closeListSubscription();
     discardAllAttachments();
     m_pendingThreadReads.clear();
@@ -371,6 +372,21 @@ void ThreadController::setClient(MatrixClient *client)
                        bool endReached, bool failed) {
                     if (m_listRoomId.isEmpty() || roomId != m_listRoomId)
                         return;
+                    // One room fetch serves every entry's unread flag.
+                    const QList<TimelineEvent> roomEvents =
+                        m_client->timeline(roomId);
+                    QHash<QString, const TimelineEvent *> byRoot;
+                    byRoot.reserve(roomEvents.size() * 2);
+                    for (const TimelineEvent &event : roomEvents) {
+                        if (!byRoot.contains(event.eventId))
+                            byRoot.insert(event.eventId, &event);
+                    }
+                    const auto unreadHint = [this, &byRoot, &roomId](
+                                                const QString &id) {
+                        const auto it = byRoot.constFind(id);
+                        return it != byRoot.constEnd()
+                               && unreadForEvent(roomId, *it.value());
+                    };
                     // Servers that bundle no latest reply leave latestTimestamp
                     // null, so activity falls back to the root and ties are broken.
                     struct Key {
@@ -392,7 +408,7 @@ void ThreadController::setClient(MatrixClient *client)
                         const QDateTime latest =
                             map.value(QStringLiteral("latestTimestamp"))
                                 .toDateTime();
-                        keys.append({ threadUnreadHint(id),
+                        keys.append({ unreadHint(id),
                                       latest.isValid()
                                           ? latest.toMSecsSinceEpoch() : root,
                                       root, id, entry });
@@ -414,10 +430,11 @@ void ThreadController::setClient(MatrixClient *client)
                     for (auto &entry : sorted) {
                         QVariantMap map = entry.toMap();
                         map.insert(QStringLiteral("unread"),
-                                   threadUnreadHint(
-                                       map.value(QStringLiteral("rootEventId"))
-                                           .toString()));
-                        entry = map;
+                                   unreadHint(map.value(
+                                                  QStringLiteral("rootEventId"))
+                                                  .toString()));
+                        // Decorated once here, not per QML binding evaluation.
+                        entry = forum::decorateEntry(map);
                     }
                     // A new list resets the view to its top.
                     if (sorted == m_threadList && !m_listLoading
@@ -433,7 +450,7 @@ void ThreadController::setClient(MatrixClient *client)
                 [this] {
                     m_pendingThreadReads.clear();
                     m_threadReadThroughMs.clear();
-                    close();
+                    closeInternal(true);
                     closeListSubscription();
                     discardAllAttachments();
                 });
@@ -507,7 +524,10 @@ void ThreadController::openThread(const QString &roomId,
     restoreDraft();
     m_attachments->restoreEntries(m_parkedAttachments.take(timelineId()));
     clearNavigation(true);
-    m_model.setRoomId(timelineId());
+    if (m_model.roomId() == timelineId())
+        m_model.reloadFromBackend();
+    else
+        m_model.setRoomId(timelineId());
     resetFollowState();
     m_lastMarkedReadEventId.clear();
     setState(Opening);
@@ -532,6 +552,16 @@ void ThreadController::reopen()
 
 void ThreadController::close()
 {
+    closeInternal(false);
+}
+
+void ThreadController::closeNow()
+{
+    closeInternal(true);
+}
+
+void ThreadController::closeInternal(bool clearModelNow)
+{
     m_draftDebounce.stop();
     saveDraftNow();
     parkAttachments();
@@ -545,7 +575,17 @@ void ThreadController::close()
     m_slashJoinOp = 0;
     m_rootEventId.clear();
     m_failureCategory.clear();
-    m_model.setRoomId(QString{});
+    if (clearModelNow) {
+        m_model.setRoomId(QString{});
+    } else {
+        // Clearing the model destroys every reply delegate; the panel is
+        // already hidden by the Closed state, so let the next turn do it.
+        const QString modelId = m_model.roomId();
+        QTimer::singleShot(0, this, [this, modelId] {
+            if (m_state == Closed && m_model.roomId() == modelId)
+                m_model.setRoomId(QString{});
+        });
+    }
     cancelReply();
     clearComposerText();
     clearNavigation(true);
@@ -634,6 +674,8 @@ void ThreadController::sendTextInternal(const QString &body, bool allowCommands)
                 clearComposerText();
             };
             actions.clearComposer = [this] {
+                ++m_dropGeneration;
+                clearPasteSendPending();
                 m_attachments->clearAll();
                 cancelReply();
                 clearComposerText();
@@ -670,6 +712,7 @@ void ThreadController::sendTextInternal(const QString &body, bool allowCommands)
             break;
         }
     }
+    recordPasteSendPending();
     const bool dispatched = dispatchAttachments();
     if (outBody.isEmpty()) {
         if (dispatched) {
@@ -688,6 +731,7 @@ void ThreadController::sendPrepared(const QString &body, const QString &html,
     if (!m_client || m_state == Closed || m_roomId.isEmpty()
         || m_rootEventId.isEmpty() || body.trimmed().isEmpty())
         return;
+    recordPasteSendPending();
     dispatchAttachments();
     sendThreadBody(body, mentionUserIds,
                    html.isEmpty()
@@ -851,6 +895,23 @@ void ThreadController::addAttachment(const QUrl &fileUrl)
         Q_EMIT attachmentRejected(reason);
 }
 
+void ThreadController::addAttachments(const QVariantList &fileUrls)
+{
+    if (!attachmentsSupported()) {
+        Q_EMIT attachmentRejected(
+            tr("Attachments are not supported on this backend."));
+        return;
+    }
+    for (const QVariant &value : fileUrls) {
+        const QUrl url = value.toUrl();
+        if (!url.isValid())
+            continue;
+        const QString reason = m_attachments->addFile(url, true);
+        if (!reason.isEmpty())
+            Q_EMIT attachmentRejected(reason);
+    }
+}
+
 void ThreadController::addDroppedAttachments(const QList<QUrl> &urls,
                                              const QString &portalKey)
 {
@@ -878,8 +939,11 @@ void ThreadController::addDroppedAttachments(const QList<QUrl> &urls,
                 Q_EMIT attachmentRejected(tr("That file cannot be read."));
                 return;
             }
-            for (const QUrl &url : resolved)
-                addAttachment(url);
+            for (const QUrl &url : resolved) {
+                const QString reason = m_attachments->addFile(url, true);
+                if (!reason.isEmpty())
+                    Q_EMIT attachmentRejected(reason);
+            }
         });
 }
 
@@ -908,9 +972,75 @@ bool ThreadController::pasteFromClipboard()
 
     if (QImage image = AttachmentQueueModel::clipboardImage(mime);
         !image.isNull()) {
-        if (image.width() > kMaxPasteEdge || image.height() > kMaxPasteEdge)
-            image = image.scaled(kMaxPasteEdge, kMaxPasteEdge,
-                                 Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        if (qint64(image.width()) * image.height()
+            > AttachmentQueueModel::kAsyncPastePixels) {
+            const QString roomId = m_roomId;
+            const QString rootId = m_rootEventId;
+            const quint64 generation = m_dropGeneration;
+            const MatrixClient *client = m_client;
+            const QString userId = m_client->currentUserId();
+            const QSize scaledSize =
+                (image.width() > AttachmentQueueModel::kPasteMaxEdge
+                 || image.height() > AttachmentQueueModel::kPasteMaxEdge)
+                ? QSize(image.width(), image.height()).scaled(
+                      AttachmentQueueModel::kPasteMaxEdge,
+                      AttachmentQueueModel::kPasteMaxEdge,
+                      Qt::KeepAspectRatio)
+                : image.size();
+            ++m_pasteEncodePending;
+            auto *watcher = new QFutureWatcher<QByteArray>(this);
+            connect(watcher, &QFutureWatcher<QByteArray>::finished, this,
+                    [this, watcher, roomId, rootId, generation, client,
+                     userId, scaledSize]() {
+                        const QByteArray bytes = watcher->result();
+                        watcher->deleteLater();
+                        --m_pasteEncodePending;
+                        const bool drained = m_pasteEncodePending == 0;
+                        const bool sendPending = m_pasteSendPending;
+                        const QString replyTo = m_pasteReplyToEventId;
+                        if (drained)
+                            clearPasteSendPending();
+                        if (m_roomId != roomId || m_rootEventId != rootId
+                            || m_dropGeneration != generation
+                            || m_client != client || !m_client
+                            || m_client->currentUserId() != userId)
+                            return;
+                        if (bytes.isEmpty()) {
+                            Q_EMIT attachmentRejected(
+                                tr("The clipboard image could not be read."));
+                            return;
+                        }
+                        const QString reason = m_attachments->addImageData(
+                            bytes, QStringLiteral("image/png"),
+                            scaledSize.width(), scaledSize.height(), true);
+                        if (!reason.isEmpty()) {
+                            Q_EMIT attachmentRejected(reason);
+                            return;
+                        }
+                        if (sendPending) {
+                            auto &entries = m_attachments->entries();
+                            if (!entries.isEmpty()) {
+                                entries.last().sendRequested = true;
+                                if (!replyTo.isEmpty())
+                                    entries.last().replyToEventId = replyTo;
+                                m_attachments->prioritizeSendPreparation(
+                                    entries.last());
+                            }
+                            pumpAttachments();
+                        }
+                    });
+            auto *encode = new PasteEncodeRunnable();
+            encode->image = image;
+            watcher->setFuture(encode->promise.future());
+            QThreadPool::globalInstance()->start(encode);
+            return true;
+        }
+        if (image.width() > AttachmentQueueModel::kPasteMaxEdge
+            || image.height() > AttachmentQueueModel::kPasteMaxEdge)
+            image = image.scaled(AttachmentQueueModel::kPasteMaxEdge,
+                                 AttachmentQueueModel::kPasteMaxEdge,
+                                 Qt::KeepAspectRatio,
+                                 Qt::SmoothTransformation);
         QByteArray bytes;
         QBuffer buffer(&bytes);
         buffer.open(QIODevice::WriteOnly);
@@ -1220,6 +1350,8 @@ void ThreadController::pumpParked(const QString &key)
 
 void ThreadController::discardAllAttachments()
 {
+    ++m_dropGeneration;
+    clearPasteSendPending();
     m_attachments->clearAll();
     for (const auto &entries : std::as_const(m_parkedAttachments))
         m_attachments->discardEntries(entries);
@@ -1442,7 +1574,7 @@ void ThreadController::handleCurrentRoomChanged(const QString &currentRoomId)
     if (m_state == Closed)
         return;
     if (currentRoomId != m_roomId)
-        close();
+        closeInternal(true);
 }
 
 void ThreadController::resetFollowState()
@@ -1527,26 +1659,18 @@ void ThreadController::markReadNow()
     m_client->markThreadRead(m_roomId, m_rootEventId, opId);
 }
 
-bool ThreadController::threadUnreadHint(const QString &rootEventId) const
+bool ThreadController::unreadForEvent(const QString &roomId,
+                                      const TimelineEvent &event) const
 {
-    if (!m_client || rootEventId.isEmpty())
+    if (!event.threadUnread)
         return false;
-    const QString roomId = m_listRoomId.isEmpty() ? m_roomId : m_listRoomId;
-    const auto events = m_client->timeline(roomId);
-    for (const auto &event : events) {
-        if (event.eventId != rootEventId)
-            continue;
-        if (!event.threadUnread)
-            return false;
-        // The root's summary is not re-emitted when only a thread receipt moves, so
-        // a receipt we sent for the latest reply outranks a stale unread flag.
-        const auto read = m_threadReadThroughMs.constFind(
-            threadReadKey(roomId, rootEventId));
-        return !(read != m_threadReadThroughMs.constEnd()
-                 && event.threadLatestTimestamp.isValid()
-                 && event.threadLatestTimestamp.toMSecsSinceEpoch() <= read.value());
-    }
-    return false;
+    // The root's summary is not re-emitted when only a thread receipt moves, so
+    // a receipt we sent for the latest reply outranks a stale unread flag.
+    const auto read = m_threadReadThroughMs.constFind(
+        threadReadKey(roomId, event.eventId));
+    return !(read != m_threadReadThroughMs.constEnd()
+             && event.threadLatestTimestamp.isValid()
+             && event.threadLatestTimestamp.toMSecsSinceEpoch() <= read.value());
 }
 
 QString ThreadController::threadReadKey(const QString &roomId, const QString &rootEventId)
@@ -1578,7 +1702,7 @@ void ThreadController::refreshListUnread(const TimelineEvent &root)
         QVariantMap map = entry.toMap();
         if (map.value(QStringLiteral("rootEventId")).toString() != root.eventId)
             continue;
-        const bool unread = threadUnreadHint(root.eventId);
+        const bool unread = unreadForEvent(m_listRoomId, root);
         if (map.value(QStringLiteral("unread")).toBool() == unread)
             return;
         map.insert(QStringLiteral("unread"), unread);

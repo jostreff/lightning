@@ -79,6 +79,7 @@ class WhoamiHomeserver : public QObject
 public:
     std::atomic<int> whoamiAsked{0};
     std::atomic<int> whoamiAnswered{0};
+    std::atomic<int> refreshAsked{0};
     int whoamiDelayMs = 0;
     quint16 listen()
     {
@@ -123,6 +124,7 @@ private:
                 return;
             const QByteArray path =
                 lines.value(0).trimmed().split(' ').value(1).split('?').value(0);
+            const QByteArray body = buffer.mid(end + 4, length);
             buffer.remove(0, end + 4 + length);
             if (path == "/_matrix/client/versions") {
                 reply(socket, 200, R"({"versions":["v1.1","v1.11"],"unstable_features":{}})");
@@ -141,6 +143,25 @@ private:
                     QTimer::singleShot(whoamiDelayMs, socket, answer);
                 else
                     answer();
+            } else if (path.startsWith("/.well-known")) {
+                reply(socket, 404, R"({"errcode":"M_NOT_FOUND","error":"none"})");
+            } else if (path.contains("auth_metadata")) {
+                const QString base =
+                    QStringLiteral("http://127.0.0.1:%1").arg(m_server.serverPort());
+                reply(socket, 200,
+                      QStringLiteral(R"({"issuer":"%1/","authorization_endpoint":"%1/oauth2/authorize","token_endpoint":"%1/oauth2/token","registration_endpoint":"%1/oauth2/registration","revocation_endpoint":"%1/oauth2/revoke","response_types_supported":["code"],"response_modes_supported":["query","fragment"],"grant_types_supported":["authorization_code","refresh_token"],"code_challenge_methods_supported":["S256"]})")
+                          .arg(base)
+                          .toUtf8());
+            } else if (path == "/oauth2/token") {
+                ++refreshAsked;
+                const QString access =
+                    body.contains("theirs") ? QStringLiteral("theirs")
+                    : body.contains("mine") ? QStringLiteral("mine")
+                                            : QStringLiteral("refreshed-access");
+                reply(socket, 200,
+                      QStringLiteral(R"({"access_token":"%1","token_type":"Bearer","expires_in":300,"refresh_token":"refresh-issued"})")
+                          .arg(access)
+                          .toUtf8());
             } else {
                 reply(socket, 404, R"({"errcode":"M_UNRECOGNIZED","error":"not here"})");
             }
@@ -409,7 +430,7 @@ private Q_SLOTS:
             {QStringLiteral("@yan:example.org"), QStringLiteral("expired"),
              QStringLiteral("password"), false, 1},
             {QStringLiteral("@zed:example.org"), QStringLiteral("whatever"),
-             QStringLiteral("oauth"), false, 0},
+             QStringLiteral("oauth"), false, 1},
         };
         for (const Case &c : cases) {
             homeserver.whoamiAsked = 0;
@@ -427,6 +448,80 @@ private Q_SLOTS:
             client.reset();
             QVERIFY(RustSdkMatrixClient::waitForRustRetirement(30000));
         }
+    }
+
+    void anAdoptedOAuthSignInIsConfirmedAfterItsRefresh()
+    {
+        WhoamiHomeserver homeserver;
+        const quint16 port = homeserver.listen();
+        QVERIFY(port);
+        const QString server = QStringLiteral("http://127.0.0.1:%1").arg(port);
+        const QString oli = QStringLiteral("@oli:example.org");
+        SharedFixtureStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        saveAccount(settings, server, oli, QStringLiteral("whatever"),
+                    QStringLiteral("oauth"), QStringLiteral("refresh-mine"));
+        markAdopted(oli);
+        QVERIFY(settings.keyringItemsAdoptedUnverified(oli));
+
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy succeeded(&client, &MatrixClient::loginSucceeded);
+        QSignalSpy blocked(&client, &RustSdkMatrixClient::localSessionBlocked);
+        QSignalSpy failed(&client, &MatrixClient::loginFailed);
+        QVERIFY(client.restoreSession());
+        QVERIFY(succeeded.wait(30000));
+        QVERIFY(homeserver.refreshAsked.load() >= 1);
+        QCOMPARE(homeserver.whoamiAsked.load(), 1);
+        QVERIFY(blocked.isEmpty());
+        QVERIFY(failed.isEmpty());
+        QVERIFY(!settings.keyringItemsAdoptedUnverified(oli));
+        QCOMPARE(settings.accessTokenFor(oli), QStringLiteral("mine"));
+    }
+
+    void anAdoptedOAuthSignInOfAnotherInstallsDeviceIsDeclinedAfterItsRefresh()
+    {
+        WhoamiHomeserver homeserver;
+        const quint16 port = homeserver.listen();
+        QVERIFY(port);
+        const QString server = QStringLiteral("http://127.0.0.1:%1").arg(port);
+        const QString pam = QStringLiteral("@pam:example.org");
+        SharedFixtureStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        saveAccount(settings, server, pam, QStringLiteral("whatever"),
+                    QStringLiteral("oauth"), QStringLiteral("refresh-theirs"));
+        secrets.legacy.insert(SharedFixtureStore::key(QString(), pam,
+                                                      QStringLiteral("accessToken")),
+                              QStringLiteral("whatever"));
+        secrets.legacy.insert(SharedFixtureStore::key(QString(), pam,
+                                                      QStringLiteral("refreshToken")),
+                              QStringLiteral("refresh-theirs"));
+        markAdopted(pam);
+        QVERIFY(settings.keyringItemsAdoptedUnverified(pam));
+
+        RustSdkMatrixClient client(&settings);
+        QSignalSpy blocked(&client, &RustSdkMatrixClient::localSessionBlocked);
+        QSignalSpy failed(&client, &MatrixClient::loginFailed);
+        QSignalSpy succeeded(&client, &MatrixClient::loginSucceeded);
+        QVERIFY(client.restoreSession());
+        QTRY_VERIFY_WITH_TIMEOUT(!failed.isEmpty(), 30000);
+        QVERIFY(homeserver.refreshAsked.load() >= 1);
+        QCOMPARE(homeserver.whoamiAsked.load(), 1);
+        QVERIFY(succeeded.isEmpty());
+        QCOMPARE(blocked.size(), 1);
+        QCOMPARE(blocked.first().at(0).toString(),
+                 QStringLiteral("keyring_other_install"));
+        QVERIFY(settings.keyringItemsDeclinedForOtherInstall(pam));
+        QVERIFY(settings.accessTokenFor(pam).isEmpty());
+        QCOMPARE(secrets.readLegacySecret(pam, QStringLiteral("refreshToken")),
+                 QStringLiteral("refresh-theirs"));
+        QVERIFY(!settings.hasSession());
+        QVERIFY(!client.m_rustHandle);
+
+        matrix::app_data::AccountIdentity identity;
+        QVERIFY(matrix::app_data::resolveAccountIdentity(server, pam, &identity));
+        QVERIFY(QFileInfo::exists(identity.rustStorePath));
     }
 };
 

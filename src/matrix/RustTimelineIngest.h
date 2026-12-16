@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
+#include <QPair>
 #include <QString>
 
 namespace matrix::rust_timeline {
@@ -28,6 +29,8 @@ struct DiffOutcome {
     int index = -1;
     int length = -1;
     QList<TimelineEvent> items;
+    // Folded row updates not already reported by kind/index/items.
+    QList<QPair<int, TimelineEvent>> foldedChanges;
 
     bool liveRemoteInsert = false;
     bool becameDecrypted = false;
@@ -60,6 +63,22 @@ enum class SyncRoute {
 };
 SyncRoute syncRouteFor(bool roomHasLiveTimeline, const TimelineEvent &event);
 
+enum class SyncAppendResult {
+    Appended,
+    Inserted,
+    ReplacedEcho,
+    Duplicate,
+    SkippedOld,
+};
+
+// Sync-routed events mirror exactly once: duplicate, echo replacement, or insert before trailing virtuals.
+SyncAppendResult appendSyncEvent(QList<TimelineEvent> &mirror,
+                                 const TimelineEvent &event, int *index);
+
+// Open-room sync route: duplicate/echo resolve first; new rows land only at the tail.
+SyncAppendResult appendSyncEventAtTail(QList<TimelineEvent> &mirror,
+                                       const TimelineEvent &event, int *index);
+
 TimelineEvent eventFromItemJson(const QJsonObject &item, const QString &roomId);
 
 QList<TimelineEvent> eventsFromItemArray(const QJsonArray &items,
@@ -67,6 +86,18 @@ QList<TimelineEvent> eventsFromItemArray(const QJsonArray &items,
 
 // The bridge's single decision for emitting eventEdited.
 bool shouldEmitEventEdited(const DiffOutcome &outcome);
+
+// Poll rows in a mirror, keyed by event id (item id when unset): the
+// before-state the room-polls live poke is judged against.
+struct PollFlags {
+    bool ended = false;
+    bool redacted = false;
+};
+QHash<QString, PollFlags> pollFlagsOf(const QList<TimelineEvent> &events);
+// True when a diff item is a poll the mirror did not hold, or one whose
+// ended/redacted flag turned true: tally-only updates do not count.
+bool pollDiffChangesRoomPolls(const QHash<QString, PollFlags> &before,
+                              const QList<TimelineEvent> &items);
 DiffOutcome applyTimelineDiff(QList<TimelineEvent> &mirror,
                               const QJsonObject &diff,
                               const QString &roomId);

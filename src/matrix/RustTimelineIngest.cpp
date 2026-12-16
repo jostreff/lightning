@@ -9,6 +9,8 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QLoggingCategory>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QTimeZone>
 
 #include <algorithm>
@@ -17,6 +19,7 @@
 // user ids, bodies or event content, to tell a legitimate receipt move from
 // one the SDK never delivered.
 Q_LOGGING_CATEGORY(lcReceiptDiag, "matrix.receipts", QtWarningMsg)
+Q_LOGGING_CATEGORY(lcSendError, "matrix.rust.send", QtInfoMsg)
 
 namespace matrix::rust_timeline {
 
@@ -70,6 +73,87 @@ QString boundedMimetype(const QString &mime)
 bool isRemoteEvent(const TimelineEvent &e)
 {
     return !e.isLocalEcho && !e.isVirtual() && !e.eventId.isEmpty();
+}
+
+int rowOfRemoteEvent(const QList<TimelineEvent> &mirror, const QString &eventId)
+{
+    if (eventId.isEmpty())
+        return -1;
+    for (int row = 0; row < mirror.size(); ++row) {
+        const TimelineEvent &candidate = mirror.at(row);
+        if (!candidate.isLocalEcho && !candidate.isVirtual()
+            && candidate.eventId == eventId)
+            return row;
+    }
+    return -1;
+}
+
+int rowOfAnyEvent(const QList<TimelineEvent> &mirror, const QString &eventId)
+{
+    if (eventId.isEmpty())
+        return -1;
+    for (int row = 0; row < mirror.size(); ++row) {
+        if (mirror.at(row).eventId == eventId)
+            return row;
+    }
+    return -1;
+}
+
+// Folds a diff item into the row already mirrored for its event.
+bool foldIntoMirror(QList<TimelineEvent> &mirror, const TimelineEvent &item,
+                    int *changedIndex)
+{
+    if (item.eventId.isEmpty())
+        return false;
+    const int remoteAt = rowOfRemoteEvent(mirror, item.eventId);
+    if (remoteAt >= 0) {
+        if (!item.isLocalEcho)
+            mirror[remoteAt] = item;
+        *changedIndex = remoteAt;
+        return true;
+    }
+    const int anyAt = rowOfAnyEvent(mirror, item.eventId);
+    if (anyAt < 0)
+        return false;
+    if (!item.isLocalEcho)
+        mirror[anyAt] = item;
+    *changedIndex = anyAt;
+    return true;
+}
+
+bool replaceEchoForSyncEvent(QList<TimelineEvent> &mirror,
+                             const TimelineEvent &event, int *index)
+{
+    if (!event.eventId.isEmpty()) {
+        const int anyAt = rowOfAnyEvent(mirror, event.eventId);
+        if (anyAt >= 0) {
+            mirror[anyAt] = event;
+            *index = anyAt;
+            return true;
+        }
+    }
+    if (event.sender.isEmpty())
+        return false;
+    for (int row = 0; row < mirror.size(); ++row) {
+        const TimelineEvent &candidate = mirror.at(row);
+        if (candidate.isLocalEcho
+            && candidate.status == TimelineEvent::Sending
+            && candidate.sender == event.sender
+            && candidate.body == event.body) {
+            mirror[row] = event;
+            *index = row;
+            return true;
+        }
+    }
+    return false;
+}
+
+int insertionRowBeforeTrailingVirtuals(const QList<TimelineEvent> &mirror)
+{
+    int pos = mirror.size();
+    while (pos > 0 && mirror.at(pos - 1).isVirtual())
+        --pos;
+    return pos;
 }
 
 bool isLiveRemoteInsert(const QList<TimelineEvent> &mirror, int index)
@@ -148,8 +232,16 @@ TimelineEvent syncEventFromPayload(const QJsonObject &obj, const QString &roomId
     const TimelineEvent::Type type =
         rowTypeForMsgtype(obj.value(QStringLiteral("msgtype")).toString());
     e.type = type == TimelineEvent::Unknown ? TimelineEvent::TextMessage : type;
-    e.mediaFilename =
-        boundedFilename(obj.value(QStringLiteral("media_filename")).toString());
+    const QString rawFilename =
+        obj.value(QStringLiteral("media_filename")).toString();
+    e.mediaFilename = boundedFilename(rawFilename);
+    if (e.mediaFilename.size() != rawFilename.size()
+        && e.body.trimmed().compare(rawFilename.trimmed(), Qt::CaseInsensitive) == 0)
+        e.body = e.mediaFilename;
+    e.mediaSpoiler = obj.value(QStringLiteral("media_spoiler")).toBool(false);
+    if (e.mediaSpoiler)
+        e.mediaSpoilerReason =
+            obj.value(QStringLiteral("media_spoiler_reason")).toString();
     e.mediaIsVoice = obj.value(QStringLiteral("media_voice")).toBool(false);
     if (e.type == TimelineEvent::Poll)
         e.pollQuestion = obj.value(QStringLiteral("poll_question")).toString();
@@ -192,6 +284,42 @@ SyncRoute syncRouteFor(bool roomHasLiveTimeline, const TimelineEvent &event)
     if (threadedReply || event.isEdit || event.type == TimelineEvent::Poll)
         return SyncRoute::AppendUnmirrored;
     return SyncRoute::MirrorAndAppend;
+}
+
+// Re-ingest must not repeat it, but a rebuilt wedge after restart must log again.
+void noteSendFailureForLog(const QString &roomId, const TimelineEvent &e)
+{
+    if (e.status != TimelineEvent::Failed)
+        return;
+    static const QSet<QString> kFixed = {
+        QStringLiteral("network"),
+        QStringLiteral("rejected"),
+        QStringLiteral("room_gone"),
+        QStringLiteral("cross_signing_missing"),
+        QStringLiteral("own_session_unverified"),
+        QStringLiteral("verified_identity_changed"),
+        QStringLiteral("verified_user_unsigned_device"),
+        QStringLiteral("cross_verification_required"),
+        QStringLiteral("unsupported_encryption"),
+        QStringLiteral("unknown"),
+    };
+    const QString category = kFixed.contains(e.sendErrorCategory)
+        ? e.sendErrorCategory
+        : QStringLiteral("unknown");
+    const QString key = roomId + QLatin1Char('\x1f')
+        + (e.transactionId.isEmpty() ? e.itemId : e.transactionId)
+        + QLatin1Char('\x1f') + category;
+    static QSet<QString> logged;
+    static QMutex mutex;
+    bool first = false;
+    {
+        QMutexLocker locker(&mutex);
+        first = !logged.contains(key);
+        if (first)
+            logged.insert(key);
+    }
+    if (first)
+        qCInfo(lcSendError) << QStringLiteral("send_error category=%1").arg(category);
 }
 
 TimelineEvent eventFromItemJson(const QJsonObject &item, const QString &roomId)
@@ -283,6 +411,7 @@ TimelineEvent eventFromItemJson(const QJsonObject &item, const QString &roomId)
         if (user.isString() && !user.toString().isEmpty())
             e.sendErrorUsers.append(user.toString());
     }
+    noteSendFailureForLog(roomId, e);
     e.uploadedBytes = static_cast<qint64>(
         item.value(QStringLiteral("send_upload_current")).toDouble(0));
     e.uploadTotalBytes = static_cast<qint64>(
@@ -510,6 +639,15 @@ QList<TimelineEvent> eventsFromItemArray(const QJsonArray &items,
     for (const auto &value : items)
         out.append(eventFromItemJson(value.toObject(), roomId));
 
+    QSet<QString> seenRemote;
+    out.removeIf([&seenRemote](const TimelineEvent &e) {
+        if (e.isLocalEcho || e.eventId.isEmpty() || e.isVirtual())
+            return false;
+        if (seenRemote.contains(e.eventId))
+            return true;
+        seenRemote.insert(e.eventId);
+        return false;
+    });
     QSet<QString> remoteIds;
     for (const auto &e : std::as_const(out)) {
         if (!e.isLocalEcho && !e.eventId.isEmpty())
@@ -524,10 +662,114 @@ QList<TimelineEvent> eventsFromItemArray(const QJsonArray &items,
     return out;
 }
 
+namespace {
+
+SyncAppendResult insertSyncEvent(QList<TimelineEvent> &mirror,
+                                 const TimelineEvent &event, int *index)
+{
+    const int pos = insertionRowBeforeTrailingVirtuals(mirror);
+    *index = pos;
+    if (pos == mirror.size()) {
+        mirror.append(event);
+        return SyncAppendResult::Appended;
+    }
+    mirror.insert(pos, event);
+    return SyncAppendResult::Inserted;
+}
+
+} // namespace
+
+SyncAppendResult appendSyncEvent(QList<TimelineEvent> &mirror,
+                                 const TimelineEvent &event, int *index)
+{
+    int fallback = -1;
+    if (!index)
+        index = &fallback;
+    if (!event.eventId.isEmpty()) {
+        const int remoteAt = rowOfRemoteEvent(mirror, event.eventId);
+        if (remoteAt >= 0) {
+            *index = remoteAt;
+            return SyncAppendResult::Duplicate;
+        }
+    }
+    if (replaceEchoForSyncEvent(mirror, event, index))
+        return SyncAppendResult::ReplacedEcho;
+    return insertSyncEvent(mirror, event, index);
+}
+
+SyncAppendResult appendSyncEventAtTail(QList<TimelineEvent> &mirror,
+                                       const TimelineEvent &event, int *index)
+{
+    int fallback = -1;
+    if (!index)
+        index = &fallback;
+    if (!event.eventId.isEmpty()) {
+        const int remoteAt = rowOfRemoteEvent(mirror, event.eventId);
+        if (remoteAt >= 0) {
+            *index = remoteAt;
+            return SyncAppendResult::Duplicate;
+        }
+    }
+    if (replaceEchoForSyncEvent(mirror, event, index))
+        return SyncAppendResult::ReplacedEcho;
+    for (const auto &row : std::as_const(mirror)) {
+        if (!row.isLocalEcho && !row.isVirtual() && row.timestamp.isValid()
+            && event.timestamp.isValid() && event.timestamp < row.timestamp) {
+            *index = -1;
+            return SyncAppendResult::SkippedOld;
+        }
+    }
+    return insertSyncEvent(mirror, event, index);
+}
+
 bool shouldEmitEventEdited(const DiffOutcome &outcome)
 {
     return outcome.kind == DiffOutcome::Changed && outcome.sourceEdit
         && !outcome.becameRedacted && !outcome.becameDecrypted;
+}
+
+namespace {
+QString pollKey(const TimelineEvent &event)
+{
+    return !event.eventId.isEmpty() ? event.eventId : event.itemId;
+}
+}
+
+QHash<QString, PollFlags> pollFlagsOf(const QList<TimelineEvent> &events)
+{
+    QHash<QString, PollFlags> flags;
+    for (const TimelineEvent &event : events) {
+        if (event.type != TimelineEvent::Poll)
+            continue;
+        const QString key = pollKey(event);
+        if (!key.isEmpty())
+            flags.insert(key, PollFlags{ event.pollEnded, event.redacted });
+    }
+    return flags;
+}
+
+bool pollDiffChangesRoomPolls(const QHash<QString, PollFlags> &before,
+                              const QList<TimelineEvent> &items)
+{
+    for (const TimelineEvent &item : items) {
+        const QString key = pollKey(item);
+        const auto it = before.constFind(key);
+        // A redacted poll serializes as a Notice, not a Poll row.
+        if (it != before.cend() && item.redacted && !it->redacted)
+            return true;
+        if (item.pollRelation
+            && (item.stateTarget == QLatin1String("m.poll.end")
+                || item.stateTarget
+                       == QLatin1String("org.matrix.msc3381.poll.end")))
+            return true;
+        if (item.type != TimelineEvent::Poll)
+            continue;
+        if (it == before.cend() || key.isEmpty())
+            return true;
+        if (item.pollEnded && !it->ended)
+            return true;
+    }
+    return false;
 }
 
 DiffOutcome applyTimelineDiff(QList<TimelineEvent> &mirror,
@@ -544,7 +786,14 @@ DiffOutcome applyTimelineDiff(QList<TimelineEvent> &mirror,
 
     if (op == QLatin1String("append")) {
         const QJsonArray items = diff.value(QStringLiteral("items")).toArray();
-        out.items = eventsFromItemArray(items, roomId);
+        const QList<TimelineEvent> incoming = eventsFromItemArray(items, roomId);
+        for (const auto &item : std::as_const(incoming)) {
+            int at = -1;
+            if (foldIntoMirror(mirror, item, &at))
+                out.foldedChanges.append({ at, mirror.at(at) });
+            else
+                out.items.append(item);
+        }
         mirror.append(out.items);
         out.kind = DiffOutcome::Appended;
         return out;
@@ -552,7 +801,15 @@ DiffOutcome applyTimelineDiff(QList<TimelineEvent> &mirror,
     if (op == QLatin1String("push_back")) {
         if (!diff.contains(QStringLiteral("item")))
             return out;
-        out.items.append(singleItem());
+        TimelineEvent item = singleItem();
+        int changed = -1;
+        if (foldIntoMirror(mirror, item, &changed)) {
+            out.kind = DiffOutcome::Changed;
+            out.index = changed;
+            out.items.append(mirror.at(changed));
+            return out;
+        }
+        out.items.append(item);
         mirror.append(out.items.first());
         out.kind = DiffOutcome::Appended;
         return out;
@@ -560,7 +817,15 @@ DiffOutcome applyTimelineDiff(QList<TimelineEvent> &mirror,
     if (op == QLatin1String("push_front")) {
         if (!diff.contains(QStringLiteral("item")))
             return out;
-        out.items.append(singleItem());
+        TimelineEvent item = singleItem();
+        int changed = -1;
+        if (foldIntoMirror(mirror, item, &changed)) {
+            out.kind = DiffOutcome::Changed;
+            out.index = changed;
+            out.items.append(mirror.at(changed));
+            return out;
+        }
+        out.items.append(item);
         mirror.prepend(out.items.first());
         out.kind = DiffOutcome::Prepended;
         return out;
@@ -570,6 +835,27 @@ DiffOutcome applyTimelineDiff(QList<TimelineEvent> &mirror,
         if (index < 0 || index > mirror.size()
             || !diff.contains(QStringLiteral("item")))
             return out;
+        {
+            TimelineEvent item = singleItem();
+            int existing = rowOfRemoteEvent(mirror, item.eventId);
+            if (existing < 0)
+                existing = rowOfAnyEvent(mirror, item.eventId);
+            if (existing >= 0) {
+                TimelineEvent settled = item.isLocalEcho ? mirror.at(existing) : item;
+                if (existing == index) {
+                    mirror[existing] = settled;
+                    out.kind = DiffOutcome::Changed;
+                    out.index = existing;
+                    out.items.append(settled);
+                    return out;
+                }
+                mirror.removeAt(existing);
+                mirror.insert(qMin(index, mirror.size()), settled);
+                out.kind = DiffOutcome::Reset;
+                out.items = mirror;
+                return out;
+            }
+        }
         out.items.append(singleItem());
         mirror.insert(index, out.items.first());
         out.kind = DiffOutcome::Inserted;
@@ -609,6 +895,21 @@ DiffOutcome applyTimelineDiff(QList<TimelineEvent> &mirror,
                     || previous.formattedBody != next.formattedBody
                     || previous.mediaKey != next.mediaKey
                     || previous.type != next.type);
+        }
+        if (!out.items.first().eventId.isEmpty() && !out.items.first().isLocalEcho) {
+            int existing = rowOfRemoteEvent(mirror, out.items.first().eventId);
+            if (existing < 0)
+                existing = rowOfAnyEvent(mirror, out.items.first().eventId);
+            if (existing >= 0 && existing != index) {
+                const TimelineEvent next = out.items.first();
+                mirror[existing] = next;
+                mirror.removeAt(index);
+                out.kind = DiffOutcome::Removed;
+                out.index = index;
+                out.foldedChanges.append(
+                    { existing > index ? existing - 1 : existing, next });
+                return out;
+            }
         }
         mirror[index] = out.items.first();
         out.kind = DiffOutcome::Changed;

@@ -108,7 +108,10 @@ inline bool countsAsUnread(const RoomInfo &r, int mode)
 
 inline bool listsAsUnread(const RoomInfo &r, int mode)
 {
-    return countsAsUnread(r, mode) || (baseMode(mode) == kModeMute && rawUnread(r));
+    return countsAsUnread(r, mode)
+           || (baseMode(mode) == kModeMute && r.markedUnread
+               && r.unreadCount <= 0 && !r.hasUnreadMessages
+               && r.highlightCount <= 0);
 }
 
 struct Summary {

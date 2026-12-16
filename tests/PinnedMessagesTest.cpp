@@ -272,6 +272,66 @@ private Q_SLOTS:
         QCOMPARE(client.fetchCalls, fetchesBefore + 1);
     }
 
+    void successfulReloadClearsTheError()
+    {
+        FakeClient client;
+        PinnedMessagesController ctl;
+        ctl.setClient(&client);
+        seed(ctl, client);
+
+        ctl.unpin(kEventA);
+        Q_EMIT client.pinChangeFinished(client.lastWriteOp, kRoom, kEventA,
+                                         false, false, false,
+                                         QStringLiteral("network"));
+        QVERIFY(!ctl.error().isEmpty());
+        QVERIFY(ctl.isPinned(kEventA));
+
+        Q_EMIT client.pinnedReceived(
+            client.lastFetchOp, kRoom,
+            snapshot(true, {}, {}, 0, false, false));
+        QVERIFY(!ctl.error().isEmpty());
+        QCOMPARE(ctl.entries().size(), 1);
+        QVERIFY(ctl.isPinned(kEventA));
+
+        ctl.refresh();
+        Q_EMIT client.pinnedReceived(
+            client.lastFetchOp, kRoom,
+            snapshot(true, { kEventA }, { entry(kEventA) }));
+        QCOMPARE(ctl.error(), QString());
+        QCOMPARE(ctl.entries().size(), 1);
+        QVERIFY(ctl.isPinned(kEventA));
+        QVERIFY(!ctl.loading());
+    }
+
+    void reconnectReloadClearsTheError()
+    {
+        FakeClient client;
+        PinnedMessagesController ctl;
+        ctl.setClient(&client);
+        seed(ctl, client);
+
+        ctl.unpin(kEventA);
+        Q_EMIT client.pinChangeFinished(client.lastWriteOp, kRoom, kEventA,
+                                         false, false, false,
+                                         QStringLiteral("network"));
+        Q_EMIT client.pinnedReceived(
+            client.lastFetchOp, kRoom,
+            snapshot(true, {}, {}, 0, false, false));
+        QVERIFY(!ctl.error().isEmpty());
+        QVERIFY(!ctl.loading());
+
+        const int fetchesBefore = client.fetchCalls;
+        Q_EMIT client.connectionStateChanged(MatrixClient::Syncing);
+        QCOMPARE(client.fetchCalls, fetchesBefore + 1);
+        QVERIFY(client.fetchAllowRemote.last());
+
+        Q_EMIT client.pinnedReceived(
+            client.lastFetchOp, kRoom,
+            snapshot(true, { kEventA }, { entry(kEventA) }));
+        QCOMPARE(ctl.error(), QString());
+        QVERIFY(ctl.isPinned(kEventA));
+    }
+
     void synchronousRefusalIsReportedNotSwallowed()
     {
         FakeClient client;

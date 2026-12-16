@@ -1,5 +1,7 @@
 include_guard(GLOBAL)
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/LightningAiMode.cmake")
+
 option(LIGHTNING_ENABLE_LOCAL_AI
     "Build the experimental local AI runtime protocol and job manager" ON)
 
@@ -58,6 +60,7 @@ endfunction()
 set(LIGHTNING_AI_LLAMA "AUTO" CACHE STRING
     "Build the llama.cpp summarization runtime (AUTO, ON, OFF)")
 set_property(CACHE LIGHTNING_AI_LLAMA PROPERTY STRINGS AUTO ON OFF)
+lightning_ai_normalise_mode(LIGHTNING_AI_LLAMA)
 
 if(NOT LIGHTNING_AI_LLAMA STREQUAL "OFF")
     if(NOT PkgConfig_FOUND)
@@ -104,6 +107,7 @@ endif()
 set(LIGHTNING_AI_WHISPER AUTO CACHE STRING
     "Build the whisper.cpp transcription runtime (AUTO, ON, OFF)")
 set_property(CACHE LIGHTNING_AI_WHISPER PROPERTY STRINGS AUTO ON OFF)
+lightning_ai_normalise_mode(LIGHTNING_AI_WHISPER)
 set(_lightning_whisper_version "1.9.2")
 if(NOT LIGHTNING_AI_WHISPER STREQUAL "OFF")
     set(_whisper_lib "")
@@ -180,11 +184,8 @@ endif()
 set(LIGHTNING_AI_BERGAMOT "AUTO" CACHE STRING
     "Build the Bergamot translation runtime: AUTO, ON or OFF")
 set_property(CACHE LIGHTNING_AI_BERGAMOT PROPERTY STRINGS AUTO ON OFF)
-string(TOUPPER "${LIGHTNING_AI_BERGAMOT}" _lightning_ai_bergamot_mode)
-if(NOT _lightning_ai_bergamot_mode MATCHES "^(AUTO|ON|OFF)$")
-    message(FATAL_ERROR
-        "LIGHTNING_AI_BERGAMOT must be AUTO, ON or OFF (got '${LIGHTNING_AI_BERGAMOT}')")
-endif()
+lightning_ai_normalise_mode(LIGHTNING_AI_BERGAMOT)
+set(_lightning_ai_bergamot_mode "${LIGHTNING_AI_BERGAMOT}")
 set(LIGHTNING_AI_BERGAMOT_AVAILABLE OFF)
 
 if(NOT _lightning_ai_bergamot_mode STREQUAL "OFF"
@@ -234,11 +235,8 @@ endif()
 set(LIGHTNING_AI_TESSERACT "AUTO" CACHE STRING
     "Build the Tesseract OCR runtime: AUTO (when found), ON (required) or OFF")
 set_property(CACHE LIGHTNING_AI_TESSERACT PROPERTY STRINGS AUTO ON OFF)
-string(TOUPPER "${LIGHTNING_AI_TESSERACT}" _lightning_ai_tesseract_mode)
-if(NOT _lightning_ai_tesseract_mode MATCHES "^(AUTO|ON|OFF)$")
-    message(FATAL_ERROR
-        "LIGHTNING_AI_TESSERACT must be AUTO, ON or OFF (got '${LIGHTNING_AI_TESSERACT}')")
-endif()
+lightning_ai_normalise_mode(LIGHTNING_AI_TESSERACT)
+set(_lightning_ai_tesseract_mode "${LIGHTNING_AI_TESSERACT}")
 
 if(NOT _lightning_ai_tesseract_mode STREQUAL "OFF")
     if(NOT PkgConfig_FOUND)

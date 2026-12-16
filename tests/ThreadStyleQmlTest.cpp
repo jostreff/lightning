@@ -8,6 +8,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFont>
 #include <QScopeGuard>
@@ -979,6 +980,351 @@ ApplicationWindow {
         QTRY_VERIFY2(qAbs(panel->height() - bottom()) <= 2,
                      qPrintable(QStringLiteral("list ends at %1 of a %2 px panel")
                                     .arg(bottom()).arg(panel->height())));
+    }
+
+    void aResortedThreadListKeepsTheScrolledThreadAtTheTop()
+    {
+        openDevRoom();
+        const QString room = QString::fromLatin1(kDevRoom);
+        const QDateTime base = QDateTime::currentDateTimeUtc().addSecs(-40000);
+        QList<TimelineEvent> events;
+        for (int i = 0; i < 40; ++i) {
+            TimelineEvent root;
+            root.eventId = QStringLiteral("$forum%1").arg(i, 2, 10, QLatin1Char('0'));
+            root.itemId = QStringLiteral("uid-forum%1").arg(i);
+            root.roomId = room;
+            root.sender = QStringLiteral("@alice:mock.local");
+            root.senderDisplayName = QStringLiteral("Alice");
+            root.body = QStringLiteral("Forum thread %1").arg(i);
+            root.timestamp = base.addSecs(i * 100);
+            root.isThreadRoot = true;
+            root.threadReplyCount = 1;
+            events.append(root);
+            TimelineEvent reply;
+            reply.eventId = QStringLiteral("$forumReply%1").arg(i, 2, 10, QLatin1Char('0'));
+            reply.itemId = QStringLiteral("uid-forum-reply%1").arg(i);
+            reply.roomId = room;
+            reply.sender = QStringLiteral("@alice:mock.local");
+            reply.senderDisplayName = QStringLiteral("Alice");
+            reply.body = QStringLiteral("forum reply %1").arg(i);
+            reply.timestamp = base.addSecs(i * 100 + 10);
+            reply.threadRootId = root.eventId;
+            events.append(reply);
+        }
+        mock()->resetTimelineForTest(room, events, 0);
+        m_controller->thread()->openList(room);
+        QTRY_VERIFY(m_controller->thread()->listOpen());
+        auto *list = item("threadListView");
+        QVERIFY(list);
+        QTRY_VERIFY(list->isVisible());
+        QTRY_COMPARE(list->property("count").toInt(), 40);
+        QTRY_VERIFY(m_controller->thread()->threadList().size() == 40);
+        QTRY_VERIFY(list->property("contentHeight").toReal() > list->height());
+
+        const QString anchor = m_controller->thread()->threadList().at(15)
+                                   .toMap().value(QStringLiteral("rootEventId")).toString();
+        QVERIFY(!anchor.isEmpty());
+        const qreal offset = 7;
+        QQuickItem *firstItem = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            QMetaObject::invokeMethod(list, "itemAtIndex",
+                                      Q_RETURN_ARG(QQuickItem *, firstItem),
+                                      Q_ARG(int, 0));
+            return firstItem != nullptr;
+        })(), 4000);
+        QVERIFY(firstItem->height() > 0);
+        QVERIFY(list->setProperty(
+            "contentY", list->property("originY").toReal()
+                            + 15 * (firstItem->height() + 1) + offset));
+        QQuickItem *anchorItem = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            QMetaObject::invokeMethod(list, "itemAtIndex",
+                                      Q_RETURN_ARG(QQuickItem *, anchorItem),
+                                      Q_ARG(int, 15));
+            return anchorItem != nullptr;
+        })(), 4000);
+        QVERIFY(list->setProperty("contentY", anchorItem->y() + offset));
+        QTest::qWait(50);
+
+        const auto topRoot = [list] {
+            int row = -1;
+            if (!QMetaObject::invokeMethod(
+                    list, "indexAt", Q_RETURN_ARG(int, row),
+                    Q_ARG(qreal, list->width() / 2),
+                    Q_ARG(qreal, list->property("contentY").toReal() + 1)))
+                return QString();
+            const QVariantList model = list->property("model").toList();
+            if (row < 0 || row >= model.size())
+                return QString();
+            return model.at(row).toMap().value(QStringLiteral("rootEventId")).toString();
+        };
+        QTRY_COMPARE(topRoot(), anchor);
+
+        QVariantList updated = m_controller->thread()->threadList();
+        QVariantMap bumped = updated.at(30).toMap();
+        const QString bumpedId = bumped.value(QStringLiteral("rootEventId")).toString();
+        bumped.insert(QStringLiteral("latestTimestamp"), base.addSecs(100000));
+        bumped.insert(QStringLiteral("replyCount"),
+                      bumped.value(QStringLiteral("replyCount")).toInt() + 1);
+        bumped.insert(QStringLiteral("latestPreview"), QStringLiteral("fresh activity"));
+        updated[30] = bumped;
+        Q_EMIT mock()->threadListUpdated(room, updated, true, false);
+        QTRY_COMPARE(m_controller->thread()->threadList().first().toMap()
+                         .value(QStringLiteral("rootEventId")).toString(), bumpedId);
+        QTRY_VERIFY_WITH_TIMEOUT(topRoot() == anchor, 4000);
+
+        int anchorRow = -1;
+        const QVariantList model = list->property("model").toList();
+        for (int i = 0; i < model.size(); ++i)
+            if (model.at(i).toMap().value(QStringLiteral("rootEventId")).toString() == anchor)
+                anchorRow = i;
+        QVERIFY(anchorRow > 15);
+        const auto keptOffsetNow = [&] {
+            QQuickItem *keptItem = nullptr;
+            if (!QMetaObject::invokeMethod(list, "itemAtIndex",
+                                           Q_RETURN_ARG(QQuickItem *, keptItem),
+                                           Q_ARG(int, anchorRow))
+                || !keptItem)
+                return -999.0;
+            return list->property("contentY").toReal() - keptItem->y();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(keptOffsetNow() - offset) <= 2.0, 4000);
+    }
+
+    void aSecondResortWhileRestoringKeepsTheScrolledThreadAtTheTop()
+    {
+        openDevRoom();
+        const QString room = QString::fromLatin1(kDevRoom);
+        const QDateTime base = QDateTime::currentDateTimeUtc().addSecs(-40000);
+        QList<TimelineEvent> events;
+        for (int i = 0; i < 40; ++i) {
+            TimelineEvent root;
+            root.eventId = QStringLiteral("$forum%1").arg(i, 2, 10, QLatin1Char('0'));
+            root.itemId = QStringLiteral("uid-forum%1").arg(i);
+            root.roomId = room;
+            root.sender = QStringLiteral("@alice:mock.local");
+            root.senderDisplayName = QStringLiteral("Alice");
+            root.body = QStringLiteral("Forum thread %1").arg(i);
+            root.timestamp = base.addSecs(i * 100);
+            root.isThreadRoot = true;
+            root.threadReplyCount = 1;
+            events.append(root);
+            TimelineEvent reply;
+            reply.eventId = QStringLiteral("$forumReply%1").arg(i, 2, 10, QLatin1Char('0'));
+            reply.itemId = QStringLiteral("uid-forum-reply%1").arg(i);
+            reply.roomId = room;
+            reply.sender = QStringLiteral("@alice:mock.local");
+            reply.senderDisplayName = QStringLiteral("Alice");
+            reply.body = QStringLiteral("forum reply %1").arg(i);
+            reply.timestamp = base.addSecs(i * 100 + 10);
+            reply.threadRootId = root.eventId;
+            events.append(reply);
+        }
+        mock()->resetTimelineForTest(room, events, 0);
+        m_controller->thread()->openList(room);
+        QTRY_VERIFY(m_controller->thread()->listOpen());
+        auto *list = item("threadListView");
+        QVERIFY(list);
+        QTRY_VERIFY(list->isVisible());
+        QTRY_COMPARE(list->property("count").toInt(), 40);
+        QTRY_VERIFY(m_controller->thread()->threadList().size() == 40);
+        QTRY_VERIFY(list->property("contentHeight").toReal() > list->height());
+
+        const QString anchor = m_controller->thread()->threadList().at(15)
+                                   .toMap().value(QStringLiteral("rootEventId")).toString();
+        QVERIFY(!anchor.isEmpty());
+        const qreal offset = 7;
+        QQuickItem *firstItem = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            QMetaObject::invokeMethod(list, "itemAtIndex",
+                                      Q_RETURN_ARG(QQuickItem *, firstItem),
+                                      Q_ARG(int, 0));
+            return firstItem != nullptr;
+        })(), 4000);
+        QVERIFY(firstItem->height() > 0);
+        QVERIFY(list->setProperty(
+            "contentY", list->property("originY").toReal()
+                            + 15 * (firstItem->height() + 1) + offset));
+        QQuickItem *anchorItem = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            QMetaObject::invokeMethod(list, "itemAtIndex",
+                                      Q_RETURN_ARG(QQuickItem *, anchorItem),
+                                      Q_ARG(int, 15));
+            return anchorItem != nullptr;
+        })(), 4000);
+        QVERIFY(list->setProperty("contentY", anchorItem->y() + offset));
+        QTest::qWait(50);
+
+        const auto topRoot = [list] {
+            int row = -1;
+            if (!QMetaObject::invokeMethod(
+                    list, "indexAt", Q_RETURN_ARG(int, row),
+                    Q_ARG(qreal, list->width() / 2),
+                    Q_ARG(qreal, list->property("contentY").toReal() + 1)))
+                return QString();
+            const QVariantList model = list->property("model").toList();
+            if (row < 0 || row >= model.size())
+                return QString();
+            return model.at(row).toMap().value(QStringLiteral("rootEventId")).toString();
+        };
+        const auto keptOffsetNow = [&] {
+            const QVariantList model = list->property("model").toList();
+            int row = -1;
+            for (int i = 0; i < model.size(); ++i)
+                if (model.at(i).toMap().value(QStringLiteral("rootEventId")).toString()
+                        == anchor)
+                    row = i;
+            QQuickItem *keptItem = nullptr;
+            if (row < 0
+                || !QMetaObject::invokeMethod(list, "itemAtIndex",
+                                              Q_RETURN_ARG(QQuickItem *, keptItem),
+                                              Q_ARG(int, row))
+                || !keptItem)
+                return -999.0;
+            return list->property("contentY").toReal() - keptItem->y();
+        };
+        QTRY_COMPARE(topRoot(), anchor);
+
+        const auto bump = [&](int at, int latestSecs) {
+            QVariantList updated = m_controller->thread()->threadList();
+            QVariantMap bumped = updated.at(at).toMap();
+            const QString bumpedId =
+                bumped.value(QStringLiteral("rootEventId")).toString();
+            bumped.insert(QStringLiteral("latestTimestamp"), base.addSecs(latestSecs));
+            bumped.insert(QStringLiteral("replyCount"),
+                          bumped.value(QStringLiteral("replyCount")).toInt() + 1);
+            bumped.insert(QStringLiteral("latestPreview"), QStringLiteral("fresh activity"));
+            updated[at] = bumped;
+            Q_EMIT mock()->threadListUpdated(room, updated, true, false);
+            QTRY_COMPARE(m_controller->thread()->threadList().first().toMap()
+                             .value(QStringLiteral("rootEventId")).toString(), bumpedId);
+        };
+        bump(30, 100000);
+        QTRY_VERIFY_WITH_TIMEOUT(topRoot() == anchor, 4000);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(keptOffsetNow() - offset) <= 2.0, 4000);
+
+        bump(25, 200000);
+        QTRY_VERIFY_WITH_TIMEOUT(topRoot() == anchor, 4000);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(keptOffsetNow() - offset) <= 2.0, 4000);
+    }
+
+    void closingAndReopeningTheListLosesThePendingAnchorRestore()
+    {
+        openDevRoom();
+        const QString room = QString::fromLatin1(kDevRoom);
+        const QDateTime base = QDateTime::currentDateTimeUtc().addSecs(-40000);
+        QList<TimelineEvent> events;
+        for (int i = 0; i < 40; ++i) {
+            TimelineEvent root;
+            root.eventId = QStringLiteral("$forum%1").arg(i, 2, 10, QLatin1Char('0'));
+            root.itemId = QStringLiteral("uid-forum%1").arg(i);
+            root.roomId = room;
+            root.sender = QStringLiteral("@alice:mock.local");
+            root.senderDisplayName = QStringLiteral("Alice");
+            root.body = QStringLiteral("Forum thread %1").arg(i);
+            root.timestamp = base.addSecs(i * 100);
+            root.isThreadRoot = true;
+            root.threadReplyCount = 1;
+            events.append(root);
+            TimelineEvent reply;
+            reply.eventId = QStringLiteral("$forumReply%1").arg(i, 2, 10, QLatin1Char('0'));
+            reply.itemId = QStringLiteral("uid-forum-reply%1").arg(i);
+            reply.roomId = room;
+            reply.sender = QStringLiteral("@alice:mock.local");
+            reply.senderDisplayName = QStringLiteral("Alice");
+            reply.body = QStringLiteral("forum reply %1").arg(i);
+            reply.timestamp = base.addSecs(i * 100 + 10);
+            reply.threadRootId = root.eventId;
+            events.append(reply);
+        }
+        mock()->resetTimelineForTest(room, events, 0);
+        m_controller->thread()->openList(room);
+        QTRY_VERIFY(m_controller->thread()->listOpen());
+        auto *list = item("threadListView");
+        QVERIFY(list);
+        QTRY_VERIFY(list->isVisible());
+        QTRY_COMPARE(list->property("count").toInt(), 40);
+        QTRY_VERIFY(m_controller->thread()->threadList().size() == 40);
+        QTRY_VERIFY(list->property("contentHeight").toReal() > list->height());
+
+        const QString anchor = m_controller->thread()->threadList().at(15)
+                                   .toMap().value(QStringLiteral("rootEventId")).toString();
+        QVERIFY(!anchor.isEmpty());
+        const qreal offset = 7;
+        QQuickItem *firstItem = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            QMetaObject::invokeMethod(list, "itemAtIndex",
+                                      Q_RETURN_ARG(QQuickItem *, firstItem),
+                                      Q_ARG(int, 0));
+            return firstItem != nullptr;
+        })(), 4000);
+        QVERIFY(firstItem->height() > 0);
+        QVERIFY(list->setProperty(
+            "contentY", list->property("originY").toReal()
+                            + 15 * (firstItem->height() + 1) + offset));
+        QQuickItem *anchorItem = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+            QMetaObject::invokeMethod(list, "itemAtIndex",
+                                      Q_RETURN_ARG(QQuickItem *, anchorItem),
+                                      Q_ARG(int, 15));
+            return anchorItem != nullptr;
+        })(), 4000);
+        QVERIFY(list->setProperty("contentY", anchorItem->y() + offset));
+        QTest::qWait(50);
+
+        const auto topRoot = [list] {
+            int row = -1;
+            if (!QMetaObject::invokeMethod(
+                    list, "indexAt", Q_RETURN_ARG(int, row),
+                    Q_ARG(qreal, list->width() / 2),
+                    Q_ARG(qreal, list->property("contentY").toReal() + 1)))
+                return QString();
+            const QVariantList model = list->property("model").toList();
+            if (row < 0 || row >= model.size())
+                return QString();
+            return model.at(row).toMap().value(QStringLiteral("rootEventId")).toString();
+        };
+        QTRY_COMPARE(topRoot(), anchor);
+
+        QVariantList updated = m_controller->thread()->threadList();
+        QVariantMap bumped = updated.at(30).toMap();
+        bumped.insert(QStringLiteral("latestTimestamp"), base.addSecs(100000));
+        bumped.insert(QStringLiteral("latestPreview"), QStringLiteral("fresh activity"));
+        updated[30] = bumped;
+        Q_EMIT mock()->threadListUpdated(room, updated, true, false);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs([&] {
+                                      const QVariantList model =
+                                          list->property("model").toList();
+                                      int row = -1;
+                                      for (int i = 0; i < model.size(); ++i)
+                                          if (model.at(i).toMap().value(
+                                                  QStringLiteral("rootEventId")).toString()
+                                                  == anchor)
+                                              row = i;
+                                      QQuickItem *keptItem = nullptr;
+                                      if (row < 0
+                                          || !QMetaObject::invokeMethod(
+                                                  list, "itemAtIndex",
+                                                  Q_RETURN_ARG(QQuickItem *, keptItem),
+                                                  Q_ARG(int, row))
+                                          || !keptItem)
+                                          return -999.0;
+                                      return list->property("contentY").toReal()
+                                          - keptItem->y();
+                                  }() - offset) <= 2.0,
+                                 4000);
+
+        m_controller->thread()->closeList();
+        QTRY_VERIFY(!m_controller->thread()->listOpen());
+        m_controller->thread()->openList(room);
+        QTRY_VERIFY(m_controller->thread()->listOpen());
+        QTRY_COMPARE(list->property("count").toInt(), 40);
+        QTest::qWait(400);
+        QVERIFY2(list->property("contentY").toReal() <= 2,
+                 qPrintable(QStringLiteral("reopened list left scrolled at %1")
+                                .arg(list->property("contentY").toReal())));
+        QVERIFY2(topRoot() != anchor,
+                 "the reopened list must not be scrolled to the old anchor row");
     }
 
     void panelStyleCanOpenThreadsInTheMainView()
@@ -2002,6 +2348,252 @@ ApplicationWindow {
         QTRY_VERIFY(list->hasActiveFocus());
         QTest::keyClick(m_window, Qt::Key_L, Qt::ControlModifier);
         QTRY_VERIFY(editor->hasActiveFocus());
+    }
+
+    // Latency sweep (perf-threads): every thread-surface interaction against
+    // a room with ~5400 loaded rows. PERF: lines carry sync and settle times;
+    // the fallback-id harvest is asserted structurally (bounded neighbours,
+    // not the whole timeline).
+    void threadSurfacePerfMeasurements()
+    {
+        const QString room = QStringLiteral("!dev:lightning.example");
+        setThreadStyle(0);
+        openDevRoom();
+        const QDateTime base = QDateTime::currentDateTimeUtc().addSecs(-200000);
+        QList<TimelineEvent> events;
+        const auto plain = [&base](const QString &id, qint64 secs) {
+            TimelineEvent e;
+            e.eventId = id;
+            e.itemId = QStringLiteral("uid-%1").arg(id);
+            e.roomId = QStringLiteral("!dev:lightning.example");
+            e.sender = QStringLiteral("@alice:mock.local");
+            e.senderDisplayName = QStringLiteral("Alice");
+            e.body = QStringLiteral("row %1 with ordinary text").arg(id);
+            e.timestamp = base.addSecs(secs);
+            return e;
+        };
+        for (int i = 0; i < 2500; ++i)
+            events.append(plain(QStringLiteral("$p%1").arg(i), i));
+        TimelineEvent rootA = plain(QStringLiteral("$bigA"), 2500);
+        rootA.isThreadRoot = true;
+        rootA.threadReplyCount = 200;
+        rootA.threadLatestPreview = QStringLiteral("thread A latest");
+        events.append(rootA);
+        for (int r = 0; r < 200; ++r) {
+            TimelineEvent reply = plain(QStringLiteral("$a%1").arg(r), 2501 + r);
+            reply.threadRootId = QStringLiteral("$bigA");
+            reply.body = QStringLiteral("thread A reply %1").arg(r);
+            events.append(reply);
+        }
+        for (int i = 0; i < 2300; ++i)
+            events.append(plain(QStringLiteral("$q%1").arg(i), 3000 + i));
+        TimelineEvent rootB = plain(QStringLiteral("$bigB"), 5400);
+        rootB.isThreadRoot = true;
+        rootB.threadReplyCount = 80;
+        rootB.threadLatestPreview = QStringLiteral("thread B latest");
+        events.append(rootB);
+        for (int r = 0; r < 80; ++r) {
+            TimelineEvent reply = plain(QStringLiteral("$b%1").arg(r), 5401 + r);
+            reply.threadRootId = QStringLiteral("$bigB");
+            reply.body = QStringLiteral("thread B reply %1").arg(r);
+            events.append(reply);
+        }
+        for (int i = 0; i < 200; ++i)
+            events.append(plain(QStringLiteral("$t%1").arg(i), 5500 + i));
+        mock()->resetTimelineForTest(room, events, 0);
+        QTRY_VERIFY(timeline()->realEventCount() > 5000);
+        auto *view = item("timelineListView");
+        QVERIFY(view);
+        QTRY_VERIFY(view->property("presentationReady").toBool());
+        QTest::qWait(100);
+
+        const auto settle = [](QElapsedTimer &timer) {
+            return static_cast<long long>(timer.elapsed());
+        };
+
+        // Open from the root's summary card, as a click does.
+        {
+            QVariant row;
+            QVERIFY(QMetaObject::invokeMethod(
+                view, "viewRowForStableId", Q_RETURN_ARG(QVariant, row),
+                Q_ARG(QVariant, QVariant(QStringLiteral("$bigA")))));
+            QVERIFY(QMetaObject::invokeMethod(view, "ensureMessageVisible",
+                                              Q_ARG(QVariant, row)));
+            QQuickItem *card = nullptr;
+            QTRY_VERIFY_WITH_TIMEOUT(([&] {
+                if (QQuickItem *rowItem = rowFor(QStringLiteral("$bigA"))) {
+                    const auto cards = itemsNamed(
+                        QStringLiteral("threadSummaryCard"), rowItem);
+                    if (!cards.isEmpty() && cards.first()->isVisible()
+                        && cards.first()->isEnabled()) {
+                        card = cards.first();
+                        const QPointF centre = card->mapToScene(QPointF(
+                            card->width() / 2, card->height() / 2));
+                        return view->contains(view->mapFromScene(centre));
+                    }
+                }
+                return false;
+            })(), 8000);
+            QElapsedTimer timer;
+            timer.start();
+            click(card);
+            const long long syncMs = settle(timer);
+            QTRY_VERIFY(m_controller->thread()->active());
+            QTRY_COMPARE(m_controller->thread()->rootEventId(),
+                         QStringLiteral("$bigA"));
+            QTRY_VERIFY(m_controller->thread()->model()->rowCount() > 150);
+            qInfo("PERF openFromSummaryCard syncMs=%lld settleMs=%lld",
+                  syncMs, settle(timer));
+        }
+
+        // Switch threads while one is open.
+        {
+            QElapsedTimer timer;
+            timer.start();
+            m_controller->thread()->openThread(room,
+                                               QStringLiteral("$bigB"));
+            const long long syncMs = settle(timer);
+            QTRY_COMPARE(m_controller->thread()->rootEventId(),
+                         QStringLiteral("$bigB"));
+            QTRY_COMPARE(m_controller->thread()->state(),
+                         ThreadController::Ready);
+            qInfo("PERF switchThread syncMs=%lld settleMs=%lld", syncMs,
+                  settle(timer));
+        }
+
+        // Close the side panel with a draft in the composer.
+        {
+            QVERIFY(m_controller->thread()->setProperty(
+                "text", QStringLiteral("a draft that close must keep")));
+            QElapsedTimer timer;
+            timer.start();
+            QMetaObject::invokeMethod(m_controller->thread(), "close");
+            const long long syncMs = settle(timer);
+            QTRY_COMPARE(m_controller->thread()->state(),
+                         ThreadController::Closed);
+            QTRY_VERIFY(!item("threadPanel")->isVisible());
+            qInfo("PERF closeSideWithDraft syncMs=%lld settleMs=%lld",
+                  syncMs, settle(timer));
+        }
+
+        // Main-view open from a scrolled-back position: the return snapshot
+        // harvest must stay bounded to the nearest neighbours.
+        {
+            QVERIFY(m_controller->settings()->setProperty(
+                "threadPlacement", 1));
+            QVariant row;
+            QVERIFY(QMetaObject::invokeMethod(
+                view, "viewRowForStableId", Q_RETURN_ARG(QVariant, row),
+                Q_ARG(QVariant, QVariant(QStringLiteral("$p2400")))));
+            QVERIFY(QMetaObject::invokeMethod(view, "noteReaderTookControl"));
+            QVERIFY(view->setProperty("stickToBottom", false));
+            QVERIFY(QMetaObject::invokeMethod(
+                view, "positionViewAtViewRow", Q_ARG(QVariant, row),
+                Q_ARG(QVariant, false)));
+            QTest::qWait(50);
+            QVERIFY(!view->property("stickToBottom").toBool());
+            QElapsedTimer timer;
+            timer.start();
+            m_controller->thread()->openThread(room,
+                                               QStringLiteral("$bigA"));
+            const long long syncMs = settle(timer);
+            QTRY_COMPARE(m_controller->thread()->rootEventId(),
+                         QStringLiteral("$bigA"));
+            QTRY_COMPARE(m_controller->thread()->state(),
+                         ThreadController::Ready);
+            qInfo("PERF openMainView syncMs=%lld settleMs=%lld", syncMs,
+                  settle(timer));
+
+            QQuickItem *paneRoot = item("threadPanel");
+            while (paneRoot
+                   && paneRoot->metaObject()->indexOfProperty(
+                          "threadReturnSnapshot")
+                          < 0)
+                paneRoot = paneRoot->parentItem();
+            QVERIFY(paneRoot);
+            const QVariantMap snapshot =
+                paneRoot->property("threadReturnSnapshot").toMap();
+            QVERIFY(!snapshot.value(QStringLiteral("eventId"))
+                         .toString()
+                         .isEmpty());
+            const QVariantList fallback =
+                snapshot.value(QStringLiteral("fallbackEventIds")).toList();
+            qInfo("PERF threadReturnFallbackIds size=%lld",
+                  static_cast<long long>(fallback.size()));
+            QVERIFY2(fallback.size() <= 64,
+                     qPrintable(QStringLiteral("fallbackEventIds=%1 for %2 "
+                                               "loaded rows")
+                                    .arg(fallback.size())
+                                    .arg(timeline()->rowCount())));
+            const int anchorRow = timeline()->rowForStableId(
+                snapshot.value(QStringLiteral("eventId")).toString());
+            QVERIFY(anchorRow > 0);
+            QStringList expected;
+            for (int distance = 1; distance <= 3; ++distance) {
+                const QString older = timeline()->eventIdAt(anchorRow - distance);
+                if (!older.isEmpty())
+                    expected.append(older);
+                const QString newer = timeline()->eventIdAt(anchorRow + distance);
+                if (!newer.isEmpty())
+                    expected.append(newer);
+            }
+            QStringList actual;
+            for (int i = 0; i < qMin(6, fallback.size()); ++i)
+                actual.append(fallback.at(i).toString());
+            QCOMPARE(actual, expected);
+
+            QElapsedTimer harvest;
+            harvest.start();
+            QVariant harvested;
+            QVERIFY(QMetaObject::invokeMethod(
+                view, "threadReturnFallbackIds",
+                Q_RETURN_ARG(QVariant, harvested),
+                Q_ARG(QVariant, snapshot)));
+            qInfo("PERF threadReturnFallbackHarvest ms=%lld size=%lld",
+                  static_cast<long long>(harvest.elapsed()),
+                  static_cast<long long>(harvested.toList().size()));
+            QVERIFY(harvested.toList().size() <= 64);
+
+            QElapsedTimer closeTimer;
+            closeTimer.start();
+            QMetaObject::invokeMethod(m_controller->thread(), "close");
+            const long long closeSyncMs = settle(closeTimer);
+            QTRY_COMPARE(m_controller->thread()->state(),
+                         ThreadController::Closed);
+            QTRY_VERIFY(!item("threadPanel")->isVisible());
+            qInfo("PERF closeMainView syncMs=%lld settleMs=%lld",
+                  closeSyncMs, settle(closeTimer));
+        }
+
+        // Thread list open/close.
+        {
+            QElapsedTimer timer;
+            timer.start();
+            m_controller->thread()->openList(room);
+            const long long syncMs = settle(timer);
+            QTRY_VERIFY(m_controller->thread()->listOpen());
+            QTRY_VERIFY(item("threadListView")->property("count").toInt() >= 2);
+            qInfo("PERF openList syncMs=%lld settleMs=%lld", syncMs,
+                  settle(timer));
+            QElapsedTimer closeTimer;
+            closeTimer.start();
+            QMetaObject::invokeMethod(m_controller->thread(), "closeList");
+            const long long closeSyncMs = settle(closeTimer);
+            QTRY_VERIFY(!m_controller->thread()->listOpen());
+            qInfo("PERF closeList syncMs=%lld settleMs=%lld", closeSyncMs,
+                  settle(closeTimer));
+        }
+
+        // Inline thread style switch on the same loaded room.
+        {
+            QElapsedTimer timer;
+            timer.start();
+            QVERIFY(m_controller->settings()->setProperty("threadStyle", 1));
+            QTRY_VERIFY(timeline()->property("threadRepliesInline").toBool());
+            QTRY_VERIFY(view->property("presentationReady").toBool());
+            qInfo("PERF inlineStyleSwitch settleMs=%lld",
+                  static_cast<long long>(timer.elapsed()));
+        }
     }
 };
 

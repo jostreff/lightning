@@ -4,6 +4,7 @@
 
 #include <QAbstractListModel>
 #include <QHash>
+#include <QPointer>
 #include <QSet>
 #include <QStringList>
 #include <QtQmlIntegration/qqmlintegration.h>
@@ -14,6 +15,7 @@ using lightning::WorkspaceSet;
 
 class ConversationPane;
 class MatrixClient;
+class QQuickWindow;
 class SettingsManager;
 
 // The pane a delayed action (dialog, summary, local AI request) was started
@@ -61,6 +63,7 @@ public:
     void setClient(MatrixClient *client);
     void setSettings(SettingsManager *settings);
     void setReturnModeProvider(std::function<int()> provider);
+    void setRenderWindow(QQuickWindow *window);
     void setAccountContextProvider(std::function<QString()> userId,
                                    std::function<quint64()> generation);
 
@@ -96,7 +99,7 @@ public:
     void refreshAvailability();
     void noteMembershipLoss(const QString &roomId, const QString &loss);
     Q_INVOKABLE void setRenderedPanes(const QStringList &paneIds);
-    void setMainScreenShown(bool shown);
+    void setScreenVisibility(bool mainShown, bool settingsCovered);
     void setPaneAtLatest(const QString &paneId, bool atLatest);
     void setPaneHydrating(const QString &paneId, bool hydrating);
 
@@ -122,10 +125,12 @@ private:
         double size = 1.0;
         bool rendered = true;
         bool visible = false;
+        bool retained = false; // screen-hidden: timeline + backend view kept open
         bool atLatest = false;
         bool threadFailed = false;
         bool panelOwned = false;
         bool hydrating = false;
+        bool timelineHeld = false;
         QString threadRoot;
         QString membershipLoss;
     };
@@ -135,8 +140,12 @@ private:
     void rebuildVisibility();
     void rebuildBackendViews();
     void syncThread(Entry &entry);
-    void hideEntry(Entry &entry);
+    void hideEntry(Entry &entry, bool keepTimeline = false);
     void showEntry(Entry &entry);
+    void coverEntry(Entry &entry);
+    void uncoverEntry(Entry &entry);
+    void applyRenderWindow(ConversationPane *pane);
+    void restoreWhenTimelineLoaded(Entry &entry);
     void releaseAllViews();
     int indexOfEntry(const QString &paneId) const;
     QString focusedRoom() const;
@@ -158,8 +167,10 @@ private:
     int m_lastVisibleCount = 0;
     bool m_everVisible = false;
     bool m_mainScreenShown = true;
+    bool m_settingsCovered = false;
     bool m_singleTimelineReleased = false;
     bool m_refreshing = false;
     bool m_refreshAgain = false;
     bool m_suppressRefresh = false;
+    QPointer<QQuickWindow> m_renderWindow;
 };

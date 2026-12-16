@@ -1,0 +1,8 @@
+OpenSSL is licensed under the Apache License, Version 2.0, and Lightning
+statically links libcrypto from Homebrew's openssl@3 keg into the macOS
+bundle (OPENSSL_USE_STATIC_LIBS in build-macos.sh), so its licence text
+must accompany the bundle even though no dylib carries it.
+
+LICENSE.txt in this directory is OpenSSL's own LICENSE.txt verbatim: the
+canonical Apache License 2.0 text. Taken from
+https://raw.githubusercontent.com/openssl/openssl/master/LICENSE.txt

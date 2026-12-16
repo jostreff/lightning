@@ -6,8 +6,10 @@ UnreadBadge {
     id: root
 
     property int mentionCount: 0
+    property int unreadRooms: 0
     property bool mentionsLowerBound: false
     property bool hasUnread: false
+    property int retainedUnreadRooms: 0
     property int retainedMentionCount: 0
     property bool retainedHasUnread: false
     property bool retainedMentionsLowerBound: false
@@ -24,17 +26,22 @@ UnreadBadge {
         && ((root.running && (root.mentionCount > 0 || root.hasUnread))
             || root.retainedShown)
     readonly property int shownMentionCount: root.running ? root.mentionCount
-                                                          : root.retainedMentionCount
+                                                           : root.retainedMentionCount
+    readonly property int shownUnreadCount: root.running ? root.unreadRooms
+                                                         : root.retainedUnreadRooms
     readonly property bool shownLowerBound: root.running ? root.mentionsLowerBound
                                                          : root.retainedMentionsLowerBound
 
-    count: root.shown ? Math.max(0, root.shownMentionCount) : 0
-    mention: root.count > 0
-    dot: root.shown && root.shownMentionCount <= 0
+    count: root.shown ? Math.max(0, root.shownMentionCount > 0
+                                ? root.shownMentionCount : root.shownUnreadCount) : 0
+    mention: root.shown && root.shownMentionCount > 0
+    dot: root.shown && root.shownMentionCount <= 0 && root.shownUnreadCount <= 0
     text: root.dotOnly ? ""
-          : root.count > 99 ? "@99+"
-          : root.shownLowerBound ? "@" + qsTr("%1+").arg(root.count)
-          : "@" + String(root.count)
+          : root.mention
+            ? (root.count > 99 ? "@99+"
+               : root.shownLowerBound ? "@" + qsTr("%1+").arg(root.count)
+               : "@" + String(root.count))
+            : root.count > 99 ? "99+" : String(root.count)
 
     readonly property string stateLabel: {
         switch (root.liveState) {
@@ -53,10 +60,11 @@ UnreadBadge {
         }
     }
     readonly property string activityLabel: !root.shown ? ""
-        : root.count > 0
+        : root.mention
           ? (root.shownLowerBound
              ? qsTr("At least %n mention(s)", "", root.count)
              : qsTr("%n mention(s)", "", root.count))
+          : root.count > 0 ? qsTr("%n unread room(s)", "", root.count)
           : qsTr("New messages")
 
     Accessible.role: Accessible.StaticText

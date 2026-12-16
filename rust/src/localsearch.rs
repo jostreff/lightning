@@ -2556,6 +2556,100 @@ mod tests {
     }
 
     #[test]
+    fn local_search_dispatch_does_not_run_the_query_on_the_caller() {
+        use std::ffi::{CStr, CString};
+        use std::time::{Duration, Instant};
+
+        fn take(ptr: *mut std::ffi::c_char) -> String {
+            if ptr.is_null() {
+                return String::new();
+            }
+            let text = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
+            unsafe { crate::mx_rust_free_cstring(ptr) };
+            text
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "lightning-local-search-dispatch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = CString::new(dir.to_string_lossy().as_ref()).unwrap();
+        let handle = unsafe { crate::mx_rust_create(store.as_ptr()) };
+        assert!(!handle.is_null(), "bridge handle");
+        let bridge = unsafe { &*(handle as *const crate::RustClient) };
+
+        crate::ensure_search_index(bridge).unwrap();
+        {
+            // Bodies big enough that fetching and serialising the answer
+            // takes milliseconds, not microseconds (measured: 60k short
+            // rows search in well under a millisecond).
+            let filler = "x".repeat(200_000);
+            let rows: Vec<Indexable> = (0..300).map(|n| Indexable {
+                event_id: format!("$e{n}"),
+                sender: "@a:x".into(),
+                body: format!("commonword message number {n} {filler}"),
+                msgtype: "m.text".into(),
+                ts: 1_700_000_000_000 + n as i64,
+                filename: None,
+                edit_id: None,
+            }).collect();
+            let mut guard = bridge.search_index.lock().unwrap();
+            let ix = guard.as_mut().unwrap();
+            write_batch(ix, "!r:x", &edits_batch(rows, vec![])).unwrap();
+        }
+
+        // The query the dispatch must not run inline, measured directly.
+        let direct = {
+            let guard = bridge.search_index.lock().unwrap();
+            let ix = guard.as_ref().unwrap();
+            let started = Instant::now();
+            let hits = ix.search("commonword", "", 500, 0).unwrap();
+            assert_eq!(hits.len(), 300);
+            started.elapsed()
+        };
+        assert!(
+            direct > Duration::from_millis(5),
+            "the seeded query is too cheap to judge dispatch by: {direct:?}"
+        );
+
+        let query = CString::new("commonword").unwrap();
+        let room = CString::new("").unwrap();
+        let started = Instant::now();
+        let err = take(unsafe {
+            crate::mx_rust_local_search(handle, query.as_ptr(), room.as_ptr(), 500, 0, 8101)
+        });
+        let dispatch = started.elapsed();
+        assert!(err.is_empty(), "a valid search was refused: {err}");
+        assert!(
+            dispatch < direct / 2 && dispatch < Duration::from_millis(10),
+            "dispatch waited {dispatch:?} for a query that itself takes {direct:?}"
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut found = None;
+        while Instant::now() < deadline {
+            let raw = take(unsafe { crate::mx_rust_poll_command_event(handle) });
+            if raw.is_empty() {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if value["type"] == "local_search_result" && value["op_id"] == 8101 {
+                    found = Some(value);
+                    break;
+                }
+            }
+        }
+        let found = found.expect("local search terminal never arrived");
+        assert_eq!(found["ok"], true);
+        assert_eq!(found["results"].as_array().map(Vec::len), Some(300));
+
+        let _ = take(unsafe { crate::mx_rust_shutdown_tasks(handle) });
+        unsafe { crate::mx_rust_destroy(handle) };
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn substrings_match_in_every_script() {
         let ix = index();
         add(&ix, "$1", "!r:x", "这是一个测试消息", 1000);

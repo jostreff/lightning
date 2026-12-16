@@ -127,6 +127,15 @@ set +e
 call_media_status=$?
 set -e
 assert_call_media_engine snap dist/snap-call-media-status.txt "$call_media_status"
+grep -q "bundled plugin directory: $audit/prime/usr/lib/gstreamer-1.0" \
+    dist/snap-call-media-status.txt \
+    || die "the snap did not report its own bundled GStreamer plugin directory"
+if grep -q "<none - using system GStreamer>" dist/snap-call-media-status.txt; then
+    die "the snap reported using the system GStreamer while running its bundled one"
+fi
+grep -q "plugin scanner: $audit/prime/usr/libexec/gstreamer-1.0/gst-plugin-scanner" \
+    dist/snap-call-media-status.txt \
+    || die "the snap did not report its own bundled gst-plugin-scanner"
 
 set +e
 ( cd /tmp && timeout 60s env SNAP="$audit/prime" QT_QPA_PLATFORM=offscreen \

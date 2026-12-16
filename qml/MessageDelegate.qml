@@ -382,6 +382,7 @@ Item {
     readonly property bool isStateActivity: model.isStateActivity === true
     readonly property bool isRoutineActivity: model.isRoutineActivity === true
     readonly property bool isCallEvent: model.isCallEvent === true
+    readonly property bool ignoredCallRow: model.ignoredCall === true
     readonly property bool isThreadKeyWait: model.threadReplyAwaitingKeys === true
     // One predictable reading for a screen reader: author, time, content,
     // status. It is the row's own accessible name; the interactive children
@@ -686,10 +687,10 @@ Item {
     }
     visible: roomActivityVisible && !suppressedAsThreadRoot && !dividerSuppressed
              && !deletedFollower && !imageGridFollower && threadFilterVisible
-             && threadSearchVisible
+             && threadSearchVisible && !ignoredCallRow
     readonly property real naturalImplicitHeight:
         (!roomActivityVisible || suppressedAsThreadRoot || dividerSuppressed
-         || deletedFollower || !threadSearchVisible) ? 0
+         || deletedFollower || !threadSearchVisible || ignoredCallRow) ? 0
         : imageGridFollower ? 0
         : !threadFilterVisible ? 0
         : isVirtualRow ? virtualRowLoader.implicitHeight
@@ -2003,7 +2004,7 @@ Item {
     Loader {
         id: callEventRow
         objectName: "callEventRow"
-        active: root.isCallEvent
+        active: root.isCallEvent && !root.ignoredCallRow
         visible: active
         y: AppTheme.spacingS
         width: parent.width
@@ -2280,6 +2281,7 @@ Item {
                         mxc: model.senderAvatarMxc || ""
                         name: model.senderDisplayName || model.senderInitials
                         colorKey: model.sender || ""
+                        hoverCursorShape: Qt.PointingHandCursor
                         Accessible.name: qsTr("Avatar for %1").arg(
                                              model.senderDisplayName || model.sender)
 
@@ -2288,7 +2290,6 @@ Item {
                             acceptedButtons: Qt.LeftButton
                             onTapped: root.openSenderProfileForRow(parent)
                         }
-                        HoverHandler { cursorShape: Qt.PointingHandCursor }
                     }
                 }
 
@@ -2465,15 +2466,13 @@ Item {
                                 name: model.senderDisplayName
                                       || model.senderInitials
                                 colorKey: model.sender || ""
+                                hoverCursorShape: Qt.PointingHandCursor
                                 Accessible.name: qsTr("Avatar for %1").arg(
                                     model.senderDisplayName || model.sender)
                                 TapHandler {
                                     enabled: root.rowActionsEnabled
                                     acceptedButtons: Qt.LeftButton
                                     onTapped: root.openSenderProfileForRow(parent)
-                                }
-                                HoverHandler {
-                                    cursorShape: Qt.PointingHandCursor
                                 }
                             }
                         }
@@ -3426,7 +3425,7 @@ Item {
                                                 return qsTr("%1 • not sent: a recipient's device is unsigned")
                                                     .arg(ts)
                                             if (why === "unsupported_encryption")
-                                                return qsTr("%1 • not sent: unsupported encryption in this room")
+                                                return qsTr("%1 • not sent: could not be encrypted")
                                                     .arg(ts)
                                             return qsTr("%1 • not sent: an unknown error occurred")
                                                 .arg(ts)
@@ -6726,7 +6725,6 @@ Item {
                             color: AppTheme.embedSurface
                             radius: AppTheme.radiusSm
                             clip: true
-                            HoverHandler { id: cardMediaHover }
                             Image {
                                 id: thumb
                                 anchors.fill: parent
@@ -6789,6 +6787,7 @@ Item {
                                     font.weight: Font.Bold
                                 }
                             }
+                            HoverHandler { id: cardMediaHover }
                         }
 
                         Loader {
@@ -7398,14 +7397,10 @@ Item {
                         .indexOf("send-queue.localhost") >= 0 : false)
             property string animatedSource: ""
             readonly property int gifMode: MotionPolicy.mode
-            property bool gifHovered: false
-            HoverHandler {
-                enabled: imageBox.isGif && imageBox.gifMode === 1
-                onHoveredChanged: imageBox.gifHovered = hovered
-            }
+            readonly property bool gifHovered: imageGifHover.hovered
             readonly property bool animateGif:
                 isGif && MotionPolicy.allowed
-                && MotionPolicy.plays(gifHovered)
+                && MotionPolicy.plays(imageGifHover.hovered)
                 && !pendingMedia && animatedSource.length > 0
                 && !root.mediaHidden && !root.spoilerHidden
 
@@ -7738,6 +7733,7 @@ Item {
                             activeFocusOnTab: true
                             readonly property bool revealed:
                                 gifStarHover.hovered || starHover.hovered
+                                || imageBox.gifHovered
                                 || gifStarButton.activeFocus
                             opacity: revealed ? 1 : 0
                             Behavior on opacity { NumberAnimation { duration: 100 } }
@@ -7804,6 +7800,11 @@ Item {
                 }
             }
 
+            HoverHandler {
+                id: imageGifHover
+                enabled: imageBox.isGif && imageBox.gifMode === 1
+            }
+
             Label {
                 anchors.centerIn: parent
                 width: parent.width - 12
@@ -7861,9 +7862,8 @@ Item {
                 declaredMimetype === "" || declaredMimetype === "image/gif"
                 || declaredMimetype === "image/webp"
             readonly property int gifMode: MotionPolicy.mode
-            property bool gifHovered: false
             readonly property bool playAnimation:
-                MotionPolicy.plays(gifHovered)
+                MotionPolicy.plays(stickerHover.hovered)
             onGifModeChanged: refreshAnimatedSource()
             property string animatedSource: ""
 
@@ -7967,11 +7967,6 @@ Item {
                     onRevealRequested: root.setMediaHidden(false)
                 }
             }
-            HoverHandler {
-                id: stickerHover
-                enabled: !root.mediaHidden
-                onHoveredChanged: stickerBox.gifHovered = hovered
-            }
             readonly property bool loadFailed:
                 !root.mediaHidden
                 && (stickerImg.status === Image.Error || bridgeFailed)
@@ -8029,6 +8024,10 @@ Item {
                         maximumLineCount: 1
                     }
                 }
+            }
+            HoverHandler {
+                id: stickerHover
+                enabled: !root.mediaHidden
             }
         }
     }

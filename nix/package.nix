@@ -133,12 +133,14 @@ stdenv.mkDerivation {
     (lib.cmakeFeature "CMAKE_LINKER_TYPE" "MOLD")
   ]
   ++ lib.optionals aiLane [
-    (lib.cmakeBool "LIGHTNING_AI_WHISPER" true)
-    (lib.cmakeBool "LIGHTNING_AI_TESSERACT" true)
-    (lib.cmakeBool "LIGHTNING_AI_LLAMA" true)
+    (lib.cmakeFeature "LIGHTNING_AI_WHISPER" "ON")
+    (lib.cmakeFeature "LIGHTNING_AI_TESSERACT" "ON")
+    (lib.cmakeFeature "LIGHTNING_AI_LLAMA" "ON")
+  ]
+  ++ [
+    (lib.cmakeFeature "LIGHTNING_AI_BERGAMOT" (if bergamotLane then "ON" else "OFF"))
   ]
   ++ lib.optionals bergamotLane [
-    (lib.cmakeBool "LIGHTNING_AI_BERGAMOT" true)
     (lib.cmakeFeature "Bergamot_ROOT" "${bergamot}")
   ];
 

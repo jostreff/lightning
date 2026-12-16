@@ -358,8 +358,8 @@ private Q_SLOTS:
         auto *queue = controller.composer()->attachments();
         QTRY_COMPARE(queue->rowCount(), 1);
         const QModelIndex row = queue->index(0, 0);
-        QCOMPARE(queue->data(row, AttachmentQueueModel::MimeRole).toString(),
-                 QStringLiteral("image/svg+xml"));
+        QTRY_COMPARE(queue->data(row, AttachmentQueueModel::MimeRole).toString(),
+                     QStringLiteral("image/svg+xml"));
         QVERIFY(!queue->data(row, AttachmentQueueModel::PreviewSourceRole).toString()
                      .endsWith(QStringLiteral(".svg")));
         // Queued for review, or refused by the SVG screen; never sending.

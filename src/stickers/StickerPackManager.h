@@ -398,7 +398,9 @@ private:
     QVariantMap m_snapshotMeta;
     QStringList m_snapshotAncestors;
     QString m_localStatePath;
-    QHash<QString, QVariantList> m_localMemory;
+    mutable QHash<QString, QVariantList> m_localMemory;
+    mutable QVariantList m_reactionRows;
+    mutable int m_reactionRowsRevision = -1;
     QString localGroup() const;
     QVariantList readLocalList(const QString &name) const;
     void writeLocalList(const QString &name, const QVariantList &list);

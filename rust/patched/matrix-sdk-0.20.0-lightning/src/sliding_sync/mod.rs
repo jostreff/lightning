@@ -320,6 +320,19 @@ impl SlidingSync {
     ) -> Result<UpdateSummary, crate::Error> {
         let pos = Some(sliding_sync_response.pos.clone());
 
+        let thread_subs_changed = {
+            let thread_subscriptions = &sliding_sync_response.extensions.thread_subscriptions;
+            !thread_subscriptions.subscribed.is_empty()
+                || !thread_subscriptions.unsubscribed.is_empty()
+        };
+
+        let extensions_carried = {
+            let extensions = &sliding_sync_response.extensions;
+            extensions.to_device.as_ref().is_some_and(|to_device| !to_device.events.is_empty())
+                || !extensions.e2ee.device_lists.changed.is_empty()
+                || !extensions.e2ee.device_lists.left.is_empty()
+        };
+
         let must_process_rooms_response = self.must_process_rooms_response().await;
 
         trace!(yes = must_process_rooms_response, "Must process rooms response?");
@@ -452,7 +465,19 @@ impl SlidingSync {
                 updated_lists
             };
 
-            UpdateSummary { lists: updated_lists, rooms: updated_rooms }
+            // An empty response's fresh `pos` is stream noise; don't persist it every poll.
+            let carried_changes = thread_subs_changed
+                || extensions_carried
+                || !updated_lists.is_empty()
+                || !updated_rooms.is_empty()
+                || !sync_response.to_device.is_empty()
+                || !sync_response.presence.is_empty()
+                || !sync_response.account_data.is_empty()
+                || !sync_response.rooms.left.is_empty()
+                || !sync_response.rooms.invited.is_empty()
+                || !sync_response.rooms.knocked.is_empty();
+
+            UpdateSummary { lists: updated_lists, rooms: updated_rooms, carried_changes }
         };
 
         // Everything went well, we can update the position markers.
@@ -703,7 +728,9 @@ impl SlidingSync {
                 .handle_response(response, &mut position_guard, requested_required_states)
                 .await?;
 
-            this.cache_to_storage(&position_guard).await?;
+            if updates.carried_changes {
+                this.cache_to_storage(&position_guard).await?;
+            }
 
             // Release the position guard lock. It means that other responses
             // can be generated and then handled later.
@@ -1040,6 +1067,8 @@ pub struct UpdateSummary {
     pub lists: Vec<String>,
     /// The rooms that have seen updates
     pub rooms: Vec<OwnedRoomId>,
+    /// Whether the response carried any state change worth persisting a `pos` for.
+    pub(crate) carried_changes: bool,
 }
 
 /// Define what kind of poll timeout [`SlidingSync`] must use.
@@ -1261,6 +1290,85 @@ mod tests {
 
             assert_eq!(request.set_presence, PresenceState::Offline);
         }
+
+        Ok(())
+    }
+
+    #[cfg(feature = "e2e-encryption")]
+    #[async_test]
+    async fn test_empty_responses_do_not_persist_the_pos() -> Result<()> {
+        let (server, sliding_sync) = new_sliding_sync(vec![]).await?;
+        let client = sliding_sync.inner.client.clone();
+        let storage_key = sliding_sync.inner.storage_key.clone();
+
+        for pos in ["1", "2"] {
+            {
+                let _mock_guard = Mock::given(SlidingSyncMatcher)
+                    .respond_with(
+                        ResponseTemplate::new(200)
+                            .set_body_json(json!({ "pos": pos, "lists": {}, "rooms": {} })),
+                    )
+                    .mount_as_scoped(&server)
+                    .await;
+
+                sliding_sync.sync_once().await?;
+            }
+
+            let restored = restore_sliding_sync_state(&client, &storage_key).await?;
+            assert_eq!(
+                restored.and_then(|fields| fields.pos),
+                None,
+                "an empty response persisted its pos",
+            );
+        }
+
+        {
+            let _mock_guard = Mock::given(SlidingSyncMatcher)
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "pos": "3",
+                    "lists": {},
+                    "rooms": { "!r0:bar.org": { "name": "Room #0", "initial": true } },
+                })))
+                .mount_as_scoped(&server)
+                .await;
+
+            sliding_sync.sync_once().await?;
+        }
+
+        let restored = restore_sliding_sync_state(&client, &storage_key).await?;
+        assert_eq!(
+            restored.and_then(|fields| fields.pos).as_deref(),
+            Some("3"),
+            "a response carrying a room did not persist its pos",
+        );
+
+        {
+            let _mock_guard = Mock::given(SlidingSyncMatcher)
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "pos": "4",
+                    "lists": {},
+                    "rooms": {},
+                    "extensions": {
+                        "e2ee": {
+                            "device_lists": {
+                                "changed": ["@alice:example.org"],
+                                "left": [],
+                            }
+                        }
+                    },
+                })))
+                .mount_as_scoped(&server)
+                .await;
+
+            sliding_sync.sync_once().await?;
+        }
+
+        let restored = restore_sliding_sync_state(&client, &storage_key).await?;
+        assert_eq!(
+            restored.and_then(|fields| fields.pos).as_deref(),
+            Some("4"),
+            "a response carrying only a device-list change did not persist its pos",
+        );
 
         Ok(())
     }
@@ -2087,6 +2195,7 @@ mod tests {
                 ResponseTemplate::new(200).set_body_json(json!({
                     "txn_id": request.txn_id,
                     "pos": pos.to_string(),
+                    "rooms": { "!r0:bar.org": { "name": "Room #0", "initial": true } },
                 }))
             })
             .mount_as_scoped(&server)
@@ -2176,6 +2285,7 @@ mod tests {
                 ResponseTemplate::new(200).set_body_json(json!({
                     "txn_id": request.txn_id,
                     "pos": pos.to_string(),
+                    "rooms": { "!r0:bar.org": { "name": "Room #0", "initial": true } },
                 }))
             })
             .mount_as_scoped(&server)
@@ -2639,10 +2749,47 @@ mod tests {
         assert_eq!(uploaded_key_count, 42);
 
         {
+            // The response carried no to-device events, so the token is not
+            // advanced (or persisted) by it.
             let olm_machine = &*client.olm_machine_for_testing().await;
             assert_eq!(
                 olm_machine.as_ref().unwrap().store().next_batch_token().await?.as_deref(),
-                Some("to-device-token")
+                None
+            );
+        }
+
+        // A response carrying a to-device event does advance the token.
+        let with_event = assign!(server_response.clone(), {
+            extensions: assign!(http::response::Extensions::default(), {
+                to_device: Some(assign!(http::response::ToDevice::default(), {
+                    next_batch: "to-device-token-2".to_owned(),
+                    events: vec![
+                        Raw::from_json_string(
+                            r#"{"type":"m.test.dummy","content":{}}"#.to_owned(),
+                        )
+                        .unwrap()
+                    ],
+                })),
+            })
+        });
+
+        {
+            let mut position_guard = sliding_sync.inner.position.clone().lock_owned().await;
+
+            sliding_sync
+                .handle_response(
+                    with_event,
+                    &mut position_guard,
+                    RequestedRequiredStates::default(),
+                )
+                .await?;
+        }
+
+        {
+            let olm_machine = &*client.olm_machine_for_testing().await;
+            assert_eq!(
+                olm_machine.as_ref().unwrap().store().next_batch_token().await?.as_deref(),
+                Some("to-device-token-2")
             );
         }
 
@@ -2716,10 +2863,11 @@ mod tests {
         assert_eq!(uploaded_key_count, 42);
 
         {
+            // No to-device events were carried, so the token is not advanced.
             let olm_machine = &*client.olm_machine_for_testing().await;
             assert_eq!(
                 olm_machine.as_ref().unwrap().store().next_batch_token().await?.as_deref(),
-                Some("to-device-token")
+                None
             );
         }
 

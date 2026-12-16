@@ -56,11 +56,11 @@ case (`ffi-wrapper-contract`) unless a runtime suite already owns the row (`oper
 
 ## Totals
 
-- Exported declarations: **418** (373 string/buffer-returning `char*`/`unsigned char*`, 45 handle/status/void/number returns).
-- Kinds: accepted 177, send 69, auth 35, sub 36, sync 59, control 28, job 14.
-- Asynchronous rows without a usable correlation key: **132** (recorded per row in the residual block below).
-- Ignored-return call sites in `src/matrix/RustSdkMatrixClient.cpp`: **56**
-  (32 legacy-contract, 24 fire-and-forget).
+- Exported declarations: **421** (376 string/buffer-returning `char*`/`unsigned char*`, 45 handle/status/void/number returns).
+- Kinds: accepted 178, send 69, auth 37, sub 36, sync 59, control 28, job 14.
+- Asynchronous rows without a usable correlation key: **134** (recorded per row in the residual block below).
+- Ignored-return call sites in `src/matrix/RustSdkMatrixClient.cpp`: **57**
+  (32 legacy-contract, 25 fire-and-forget).
 - Every row names `ffi-wrapper-contract` as its structural test. Runtime evidence per family is
   listed in [Guarantee scope and evidence](#guarantee-scope-and-evidence) below; a row whose
   `blocking-follow-up` disposition appears in the residual block has **no** runtime guarantee
@@ -181,14 +181,15 @@ mx_rust_destroy_and_report	sync	retireRustHandleAsync	none	n/a (synchronous)	n/a
 mx_rust_destroy_and_report_owned	sync	retireRustHandleAsync	none	n/a (synchronous)	n/a (synchronous status)	close_token	none (no poll event)	ffi-wrapper-contract	Retires the handle and keeps unconfirmed store probes under the owner token.
 mx_rust_store_release_state	sync	retireRustHandleAsync	none	checked (status)	n/a (synchronous status)	close_token	none (no poll event)	ffi-wrapper-contract	Checks the retired owner probes independently of the export result.
 mx_rust_set_session_file	auth	ensureRustHandleForStorePath/setPersistentSessionFile	none	checked (error string)	n/a (synchronous config)	lifecycle	none (no poll event)	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
-mx_rust_login	auth	login	none	checked (error string)	login_ok, login_failed	lifecycle	handleRustEvent	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
+mx_rust_login	auth	login	none	checked (error string)	login_ok, login_failed, login_rate_limited	lifecycle	handleRustEvent	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
+mx_rust_cancel_login	auth	cancelPasswordLogin	none	IGNORED (fire-and-forget; no terminal)	n/a (local cancel; login_failed(cancelled) follows from the login loop)	lifecycle	none (no poll event)	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
 mx_rust_restore_from_file	auth	restoreSessionFromFile	none	checked (error string)	login_ok, login_failed	lifecycle	handleRustEvent	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
 mx_rust_restore	auth	completeSsoLogin/restoreSession	none	checked (error string)	login_ok, login_failed	lifecycle	handleRustEvent	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
 mx_rust_logout	auth	logout	none	checked (error string)	logged_out	lifecycle	handleRustEvent	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
 mx_rust_oauth_bootstrap_create	auth	ensureOAuthBootstrapHandle/requestSsoProviders/startAdoptedSessionCheck	none	checked (error string)	n/a (returns handle)	lifecycle	none (no poll event)	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
 mx_rust_oauth_discover	auth	discoverAuthMethods	homeserver	checked (error string)	auth_discovery	lifecycle	drainAuthEvents	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
 mx_rust_oauth_begin	auth	startOAuthAttempt	none	checked (error string)	oauth_url, oauth_failed	lifecycle	drainAuthEvents	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
-mx_rust_oauth_finish	auth	startOAuthAttempt	none	checked (error string)	oauth_ok, oauth_failed	lifecycle	drainAuthEvents	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
+mx_rust_oauth_finish	auth	startOAuthAttempt	none	checked (error string)	oauth_ok, oauth_failed, oauth_rate_limited	lifecycle	drainAuthEvents	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
 mx_rust_oauth_abort	auth	cancelOAuthLogin/startOAuthAttempt	none	IGNORED (fire-and-forget; no terminal)	n/a (local cancel; late callback refused)	lifecycle	none (no poll event)	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
 mx_rust_oauth_restore	auth	completeOAuthLogin/restoreSession	none	checked (error string)	login_ok, login_failed	lifecycle	handleRustEvent	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
 mx_rust_oauth_logout	auth	logout	none (event id absent; account lifecycle scopes it)	IGNORED (legacy contract: logged_out)	logged_out (result ok|failed|no_session)	lifecycle	handleRustEvent	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
@@ -340,6 +341,7 @@ mx_rust_stickers_upload_to_user_pack	send	uploadStickerToUserPack	op_id	checked 
 mx_rust_set_strict_device_trust	auth	setStrictDeviceTrust	none	checked (error string)	n/a (synchronous config; applies at next client build)	lifecycle	none (no poll event)	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
 mx_rust_trust_policy	sync	strictDeviceTrustEffective	none	n/a (synchronous)	n/a (synchronous value)	none	none (no poll event)	ffi-wrapper-contract	Synchronous value; no operation identity or poll event.
 mx_rust_set_keep_media	auth	setKeepMediaOnDevice	none	checked (error string)	n/a (synchronous config)	lifecycle	none (no poll event)	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
+mx_rust_set_event_cache_retention_days	auth	setEventCacheRetentionDays	none	checked (error string)	n/a (synchronous config)	lifecycle	none (no poll event)	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
 mx_rust_set_media_store_key	auth	applyMediaStoreKey	none	IGNORED (fire-and-forget; no terminal)	n/a (synchronous config)	lifecycle	none (no poll event)	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
 mx_rust_set_network_route	auth	applyNetworkRoute/applySignInRoute	none	checked (error string)	n/a (synchronous config)	lifecycle	none (no poll event)	ffi-wrapper-contract	Lifecycle/auth flow; completion is the named login/logout event or a synchronous lifetime action.
 mx_rust_media_store_state	sync	refreshMediaKeepState	none	IGNORED (synchronous query; no terminal)	n/a (synchronous value)	none	none (no poll event)	ffi-wrapper-contract	Synchronous value; no operation identity or poll event.
@@ -441,6 +443,7 @@ mx_rust_event_at_timestamp	accepted	eventAtTimestamp	op_id	checked (error string
 mx_rust_set_room_canonical_alias	accepted	setRoomCanonicalAlias	op_id	checked (error string)	room_edit_result	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_room_pinned	accepted	requestPinnedMessages	op_id	checked (error string)	room_pinned	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_set_room_pinned	accepted	setEventPinned	op_id	checked (error string)	room_pin_result	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
+mx_rust_room_polls	accepted	requestRoomPolls	op_id	checked (error string)	room_polls	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_resolve_room_target	accepted	resolveRoomTarget	op_id	checked (error string)	room_target_resolved	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_search_public_rooms	accepted	searchPublicRooms	op_id	checked (error string)	public_rooms_result	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
 mx_rust_join_room	accepted	joinRoomByIdOrAlias	op_id	checked (error string)	room_join_result	lifecycle	handleRoomCommandEvent	ffi-wrapper-contract	One-shot accepted operation answered by its named poll event.
@@ -601,6 +604,7 @@ src/matrix/RustSdkMatrixClient.cpp	mx_rust_calls_set_media_capable	applyPerHandl
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_oauth_abort	startOAuthAttempt	fire-and-forget	none (no poll event; synchronous path)
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_oauth_abort	startOAuthAttempt	fire-and-forget	none (no poll event; synchronous path)
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_oauth_abort	cancelOAuthLogin	fire-and-forget	none (no poll event; synchronous path)
+src/matrix/RustSdkMatrixClient.cpp	mx_rust_cancel_login	cancelPasswordLogin	fire-and-forget	none (no poll event; synchronous path)
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_sso_providers	requestSsoProviders	legacy-contract	sso_providers
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_sso_abort	beginSsoLogin	fire-and-forget	none (no poll event; synchronous path)
 src/matrix/RustSdkMatrixClient.cpp	mx_rust_sso_abort	beginSsoLogin	fire-and-forget	none (no poll event; synchronous path)
@@ -680,6 +684,7 @@ mx_rust_create	auth	none	lifecycle
 mx_rust_destroy	auth	none	lifecycle
 mx_rust_set_session_file	auth	none	lifecycle
 mx_rust_login	auth	none	lifecycle
+mx_rust_cancel_login	auth	none	lifecycle
 mx_rust_restore_from_file	auth	none	lifecycle
 mx_rust_restore	auth	none	lifecycle
 mx_rust_logout	auth	none	lifecycle
@@ -758,6 +763,7 @@ mx_rust_invite_policy_support	accepted	none (bridge-global; additive entry point
 mx_rust_stickers_send	send	SDK transaction/timeline identity (no bridge op id)	sdk-send
 mx_rust_set_strict_device_trust	auth	none	lifecycle
 mx_rust_set_keep_media	auth	none	lifecycle
+mx_rust_set_event_cache_retention_days	auth	none	lifecycle
 mx_rust_set_media_store_key	auth	none	lifecycle
 mx_rust_set_network_route	auth	none	lifecycle
 mx_rust_qr_login_cancel	control	none	control

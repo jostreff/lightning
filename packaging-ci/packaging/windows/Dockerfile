@@ -265,6 +265,7 @@ RUN set -eu; \
         libgstlevel.dll \
         libgstaudiomixer.dll \
         libgstsrtp.dll libgstvideoconvertscale.dll libgstvideorate.dll \
+        libgstcompositor.dll \
         libgstvideotestsrc.dll libgstvolume.dll libgstvpx.dll \
         libgstopengl.dll \
         libgstwasapi.dll libgstwasapi2.dll libgstwebrtc.dll \
@@ -376,7 +377,7 @@ RUN chmod 0755 /usr/local/libexec/lightning-windows/cargo \
          gstreamer-app-1.0 gstreamer-video-1.0 gstreamer-rtp-1.0 \
     && test "$(x86_64-w64-mingw32-pkg-config --modversion gstreamer-webrtc-1.0)" \
          = "${GSTREAMER_VERSION}" \
-    && { expected=43; \
+    && { expected=44; \
          staged="$(ls /usr/x86_64-w64-mingw32/sys-root/mingw/lib/gstreamer-1.0/*.dll | wc -l)"; \
          test "$staged" = "$expected" \
            || { echo "staged plugin count is $staged, expected $expected -- the install loop above and this literal are ONE fact in two places" >&2; \

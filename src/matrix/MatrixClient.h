@@ -166,6 +166,7 @@ public:
     virtual void beginOAuthLogin(const QString &homeserver) { Q_UNUSED(homeserver); }
     virtual void beginOAuthSignUp(const QString &homeserver) { Q_UNUSED(homeserver); }
     virtual void cancelOAuthLogin() {}
+    virtual void cancelPasswordLogin() {}
 
     virtual bool supportsSsoLogin() const { return false; }
     virtual void requestSsoProviders(const QString &homeserver) { Q_UNUSED(homeserver); }
@@ -1390,6 +1391,9 @@ public:
     virtual quint64 setEventPinned(const QString &roomId,
                                    const QString &eventId, bool pin)
     { Q_UNUSED(roomId); Q_UNUSED(eventId); Q_UNUSED(pin); return 0; }
+    virtual bool supportsRoomPolls() const { return false; }
+    virtual quint64 requestRoomPolls(const QString &roomId, int windowDays)
+    { Q_UNUSED(roomId); Q_UNUSED(windowDays); return 0; }
     virtual bool supportsRoomDiscovery() const { return false; }
     virtual quint64 resolveRoomTarget(const QString &input)
     { Q_UNUSED(input); return 0; }
@@ -1990,12 +1994,14 @@ Q_SIGNALS:
                                 const QVariantMap &result);
     void loginSucceeded(const QString &userId);
     void loginFailed(const QString &reason);
+    void loginRateLimited(qint64 retryAfterMs);
     void loggedOut();
     void authMethodsDiscovered(const QString &homeserver,
                                bool password,
                                bool oauth,
                                bool sso);
     void authDiscoveryDetails(const QString &homeserver, const QVariantMap &details);
+    void authDiscoveryRateLimited(const QString &homeserver, qint64 retryAfterMs);
     void oauthBrowserUrlReady(const QString &url);
     void ssoBrowserUrlReady(const QString &url);
     void browserLaunchFailed();
@@ -2408,6 +2414,9 @@ Q_SIGNALS:
                            const QString &eventId, bool pin, bool ok,
                            bool changed, const QString &category);
     void pinnedEventsChanged(const QString &roomId);
+    void roomPollsReceived(quint64 opId, const QString &roomId,
+                           const QVariantMap &snapshot);
+    void roomPollsChanged(const QString &roomId);
     void roomTargetResolved(quint64 opId, const QVariantMap &result);
     void publicRoomsReceived(quint64 opId, bool ok, const QVariantList &rooms,
                              const QString &nextBatch, quint64 totalEstimate,

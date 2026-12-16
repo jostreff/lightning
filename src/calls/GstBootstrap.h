@@ -32,5 +32,13 @@ QString appImageBundledScannerPath(const QString &appDir,
                                    const QString &scannerVersioned,
                                    const QString &scannerPlain);
 
+QString snapBundledPluginPath(const QString &snapDir,
+                              const QString &systemPath,
+                              const QString &pluginPath);
+
+QString snapBundledScannerPath(const QString &snapDir,
+                               const QString &scannerVersioned,
+                               const QString &scannerPlain);
+
 }
 

@@ -162,7 +162,9 @@ Item {
         target: app.auth
         function onDiscoveryChanged() {
             const state = app.auth.discoveryState
-            if (root.lastDiscoveryState === "probing" && state !== "probing")
+            if ((root.lastDiscoveryState === "probing"
+                 || root.lastDiscoveryState === "rate_limited")
+                && state !== "probing" && state !== "rate_limited")
                 root.serverAnsweredSinceEdit = true
             root.lastDiscoveryState = state
             const unavailable = app.auth.browserLoginUnavailable
@@ -663,6 +665,7 @@ Item {
 
                             AppBusyIndicator {
                                 visible: statusLine.discovery === "probing"
+                                         || statusLine.discovery === "rate_limited"
                                 running: visible
                                 size: 14
                                 color: AppTheme.textMuted
@@ -692,6 +695,8 @@ Item {
                                     switch (statusLine.discovery) {
                                     case "probing":
                                         return qsTr("Checking…")
+                                    case "rate_limited":
+                                        return qsTr("Too many attempts. Retrying…")
                                     case "done":
                                         //: The server was found and answered.
                                         return qsTr("Found")
@@ -908,6 +913,20 @@ Item {
                         }
                     }
 
+                    Label {
+                        objectName: "loginRateLimitLabel"
+                        visible: app.auth.loginRateLimitedSeconds >= 0
+                        Layout.fillWidth: true
+                        text: qsTr("The server is limiting sign-ins; retrying in %1 s")
+                              .arg(app.auth.loginRateLimitedSeconds)
+                        textFormat: Text.PlainText
+                        color: AppTheme.textMuted
+                        font.family: AppTheme.uiFont
+                        font.pixelSize: AppTheme.textBody
+                        wrapMode: Text.WordWrap
+                        Accessible.name: text
+                    }
+
                     AppButton {
                         id: loginBtn
                         objectName: "loginSubmitButton"
@@ -918,6 +937,7 @@ Item {
                             case "connecting":     return qsTr("Connecting…")
                             case "opening_store":  return qsTr("Opening secure store…")
                             case "authenticating": return qsTr("Signing in…")
+                            case "rate_limited":   return qsTr("Too many attempts. Retrying…")
                             case "starting_sync":  return qsTr("Starting sync…")
                             case "ready":          return qsTr("Signing in…")
                             case "waiting_for_browser":
@@ -1147,6 +1167,19 @@ Item {
                         font.family: AppTheme.uiFont
                         font.pixelSize: AppTheme.textMeta
                     }
+                    Label {
+                        objectName: "oauthRateLimitLabel"
+                        visible: app.auth.loginRateLimitedSeconds >= 0
+                        Layout.fillWidth: true
+                        text: qsTr("The server is limiting sign-ins; retrying in %1 s")
+                              .arg(app.auth.loginRateLimitedSeconds)
+                        textFormat: Text.PlainText
+                        color: AppTheme.textMuted
+                        font.family: AppTheme.uiFont
+                        font.pixelSize: AppTheme.textBody
+                        wrapMode: Text.WordWrap
+                        Accessible.name: text
+                    }
                     AppButton {
                         objectName: "browserLoginCancelButton"
                         kind: "secondary"
@@ -1366,8 +1399,8 @@ Item {
                                     + "Flatpak or snap may have started using a different "
                                     + "keyring. Nothing on this device has been deleted, "
                                     + "and its encryption keys are intact. Unlock your "
-                                    + "keyring and try again, or sign in with your "
-                                    + "password to continue as this same device.")
+                                    + "keyring and try again, or sign in again "
+                                    + "to continue as this same device.")
                                     .arg(repair.userId),
                                 primaryLabel: "",
                                 confirmTitle: "",
