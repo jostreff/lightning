@@ -11331,6 +11331,118 @@ Item {
                  QStringLiteral("camera-b"));
     }
 
+    void theMicrophonePinRowShowsItsWholeLabelInsideTheMenu()
+    {
+        AppController app(AppController::MockBackend);
+        QSignalSpy loginSpy(app.auth(), &AuthManager::loginSucceeded);
+        app.auth()->login(QStringLiteral("https://mock.local"),
+                          QStringLiteral("alice"), QStringLiteral("unused"));
+        QVERIFY(loginSpy.wait(3000));
+
+        const auto row = [](const QString &id, bool isDefault) {
+            QVariantMap device;
+            device.insert(QStringLiteral("id"), id);
+            device.insert(QStringLiteral("description"), id);
+            device.insert(QStringLiteral("isDefault"), isDefault);
+            return QVariant(device);
+        };
+        CallDeviceController *devices = app.callDevices();
+        devices->setAudioDevicesForTest(
+            {row(QStringLiteral("null"), true)},
+            {row(QStringLiteral("null.monitor"), true),
+             row(QStringLiteral("virtmic"), false)});
+        devices->selectMicrophone(QStringLiteral("virtmic"));
+        QCOMPARE(devices->activeMicrophoneId(), QStringLiteral("virtmic"));
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("app", &app);
+        QQuickWindow window;
+        window.resize(600, 900);
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(R"(
+import QtQuick
+import MatrixClient
+Item {
+    width: 600
+    height: 900
+    CallDeviceChevron {
+        objectName: "fixtureMicrophoneChevron"
+        kind: "microphone"
+        x: 20
+        y: 20
+    }
+}
+)"), QUrl(QStringLiteral("qrc:/microphonepinrow.qml")));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        std::unique_ptr<QObject> owner(component.create());
+        auto *outer = qobject_cast<QQuickItem *>(owner.get());
+        QVERIFY2(outer != nullptr,
+                 "the microphone menu fixture must instantiate");
+        outer->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        settle();
+
+        auto *chevron = outer->findChild<QQuickItem *>(
+            QStringLiteral("fixtureMicrophoneChevron"));
+        QVERIFY(chevron != nullptr);
+        auto *menu = chevron->findChild<QObject *>(
+            QStringLiteral("callDeviceMenu"));
+        QVERIFY(menu != nullptr);
+        QMetaObject::invokeMethod(chevron, "openMenu");
+        QTRY_VERIFY(menu->property("opened").toBool());
+
+        QQuickItem *pinRow = nullptr;
+        const int count = menu->property("count").toInt();
+        for (int i = 0; i < count; ++i) {
+            QQuickItem *candidate = nullptr;
+            QMetaObject::invokeMethod(menu, "itemAt",
+                                      Q_RETURN_ARG(QQuickItem *, candidate),
+                                      Q_ARG(int, i));
+            if (candidate && candidate->property("text").toString()
+                    == QStringLiteral("Use only this microphone for this session"))
+                pinRow = candidate;
+        }
+        QVERIFY2(pinRow != nullptr,
+                 "the pin row is missing with a microphone chosen");
+        QVERIFY2(pinRow->property("visible").toBool(),
+                 "the pin row is hidden with a microphone chosen");
+        auto *pinLabel = pinRow->findChild<QQuickItem *>(
+            QStringLiteral("menuItemLabel"));
+        QVERIFY(pinLabel != nullptr);
+        QTRY_VERIFY(pinLabel->width() > 0);
+        QTRY_VERIFY2(!pinLabel->property("truncated").toBool(),
+                     qPrintable(QStringLiteral(
+                         "'%1' is clipped at %2 px in a %3 px menu (needs "
+                         "%4 px, %5 line(s))")
+                         .arg(pinRow->property("text").toString())
+                         .arg(pinLabel->width())
+                         .arg(menu->property("width").toInt())
+                         .arg(pinLabel->property("contentWidth").toReal())
+                         .arg(pinLabel->property("lineCount").toInt())));
+        const auto labelInsideRow = [pinRow, pinLabel]() {
+            const QPointF topLeft = pinLabel->mapToItem(pinRow, QPointF(0, 0));
+            return topLeft.x() >= 0 && topLeft.y() >= 0
+                   && topLeft.x() + pinLabel->width() <= pinRow->width() + 0.5
+                   && topLeft.y() + pinLabel->height()
+                          <= pinRow->height() + 0.5;
+        };
+        QTRY_VERIFY2(labelInsideRow(),
+                     qPrintable(QStringLiteral(
+                         "pin label (%1x%2) ends outside its %3x%4 row")
+                         .arg(pinLabel->width())
+                         .arg(pinLabel->height())
+                         .arg(pinRow->width())
+                         .arg(pinRow->height())));
+        QVERIFY2(pinRow->width()
+                     <= menu->property("width").toInt() + 0.5,
+                 "the pin row is wider than the menu panel");
+
+        QMetaObject::invokeMethod(menu, "close");
+        QTRY_VERIFY(!menu->property("visible").toBool());
+    }
+
     void theCameraPanelTellsSelectedFromAppliedAndOffersRetry()
     {
         AppController app(AppController::MockBackend);
