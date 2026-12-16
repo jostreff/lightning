@@ -3271,7 +3271,7 @@ private Q_SLOTS:
         call.setConnectionFocusUrlsForTest({
             QStringLiteral("https://own.example.org"),
             QStringLiteral("https://other.example.org")});
-        call.setSfuGenerationForTest(7);
+        QVERIFY(setSfuGeneration(call, 7));
         const QString own = QStringLiteral("@me:example.org:MEDEV");
         call.setOwnIdentityForTest(own);
         const QString a = QStringLiteral("@a:x:A");
