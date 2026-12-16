@@ -350,8 +350,16 @@ VimKeymap::Result VimKeymap::handle(int key, Qt::KeyboardModifiers modifiers,
     default: break;
     }
 
-    if (text.size() == 1 && text.at(0).isPrint())
-        return command(text.at(0), buffer, pos);
+    if (text.size() == 1 && text.at(0).isPrint()) {
+        QChar c = text.at(0);
+        if (c.isLetter() && c.script() != QChar::Script_Latin
+            && key >= Qt::Key_Exclam && key <= Qt::Key_AsciiTilde) {
+            c = QChar(ushort(key));
+            if (c.isLetter())
+                c = text.at(0).isUpper() ? c.toUpper() : c.toLower();
+        }
+        return command(c, buffer, pos);
+    }
     if (key == Qt::Key_Tab || key == Qt::Key_Backtab
         || (key >= Qt::Key_F1 && key <= Qt::Key_F35)
         || key == Qt::Key_PageUp || key == Qt::Key_PageDown

@@ -1,5 +1,9 @@
 # Open items and the NOT TESTED inventory
 
+## 2026-12-15 — FIXED: a fresh DM's room-list preview read "Unable to decrypt" for a call event
+
+A decrypted call event now previews as "Call started"/"Call ended" (kind `call`), so a look that finds the call after its key arrived replaces the stale undecryptable marker; a still-undecryptable newest event keeps the honest placeholder.
+
 <## 2026-12-01 — OPEN CONTRACT: call media-key repair needs a fresh membership; no key request exists
 
 - No explicit repair action exists. The per-peer row for an undecryptable peer
@@ -121,14 +125,21 @@ An encrypted mention found by the post-gap fetch gets its summary card and Activ
 - Background (pinned) accounts do not watch for gaps, so their missed encrypted mentions still get no card.
 - The fetch stops at 200 events or three requests; a mention deeper in the gap gets no card and no Activity row.
 
+## 2026-12-15 — FIXED: SFU H.264/VP8 blank frames are dropped as server-injected, not decrypt failures
+
+- The exact LiveKit blank payloads (VP8 8x8 keyframe; H.264 2x2 SPS/PPS/IDR in depayloaded Annex-B, trailer clamped by `rtph264depay` into a pseudo-NAL) plus the armed room trailer are classified server-injected and dropped; near-miss frames still fail decryption. Unit-tested in call-frame-cryptor and sfu-media-engine. Live re-test owed (real-server H.264 share stop).
+
+## 2026-12-15 — FIXED (ds-login-429-wording): a rate-limited sign-in says when it retries
+
+A 429 with `retry_after_ms` on password login or the OAuth token exchange now shows "The server is limiting sign-ins; retrying in N s" with a live countdown and Cancel, waits the server's hint, and retries (also through the configured proxy); Cancel stops the wait for good.
+
+## 2026-12-15 — FIXED: resend requests on a received share with no loss
+
+Video jitterbuffers now floor the first NACK and the retry interval at 100 ms and otherwise follow the measured RTT; a packet 60 ms late draws no request, a lost one still does.
+
 ## 2026-11-21 — OPEN from the 0.10.7 package and real-server tests
 
-- Resend requests are sent with no loss: a received share logs `rtx` climbing with `rtxOk=0` and duplicates arriving (Linux and Windows receivers), ~30/s. Likely the pinned 40 ms retry firing on late-but-not-lost packets. Upstream NACK load and a misleading "Resend requests" count; not a media fault.
 - `rtp stats ... kind=audio` reports the video jitterbuffer's loss (bundled session counter); diagnostic label only.
-- When an H.264 share stops, the SFU's blank frames are logged as decrypt failures (`bad-iv-length`, tailBase62); the server-frame detector covers audio, not H.264 video.
-- Signing in while the homeserver rate-limits logins (429) shows "Signing in…" with no explanation for minutes.
-- The sender's own room-list preview of a captioned image shows the filename, the other side shows the caption.
-- A fresh test DM's room-list preview read "Unable to decrypt" for a call event.
 - The per-user MSI registers its Add/Remove entry under HKLM.
 - The AppImage bundles only libgstvpx: `LIGHTNING_SHARE_ENCODER=hardware` cannot pick nvh264enc/VA there.
 - Toast click routing on Windows not re-tested (the rig runner runs elevated); last live PASS 2026-09-12.
@@ -139,7 +150,7 @@ Fixed on branch `fix-mem-0107`: the idle trim now checks after startup and
 keeps checking without input, `--log-file` rolls to `.1` at 32 MiB, expired
 kept media files are trimmed when the account stores open, the idle live-edge
 trim is armed when the reader returns to the live edge and is no longer
-blocked by a pinned action bar, and the emoji picker's per-open growth. Three findings stay open.
+blocked by a pinned action bar, and the emoji picker's per-open growth. Two findings stay open.
 
 **Loaded history while the reader stays up in it (~22 MiB per 1,000
 messages).** The row window bounds delegates (297-331 rows throughout), not
@@ -166,17 +177,7 @@ the follow-up malloc trim returned 512 MB (RSS 1,158 -> 670 MiB). A real cap nee
 in the SDK mirror (`rust/src/timeline.rs`) that renumbers nothing the pane
 holds; not attempted for this release.
 
-**The SDK event cache has no size or age cap on disk (~1.3 KB per event).**
-matrix-sdk 0.18 offers no store limit. Its supported primitives are
-`RoomEventCache::clear()` (drops a room's persisted chunks and notifies
-observers), `EventCache::clear_all_rooms()` and `EventCacheStore::optimize()`
-(VACUUM); in memory a room with no subscriber already shrinks to its last
-chunk. A cap would be "clear rooms not opened for N days, then VACUUM", which
-needs a recorded last-open time per room and a hook after the first sync in
-`rust/src/lib.rs`/`rooms.rs`. Clearing loses no keys (they are in the crypto
-store) but makes history refetch and re-decrypt, and must never touch the open
-room or one with a thread panel. Not done this release; the manual clear in
-About remains the only shrink.
+**~~The SDK event cache has no size or age cap on disk (~1.3 KB per event).~~** FIXED: last-opened times are recorded per room, and after the first sync rooms not opened within the retention window (default 30 days, Privacy & security → Event cache) are cleared and the store vacuumed; open rooms, thread panels and keys are untouched.
 
 **The "dependency-heavy bindings" are the QML engine's guard pool, not a few
 bindings.** heaptrack put 38.5 MB at peak under
@@ -359,17 +360,11 @@ implement the filter would answer with an empty set.
 - A-obs: "rtp stats: no audio leaving ... outbound=0" every 5 s after the first
   mute and unmute while audio flows. Not located in the code or reproduced; the
   only producer is `GstCallMediaBackend::handleStats`.
-- B09: the track menu now lists each heading above its tracks (verified
-  live). A pick does not stick, and it is NOT a Qt Multimedia limit: a plain
-  `MediaPlayer` on the same file keeps `activeAudioTrack` after a pick while
-  playing and while paused (measured 2026-11-01, six steps in a standalone
-  QML run). On the real card the property reads the new value straight after
-  the write and the menu then shows the old track with NO player source
-  change in that case (a source change only appears when the 6 s clip ends:
-  `handleEndOfMedia` then `resetPlayback`, which is intended). What restores
-  the default is undetermined. MITIGATED in `06ac6bf1`, which re-applies the
-  pick when the player reverts it; root cause not found, mitigation not
-  live-verified.
+- B09 FIXED: nothing restored the default in the player — the FFmpeg
+  backend emits no `activeTracksChanged`, so the tick stayed stale, and the
+  pick lived on the card and was wiped on close (`949dd082`); the budget
+  re-apply from `06ac6bf1` is removed, the card applies the remembered pick
+  when the tracks load.
 
 ## 2026-11-01 — KNOWN LIMIT: DMs created before 0.10.3 keep stock call power levels
 
@@ -460,7 +455,7 @@ that predates the fix was NOT retested and is expected to stay refused.
 - The legacy lane's crossed offers, TURN, and real devices stay as
   `docs/live-validation.md` lists them.
 
-## 2026-10-20 — OPEN (GitHub #30/#48): a plain message Element shows is absent from the room
+## 2026-10-20 — FIXED (GitHub #30/#48): a plain message Element shows is absent from the room
 
 The report: an `m.text` (no thread, no edit) missing between two rows that
 are shown, still missing after 0.10.1 and after restarts. Every
@@ -502,6 +497,8 @@ what QML paints. Ids are hashed; no body or sender.
 LIGHTNING_TIMELINE_TRACE=1 lightning-matrix --log-file=/tmp/timeline.log
 grep -E 'timeline-trace|room_list mode' /tmp/timeline.log
 ```
+
+**Fixed:** matrix-sdk 0.20 still drops `prev_batch` on such responses, so opening a room now verifies the shown window against `/messages` and, on finding a hole, clears that room's cache and back-paginates a continuous window back in (test `a_message_skipped_by_a_nonlimited_sync_is_healed_when_the_room_opens`).
 
 ## 2026-10-20 — Live accounts Phase 1 (Labs): ported onto `main`, gate OFF, NOT TESTED live
 
@@ -4680,3 +4677,7 @@ it. FIXED is a source fact: unless an entry says otherwise, **Live: NOT TESTED**
   tone rig, so the cause is inferred from the fix. The same commit closed the two
   older follow-ups (a refused `join()` during a call now keeps that call;
   `m_deliveredKeyIndex` resets per call). Live: NOT TESTED.
+- **FIXED — the sender's own room-list preview of a captioned image showed the
+  filename.** Per MSC2530 a body differing from the filename is the caption;
+  `EventPreview::summaryToken` now previews it for image/video/audio/file, as
+  the Rust latest-event preview already did. Live: NOT TESTED.

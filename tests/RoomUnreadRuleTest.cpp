@@ -71,7 +71,7 @@ private Q_SLOTS:
         QCOMPARE(onlyMuted.total, 0);
     }
 
-    void aMutedUnreadRoomIsListedButNeverCounted()
+    void aMutedMarkedUnreadRoomIsListedButNeverCounted()
     {
         RoomInfo r = room(QStringLiteral("!m:x"), 0);
         r.markedUnread = true;
@@ -83,8 +83,13 @@ private Q_SLOTS:
         QVERIFY(!s.any);
 
         RoomInfo plain = room(QStringLiteral("!p:x"), 3, true);
-        QVERIFY(roomunread::listsAsUnread(plain, roomunread::kModeMute));
+        QVERIFY(!roomunread::listsAsUnread(plain, roomunread::kModeMute));
         QVERIFY(!roomunread::countsAsUnread(plain, roomunread::kModeMute));
+
+        RoomInfo markedWithNew = room(QStringLiteral("!mn:x"), 2, true);
+        markedWithNew.markedUnread = true;
+        QVERIFY(!roomunread::listsAsUnread(markedWithNew, roomunread::kModeMute));
+        QVERIFY(!roomunread::countsAsUnread(markedWithNew, roomunread::kModeMute));
         QVERIFY(!roomunread::listsAsUnread(room(QStringLiteral("!r:x"), 0),
                                            roomunread::kModeAllMessages));
         QVERIFY(roomunread::listsAsUnread(plain, roomunread::kModeAllMessages));
@@ -312,7 +317,13 @@ private Q_SLOTS:
         const QString rule = read("src/matrix/RoomUnreadRule.h");
         const int lists_ = rule.indexOf(QStringLiteral("inline bool listsAsUnread("));
         QVERIFY(lists_ >= 0);
-        QVERIFY(rule.mid(lists_, 200).contains(QStringLiteral("countsAsUnread(r, mode) ||")));
+        QVERIFY(rule.mid(lists_, 300).contains(QStringLiteral("countsAsUnread(r, mode)")));
+        QVERIFY(rule.mid(lists_, 300).contains(
+                    QStringLiteral("(baseMode(mode) == kModeMute && r.markedUnread")));
+        QVERIFY(rule.mid(lists_, 300).contains(
+                    QStringLiteral("&& r.unreadCount <= 0 && !r.hasUnreadMessages")));
+        QVERIFY(rule.mid(lists_, 300).contains(
+                    QStringLiteral("&& r.highlightCount <= 0);")));
         const int recent = lists.indexOf(QStringLiteral("QVariantList RoomListModel::recentRooms"));
         QVERIFY(recent >= 0);
         QVERIFY2(!lists.mid(recent, 1800).contains(

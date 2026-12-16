@@ -74,9 +74,11 @@ Item {
         }
         _failed = true
     }
-    // Deferred: this runs inside _wants' own evaluation, and the viewport check
-    // writes _inViewport, which _wants reads.
-    on_WantsChanged: Qt.callLater(root._apply)
+    // Deferred: _apply writes _inViewport, which _wants reads; a Timer, not Qt.callLater, so destruction cancels it.
+    Timer { id: applyLater; interval: 0; onTriggered: root._apply() }
+    Timer { id: askLater; interval: 0; onTriggered: root._ask() }
+    Timer { id: errorLater; interval: 0; onTriggered: root._error() }
+    on_WantsChanged: applyLater.restart()
     function _apply() {
         _checkViewport()
         _ask()
@@ -107,7 +109,7 @@ Item {
             onPlayingChanged: {
                 if (!bannerImage.playing
                     && bannerImage.status === AnimatedImage.Ready)
-                    Qt.callLater(root._ask)
+                    askLater.restart()
             }
             fillMode: root.fillMode
             asynchronous: true
@@ -117,7 +119,7 @@ Item {
             smooth: true
             onStatusChanged: {
                 if (status === AnimatedImage.Error)
-                    Qt.callLater(root._error)
+                    errorLater.restart()
             }
         }
     }

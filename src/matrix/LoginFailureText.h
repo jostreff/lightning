@@ -115,6 +115,11 @@ inline QString passwordText(const QString &reason, const QString &message)
     // still match.
     if (isProxyReason(reason))
         return proxyText(reason);
+    if (reason == QLatin1String("cancelled"))
+        return QCoreApplication::translate(
+            "RustSdkMatrixClient",
+            "Stopped waiting for the server. If it still completes this "
+            "sign-in, the account may open on its own.");
     if (reason.endsWith(QLatin1String("_M_FORBIDDEN")))
         return QCoreApplication::translate("RustSdkMatrixClient",
                                            "Wrong username or password.");
