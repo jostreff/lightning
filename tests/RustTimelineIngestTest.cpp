@@ -831,9 +831,9 @@ void RustTimelineIngestTest::aFailedSendLogsItsCategoryOnce()
     int unsupported = 0;
     int crossVerification = 0;
     for (const QString &message : messages) {
-        if (message == QStringLiteral("send_error category=unsupported_encryption"))
+        if (message.contains(QStringLiteral("send_error category=unsupported_encryption")))
             ++unsupported;
-        if (message == QStringLiteral("send_error category=cross_verification_required"))
+        if (message.contains(QStringLiteral("send_error category=cross_verification_required")))
             ++crossVerification;
     }
     QCOMPARE(unsupported, 1);

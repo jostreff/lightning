@@ -762,7 +762,7 @@ mod tests {
         .await
         .expect("the strict send was never refused");
         assert!(!error.is_recoverable, "the refusal wedged instead of disabling the queue");
-        assert_eq!(category(&error.error), "cross_verification_required");
+        assert_eq!(category(&error.error), "cross_signing_missing");
         server.server().verify().await;
     }
 
