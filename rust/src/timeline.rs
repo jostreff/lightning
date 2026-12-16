@@ -5210,10 +5210,8 @@ mod late_call_invite_tests {
     async fn import_inbound(client: &Client, inbound: InboundGroupSession) {
         use matrix_sdk_base::crypto::store::types::Changes;
         use matrix_sdk_base::crypto::store::CryptoStore;
-        let machine = client
-            .olm_machine_for_testing()
-            .await
-            .expect("olm machine");
+        let guard = client.olm_machine_for_testing().await;
+        let machine = guard.as_ref().expect("olm machine");
         machine
             .store()
             .save_changes(Changes {
