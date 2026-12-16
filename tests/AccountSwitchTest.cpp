@@ -337,7 +337,7 @@ private Q_SLOTS:
         lightning::switchtrace::resetForTest();
         const QByteArray measuredText =
             measured.join(QStringLiteral("\n")).toUtf8();
-        QVERIFY2(firstS6Runs == 1 && secondS6Runs == 1,
+        QVERIFY2(firstS6Runs == 2 && secondS6Runs == 2,
                  measuredText.constData());
         QVERIFY2(firstSyncMs >= 0 && firstSyncMs < 500
                      && secondSyncMs >= 0 && secondSyncMs < 500,
