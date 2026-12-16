@@ -4644,6 +4644,10 @@ private Q_SLOTS:
     {
         KeyLaneCall c({ QStringLiteral("ADEV"), QStringLiteral("BDEV") });
         c.call.setKeyTimingForTest(100, 0, 60000);
+        c.answerMembership({
+            KeyLaneCall::memberFor(QStringLiteral("ADEV"), 1000),
+            KeyLaneCall::memberFor(QStringLiteral("BDEV"), 1000),
+        });
         c.sfuJoin(QStringLiteral("ADEV"), QStringLiteral("PA_A1"));
         c.sfuJoin(QStringLiteral("BDEV"), QStringLiteral("PA_B1"));
         c.call.startKeyLaneForTest();
