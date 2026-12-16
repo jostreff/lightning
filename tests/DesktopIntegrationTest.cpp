@@ -137,6 +137,61 @@ private Q_SLOTS:
         }
     }
 
+    void windowsAndMacosPinTheirRendererAndSkipTheGlProbe()
+    {
+        const QString main =
+            readAll(QStringLiteral(SOURCE_DIR "/src/main.cpp"));
+        QVERIFY2(!main.isEmpty(), "src/main.cpp missing");
+        const int d3d = main.indexOf(QStringLiteral(
+            "QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);"));
+        const int metal = main.indexOf(QStringLiteral(
+            "QQuickWindow::setGraphicsApi(QSGRendererInterface::Metal);"));
+        const int probe = main.indexOf(QStringLiteral("QOpenGLContext probe;"));
+        const int software = main.indexOf(QStringLiteral(
+            "QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);"));
+        QVERIFY2(d3d > 0 && metal > 0 && probe > 0 && software > 0,
+                 "a graphics-API pin or the GL probe is gone");
+        QCOMPARE(main.count(QStringLiteral("QOpenGLContext probe;")), 1);
+        QVERIFY2(d3d < metal && metal < probe && probe < software,
+                 "the GL probe is not confined to the branch after the "
+                 "Windows and macOS pins, so a throwaway context can still "
+                 "be created there");
+        const int winDir = main.lastIndexOf(
+            QStringLiteral("#if defined(Q_OS_WIN)"), d3d);
+        const QString winBranch = main.mid(winDir, d3d - winDir);
+        QVERIFY2(winDir > 0 && !winBranch.contains(QStringLiteral("glUsable"))
+                     && !winBranch.contains(
+                         QStringLiteral("qEnvironmentVariableIsEmpty")),
+                 "the Direct3D 11 pin is conditional, not unconditional");
+        const int macDir = main.lastIndexOf(
+            QStringLiteral("#elif defined(Q_OS_MACOS)"), metal);
+        const QString macBranch = main.mid(macDir, metal - macDir);
+        QVERIFY2(macDir > d3d && !macBranch.contains(QStringLiteral("glUsable"))
+                     && !macBranch.contains(
+                         QStringLiteral("qEnvironmentVariableIsEmpty")),
+                 "the Metal pin is conditional, not unconditional");
+        const int elseAt = main.indexOf(QStringLiteral("#else"), metal);
+        QVERIFY2(elseAt > metal && elseAt < probe,
+                 "the GL probe is not in the non-Windows/macOS #else branch");
+        const QString probeBranch = main.mid(elseAt, probe - elseAt);
+        for (const char *exempt : { "qEnvironmentVariableIsEmpty(\"QSG_RHI_BACKEND\")",
+                                    "qEnvironmentVariableIsEmpty(\"QT_QUICK_BACKEND\")",
+                                    "QLatin1String(\"offscreen\")",
+                                    "QLatin1String(\"minimal\")" }) {
+            QVERIFY2(probeBranch.contains(QLatin1String(exempt)),
+                     qPrintable(QStringLiteral(
+                         "the probe lost its %1 exemption").arg(QLatin1String(exempt))));
+        }
+        QVERIFY2(main.mid(probe, software - probe)
+                     .contains(QStringLiteral("if (!glUsable)")),
+                 "the software fallback is no longer tied to the probe failing");
+        const int endifAt = main.indexOf(QStringLiteral("#endif"), software);
+        const int zoomAt =
+            main.indexOf(QStringLiteral("if (zoomEnvSetHere)"), software);
+        QVERIFY2(endifAt > software && endifAt < zoomAt,
+                 "the platform branch is not closed before startup continues");
+    }
+
     // The binary and CMake target are `lightning-matrix`, but the persistent
     // identity (QSettings names, store roots) must not follow: renaming it
     // would sign every existing install out. Both halves are pinned.

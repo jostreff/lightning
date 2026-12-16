@@ -41,6 +41,7 @@ public:
     // Returns -1 when the room is invalid or the list is full.
     int openInNewTab(const QString &room);
     void select(int index);
+    bool move(int from, int to);
     int close(int index);
     void clear();
 

@@ -738,7 +738,40 @@ private Q_SLOTS:
         const QString picker = read(QStringLiteral("GifPicker.qml"));
         const QString settings = read(QStringLiteral("SettingsScreen.qml"));
         QVERIFY(delegate.contains(QStringLiteral("gifMode: MotionPolicy.mode")));
-        QVERIFY(delegate.contains(QStringLiteral("MotionPolicy.plays(gifHovered)")));
+        QVERIFY(delegate.contains(
+            QStringLiteral("MotionPolicy.plays(imageGifHover.hovered)")));
+        QVERIFY(delegate.contains(
+            QStringLiteral("MotionPolicy.plays(stickerHover.hovered)")));
+        const qsizetype gifLoader = delegate.indexOf(
+            QStringLiteral("id: gifStarLoader"));
+        const qsizetype gifHover = delegate.indexOf(
+            QStringLiteral("id: imageGifHover"));
+        QVERIFY(gifLoader > 0 && gifHover > gifLoader);
+        const qsizetype cardAnim = delegate.indexOf(
+            QStringLiteral("linkPreviewCardAnimation"));
+        const qsizetype cardHover = delegate.indexOf(
+            QStringLiteral("id: cardMediaHover"));
+        QVERIFY(cardAnim > 0 && cardHover > cardAnim);
+        const QString stickerPicker = read(QStringLiteral("StickerPicker.qml"));
+        const qsizetype tilePlays = stickerPicker.indexOf(
+            QStringLiteral("MotionPolicy.plays(tileHover.hovered)"));
+        const qsizetype tileMouse = stickerPicker.indexOf(
+            QStringLiteral("MouseArea {"), tilePlays);
+        const qsizetype tileHoverAt = stickerPicker.indexOf(
+            QStringLiteral("HoverHandler { id: tileHover }"));
+        QVERIFY(tilePlays > 0 && tileMouse > tilePlays
+                && tileHoverAt > tileMouse);
+        const QString avatarViewAction =
+            read(QStringLiteral("AvatarViewAction.qml"));
+        QVERIFY(!avatarViewAction.contains(QStringLiteral("HoverHandler")));
+        QVERIFY(avatarViewAction.contains(
+            QStringLiteral("property: \"hoverCursorShape\"")));
+        const QString avatar = read(QStringLiteral("Avatar.qml"));
+        QVERIFY(avatar.contains(
+            QStringLiteral("readonly property bool hovered:")));
+        const QString composer = read(QStringLiteral("MessageComposerBar.qml"));
+        QVERIFY(!composer.contains(QStringLiteral("accountCueHover")));
+        QVERIFY(composer.contains(QStringLiteral("accountCue.hovered")));
         QVERIFY(!delegate.contains(QStringLiteral("app.settings.gifAutoplay")));
         QVERIFY(delegate.contains(QStringLiteral("app.settings.videoPrefetchEnabled")));
         QVERIFY(delegate.contains(QStringLiteral("app.settings.videoPrefetchMaxMb")));

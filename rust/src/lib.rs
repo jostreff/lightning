@@ -12119,8 +12119,8 @@ impl UpdateMarks {
     }
 
     /// True when the newest mark moved and wants persisting.
-    fn note(&mut self, now_ms: u64) -> bool {
-        if now_ms.saturating_sub(self.newest) < ROOM_UPDATE_MARK_MS {
+    fn note(&mut self, now_ms: u64, had_update: bool) -> bool {
+        if !had_update || now_ms.saturating_sub(self.newest) < ROOM_UPDATE_MARK_MS {
             return false;
         }
         self.since = self.newest;
@@ -12300,7 +12300,7 @@ fn spawn_unread_gap_watch_on(
             }
             let batch_ms = push_verdict::now_ms();
             newest_seen.fetch_max(batch_ms, Ordering::SeqCst);
-            if marks.note(batch_ms) {
+            if marks.note(batch_ms, !rooms.is_empty()) {
                 let _ = client
                     .state_store()
                     .set_custom_value_no_read(LAST_ROOM_UPDATE_KEY, marks.newest.to_string().into_bytes())
@@ -18292,11 +18292,10 @@ async fn run_authoritative_sync(
             .abort_handle(),
         )
     });
-    let _unread_gap_watch = background
-        .is_none()
-        .then(|| AbortOnDrop(
-            spawn_unread_gap_watch(&client, &events, &sync_notify, &timelines, persist_handle.clone()).abort_handle(),
-        ));
+    let _unread_gap_watch = AbortOnDrop(
+        spawn_unread_gap_watch(&client, &events, &sync_notify, &timelines, persist_handle.clone())
+            .abort_handle(),
+    );
     let _key_watch = background.is_none().then(|| {
         AbortOnDrop(tokio::spawn(watch_room_keys_for_index_all(
             client.clone(), Arc::clone(&index_all))).abort_handle())
@@ -24288,13 +24287,23 @@ mod tests {
     #[test]
     fn a_catch_up_keeps_the_update_mark_from_before_it() {
         let mut marks = super::UpdateMarks::starting(Some(1_000), 500_000);
-        assert!(marks.note(500_000));
-        assert!(!marks.note(500_500));
+        assert!(marks.note(500_000, true));
+        assert!(!marks.note(500_500, true));
         assert_eq!(marks.since, 1_000);
-        assert!(marks.note(560_000));
+        assert!(marks.note(560_000, true));
         assert_eq!((marks.since, marks.newest), (500_000, 560_000));
         assert_eq!(super::UpdateMarks::starting(None, 9_000).since, 0);
         assert_eq!(super::UpdateMarks::starting(None, 9_000).newest, 9_000);
+    }
+
+    #[test]
+    fn an_empty_broadcast_never_advances_the_update_marks() {
+        let mut marks = super::UpdateMarks::starting(Some(1_000), 500_000);
+        assert!(!marks.note(560_000, false));
+        assert!(!marks.note(9_000_000, false));
+        assert_eq!((marks.since, marks.newest), (1_000, 1_000));
+        assert!(marks.note(9_000_001, true));
+        assert_eq!((marks.since, marks.newest), (1_000, 9_000_001));
     }
 
     #[test]
@@ -39172,7 +39181,8 @@ mod sync_payload_tests {
 mod ignore_preview_wiring_tests {
     use super::{carry_previews_across_ignore_change, room_payload, spawn_preview_looks};
     use crate::previewbackfill::{
-        remembered, set_ignored, Backfill, IgnoreTouched, Remembered, RunGuard,
+        note_shown, remembered, set_ignored, Backfill, IgnoreTouched, LatestSnapshot, Remembered,
+        RunGuard,
     };
     use matrix_sdk::ruma::{owned_device_id, room_id, OwnedRoomId, OwnedUserId};
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
@@ -39309,6 +39319,47 @@ mod ignore_preview_wiring_tests {
         )
         .await;
         assert!(carried.1.is_empty(), "no change, no refresh: {carried:?}");
+        drop(run);
+    }
+
+    #[tokio::test]
+    async fn an_ignore_change_refreshes_a_room_whose_latest_event_shows_no_preview() {
+        let server = MatrixMockServer::new().await;
+        let client = client_as(&server, "@carry-noline:localhost").await;
+        let kept_room =
+            server.sync_joined_room(&client, room_id!("!carry-noline:localhost")).await;
+        let left_room =
+            server.sync_joined_room(&client, room_id!("!carry-noline-left:localhost")).await;
+        let own = client.user_id().unwrap().to_owned();
+        let run = RunGuard::new(own.clone());
+        // No timeline load: the SDK latest is our own join, so the last payload
+        // noted a snapshot with no preview line and no backfill ever looked.
+        // C++ keeps its previous preview on such payloads, so the ignored
+        // sender's cached line survives unless the room is refreshed.
+        note_shown(&own, kept_room.room_id(), LatestSnapshot {
+            preview: String::new(), ts: 40, sender: Some(own.clone()),
+        });
+        note_shown(&own, left_room.room_id(), LatestSnapshot {
+            preview: String::new(), ts: 0, sender: Some(own.clone()),
+        });
+
+        let carried = carry_previews_across_ignore_change(
+            &client,
+            &run,
+            &mut Backfill::default(),
+            &mut IgnoreTouched::default(),
+            &["@bob:localhost".to_string()],
+        )
+        .await;
+        assert!(
+            carried.1.iter().any(|id| id == kept_room.room_id().as_str()),
+            "a no-line latest event must be refreshed: {carried:?}"
+        );
+        assert!(
+            carried.1.iter().any(|id| id == left_room.room_id().as_str()),
+            "a blank latest event must be refreshed: {carried:?}"
+        );
+        assert_eq!(remembered(&own, kept_room.room_id()), Some(Remembered::Place(40)));
         drop(run);
     }
 }

@@ -30,8 +30,10 @@ Item {
     Keys.onEnterPressed: activate()
     Keys.onSpacePressed: activate()
 
-    HoverHandler {
-        cursorShape: Qt.PointingHandCursor
+    Binding {
+        target: root.avatar
+        property: "hoverCursorShape"
+        value: root.available ? Qt.PointingHandCursor : Qt.ArrowCursor
     }
     TapHandler {
         gesturePolicy: TapHandler.WithinBounds

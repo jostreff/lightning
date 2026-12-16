@@ -2570,6 +2570,12 @@ int main(int argc, char *argv[])
                      &instanceGuard,
                      &lightning::SingleInstanceGuard::stopListening);
 
+    // A throwaway GL context is itself a hang surface on a broken ICD.
+#if defined(Q_OS_WIN)
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
+#elif defined(Q_OS_MACOS)
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Metal);
+#else
     if (qEnvironmentVariableIsEmpty("QSG_RHI_BACKEND")
         && qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND")
         && QGuiApplication::platformName() != QLatin1String("offscreen")
@@ -2587,17 +2593,6 @@ int main(int argc, char *argv[])
             }
         }
         if (!glUsable) {
-#if defined(Q_OS_WIN)
-            QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
-            qInfo("lightning: no usable OpenGL context on the \"%s\" platform "
-                  "- using Direct3D 11, which renders video normally.",
-                  qUtf8Printable(QGuiApplication::platformName()));
-#elif defined(Q_OS_MACOS)
-            QQuickWindow::setGraphicsApi(QSGRendererInterface::Metal);
-            qInfo("lightning: no usable OpenGL context on the \"%s\" platform "
-                  "- using Metal, which renders video normally.",
-                  qUtf8Printable(QGuiApplication::platformName()));
-#else
             QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
             qWarning("lightning: no usable OpenGL context on the \"%s\" "
                      "platform - falling back to the software renderer. "
@@ -2605,9 +2600,9 @@ int main(int argc, char *argv[])
                      "this renderer; audio is unaffected. Set "
                      "QT_QUICK_BACKEND to override.",
                      qUtf8Printable(QGuiApplication::platformName()));
-#endif
         }
     }
+#endif
     if (zoomEnvSetHere)
         qunsetenv("QT_SCALE_FACTOR");
     {

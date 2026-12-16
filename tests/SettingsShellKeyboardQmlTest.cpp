@@ -823,12 +823,12 @@ private slots:
 
         auto *heading = item("shortcutsHeading");
         QVERIFY(heading);
-        auto *column = heading->parentItem();
-        QVERIFY(column);
         auto *practice = item("shortcutPracticeCard");
         auto *reservedKeys = item("shortcutReservedKeysHelp");
         QVERIFY(practice);
         QVERIFY(reservedKeys);
+        auto *column = practice->parentItem();
+        QVERIFY(column);
         QTRY_VERIFY(reservedKeys->y() > practice->y());
 
         QList<QQuickItem *> cards;

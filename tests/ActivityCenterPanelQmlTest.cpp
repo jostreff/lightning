@@ -95,8 +95,11 @@ QtObject {
         property string lastOpened: ""
         property int openCalls: 0
         property int threadActivityRevision: 0
+        property var callCounts: ({ catchUp: 0, threadActivity: 0 })
         property var digest: ({ total: 0 })
-        function catchUp() { return digest }
+        function catchUp() { callCounts.catchUp += 1; return digest }
+        function threadActivity(scope) { callCounts.threadActivity += 1; return [] }
+        function refreshThreadFollowing() {}
         property string lastOpenedEvent: ""
         function openEvent(r, e, t) { lastOpenedEvent = r + "|" + e + "|" + t }
         function open(id) { lastOpened = id; openCalls += 1 }
@@ -1228,6 +1231,29 @@ private Q_SLOTS:
         QCOMPARE(f.activity->property("lastOpenedEvent").toString(),
                  QStringLiteral("!r:x|$t|$root"));
         QTRY_VERIFY(!f.panel->property("visible").toBool());
+        QVERIFY2(f.warnings.isEmpty(), qPrintable(f.warnings.join('\n')));
+    }
+
+        // Perf sweep: a closed panel must not recompute the catch-up digest
+        // or rescan thread rows on every sync burst revision bump.
+    void aClosedPanelDoesNotRecomputeDigestOrThreadRowsOnBursts()
+    {
+        Fixture f;
+        QVERIFY(make(f, false));
+        f.activity->setProperty("filter", QStringLiteral("threads"));
+        settle();
+        const auto calls = [&f](const QString &name) {
+            return f.activity->property("callCounts").value<QVariantMap>().value(name).toInt();
+        };
+        const int catchUps = calls(QStringLiteral("catchUp"));
+        const int threadRows = calls(QStringLiteral("threadActivity"));
+        f.activity->setProperty("threadActivityRevision", 41);
+        settle();
+        QCOMPARE(calls(QStringLiteral("catchUp")), catchUps);
+        QCOMPARE(calls(QStringLiteral("threadActivity")), threadRows);
+        QMetaObject::invokeMethod(f.panel, "openThreads");
+        settle();
+        QVERIFY(calls(QStringLiteral("threadActivity")) > threadRows);
         QVERIFY2(f.warnings.isEmpty(), qPrintable(f.warnings.join('\n')));
     }
 

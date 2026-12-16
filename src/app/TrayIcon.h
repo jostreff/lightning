@@ -37,19 +37,20 @@ public:
 
     static QPixmap macTemplateBadged(const QPixmap &base, const QString &label);
 
-    bool showMessage(const QString &title, const QString &body,
-                     const QImage &image, bool platformSound);
+    virtual bool showMessage(const QString &title, const QString &body,
+                             const QImage &image, bool platformSound);
 
     static int balloonTimeoutMs(bool isMac);
 
-    // Takes the balloon showMessage() raised off the screen where the
-    // platform allows it: on Windows NIF_INFO with an empty szInfo removes it
-    // (and anything the shell queued behind it). Qt has no such call, so
-    // elsewhere this does nothing.
-    void hideMessage();
-    // Whether hideMessage() can take a balloon down here: Windows only. Where
-    // it cannot, an old balloon stays clickable (macOS Notification Center),
-    // so NotificationManager cannot assume a click is the latest balloon.
+    // Withdraws the balloon carrying `tag` in `group` where the platform
+    // can: no current delivery is withdrawable (a legacy Windows balloon
+    // promoted to the Action Center ignores NIM_MODIFY), so a no-op until
+    // Windows delivery is a WinRT toast removable by tag/group.
+    virtual void hideMessage(const QString &tag, const QString &group);
+    // Whether hideMessage() can take a balloon down here. False until a
+    // delivery exists that history-removal actually removes; where false,
+    // an old balloon stays clickable, so NotificationManager cannot assume
+    // a click is the latest balloon.
     static bool canWithdrawBalloon();
     static int balloonHoldMs();
     static int balloonHoldMsFor(int durationSeconds);
@@ -93,7 +94,6 @@ private:
     bool showNativeBalloon(const QString &title, const QString &body,
                            const QImage &image, bool platformSound);
     void releaseBalloonIcon();
-    void hideNativeBalloon();
     void *m_balloonIcon = nullptr;
 #endif
 

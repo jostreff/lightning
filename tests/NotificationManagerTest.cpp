@@ -62,6 +62,30 @@ QVariantMap messagePayload(const QString &room, const QString &eventId,
                         { QStringLiteral("threadRootId"), threadRootId },
                         { QStringLiteral("accountUserId"), account } };
 }
+
+class RecordingTray : public TrayIcon
+{
+public:
+    bool showMessage(const QString &title, const QString &, const QImage &,
+                     bool) override
+    {
+        if (failNextShow) {
+            failNextShow = false;
+            return false;
+        }
+        shownTitles.append(title);
+        return true;
+    }
+    void hideMessage(const QString &tag, const QString &group) override
+    {
+        removals.append(tag);
+        removalGroups.append(group);
+    }
+    QStringList shownTitles;
+    QStringList removals;
+    QStringList removalGroups;
+    bool failNextShow = false;
+};
 }
 
 class NotificationManagerTest : public QObject
@@ -154,6 +178,11 @@ private Q_SLOTS:
     void anAccountClearEmptiesOnlyItsBalloons();
     void aDisplacedBalloonBringsBackNothingReadOrCleared();
     void aReadRoomLeavesTheBalloonSummary();
+    void withdrawingAShownBalloonRemovesItsTagOnceAndClickStillResolves();
+    void aWithdrawnSummaryThreadLeavesTheOtherThreadShown();
+    void aFailedBalloonShowKeepsTheBalloonOnScreen();
+    void twoGenericBalloonsKeepSeparateRecords();
+    void withdrawingANonLatestBalloonRemovesOnlyItsTag();
     void theBalloonHoldFollowsTheNotificationDuration();
     void theSenderIsNamedTheSameWhicheverPathDeliveredIt();
     void anEditFromTheLiveSyncRefreshesAWaitingCardOnlyIfValid();
@@ -3802,6 +3831,224 @@ void NotificationManagerTest::aReadRoomLeavesTheBalloonSummary()
     QSignalSpy opened(&manager, &NotificationManager::openRequested);
     QMetaObject::invokeMethod(&manager, "onFallbackMessageClicked");
     QCOMPARE(opened.count(), 0);
+}
+
+void NotificationManagerTest::withdrawingAShownBalloonRemovesItsTagOnceAndClickStillResolves()
+{
+    QVERIFY(!TrayIcon::canWithdrawBalloon());
+    RecordingTray tray;
+    NotificationManager manager;
+    manager.setFallbackTray(&tray);
+    manager.setBalloonWithdrawableForTest(true);
+    manager.setBalloonHoldMsForTest(60000);
+    QSignalSpy opened(&manager, &NotificationManager::openRequested);
+    TimelineEvent a = textIn(QStringLiteral("!a:example.org"),
+                             QStringLiteral("$a1:example.org"));
+    a.threadRootId = QStringLiteral("$roota:example.org");
+    manager.processEvent(a, baseContext());
+    QCOMPARE(tray.shownTitles.count(), 1);
+    const QString tagA = manager.shownBalloonTagForTest(
+        QStringLiteral("$a1:example.org"));
+    const QString groupA = manager.shownBalloonGroupForTest(
+        QStringLiteral("$a1:example.org"));
+    QVERIFY(!tagA.isEmpty());
+    QVERIFY(tagA.size() <= 16);
+    QVERIFY(!groupA.isEmpty());
+    QVERIFY(groupA.size() <= 16);
+    QMetaObject::invokeMethod(&manager, "onFallbackMessageClicked");
+    QCOMPARE(opened.count(), 1);
+    QCOMPARE(opened.at(0).at(0).toString(), QStringLiteral("!a:example.org"));
+    QCOMPARE(opened.at(0).at(1).toString(), QStringLiteral("$a1:example.org"));
+    QCOMPARE(opened.at(0).at(2).toString(), QStringLiteral("$roota:example.org"));
+    QVERIFY(tray.removals.isEmpty());
+    QVERIFY(manager.shownBalloonTagForTest(
+                QStringLiteral("$a1:example.org"))
+                .isEmpty());
+    TimelineEvent b = textIn(QStringLiteral("!b:example.org"),
+                             QStringLiteral("$b1:example.org"));
+    b.threadRootId = QStringLiteral("$rootb:example.org");
+    manager.processEvent(b, baseContext());
+    const QString tagB = manager.shownBalloonTagForTest(
+        QStringLiteral("$b1:example.org"));
+    const QString groupB = manager.shownBalloonGroupForTest(
+        QStringLiteral("$b1:example.org"));
+    QVERIFY(!tagB.isEmpty());
+    QVERIFY(tagB != tagA);
+    QVERIFY(manager.balloonOnScreenForTest());
+    manager.withdrawEvent(QStringLiteral("$b1:example.org"));
+    QCOMPARE(tray.removals, QStringList{ tagB });
+    QCOMPARE(tray.removalGroups, QStringList{ groupB });
+    QVERIFY(!manager.balloonOnScreenForTest());
+    QVERIFY(manager.shownBalloonTagForTest(
+                QStringLiteral("$b1:example.org"))
+                .isEmpty());
+    QCOMPARE(manager.shownBalloonCountForTest(), 0);
+    manager.withdrawEvent(QStringLiteral("$b1:example.org"));
+    manager.closeRoomNotifications(QStringLiteral("!b:example.org"));
+    QCOMPARE(tray.removals, QStringList{ tagB });
+    QMetaObject::invokeMethod(&manager, "onFallbackMessageClicked");
+    QCOMPARE(opened.count(), 1);
+    manager.setBalloonHoldMsForTest(50);
+    manager.processEvent(textIn(QStringLiteral("!c:example.org"),
+                                QStringLiteral("$c1:example.org")),
+                         baseContext());
+    const QString tagC = manager.shownBalloonTagForTest(
+        QStringLiteral("$c1:example.org"));
+    QVERIFY(!tagC.isEmpty());
+    QTRY_VERIFY(!manager.balloonOnScreenForTest());
+    QVERIFY(!manager.shownBalloonTagForTest(
+                 QStringLiteral("$c1:example.org"))
+                 .isEmpty());
+    manager.withdrawEvent(QStringLiteral("$c1:example.org"));
+    QCOMPARE(tray.removals, (QStringList{ tagB, tagC }));
+}
+
+void NotificationManagerTest::aWithdrawnSummaryThreadLeavesTheOtherThreadShown()
+{
+    RecordingTray tray;
+    NotificationManager manager;
+    manager.setFallbackTray(&tray);
+    manager.setBalloonWithdrawableForTest(true);
+    manager.setBalloonHoldMsForTest(50);
+    const auto threadEvent = [](const QString &eventId, const QString &root) {
+        TimelineEvent event = textIn(QStringLiteral("!a:example.org"), eventId);
+        event.threadRootId = root;
+        return event;
+    };
+    manager.processEvent(threadEvent(QStringLiteral("$m1:example.org"),
+                                     QStringLiteral("$t1:example.org")),
+                         baseContext());
+    QCOMPARE(tray.shownTitles.count(), 1);
+    manager.setBalloonHoldMsForTest(60000);
+    manager.processEvent(threadEvent(QStringLiteral("$m2:example.org"),
+                                     QStringLiteral("$t2:example.org")),
+                         baseContext());
+    manager.processEvent(threadEvent(QStringLiteral("$m3:example.org"),
+                                     QStringLiteral("$t3:example.org")),
+                         baseContext());
+    QCOMPARE(manager.pendingBalloonEntriesForTest(), 2);
+    QTRY_COMPARE(tray.shownTitles.count(), 2);
+    const QString tag3 = manager.shownBalloonTagForTest(
+        QStringLiteral("$m3:example.org"));
+    const QString group3 = manager.shownBalloonGroupForTest(
+        QStringLiteral("$m3:example.org"));
+    QVERIFY(!tag3.isEmpty());
+    QVERIFY(!group3.isEmpty());
+    manager.withdrawEvent(QStringLiteral("$m3:example.org"));
+    QCOMPARE(tray.removals, QStringList{ tag3 });
+    QCOMPARE(tray.removalGroups, QStringList{ group3 });
+    QCOMPARE(tray.shownTitles.count(), 3);
+    QSignalSpy opened(&manager, &NotificationManager::openRequested);
+    QMetaObject::invokeMethod(&manager, "onFallbackMessageClicked");
+    QCOMPARE(opened.count(), 1);
+    QCOMPARE(opened.at(0).at(0).toString(), QStringLiteral("!a:example.org"));
+    QCOMPARE(opened.at(0).at(1).toString(), QStringLiteral("$m2:example.org"));
+    QCOMPARE(opened.at(0).at(2).toString(), QStringLiteral("$t2:example.org"));
+}
+
+void NotificationManagerTest::aFailedBalloonShowKeepsTheBalloonOnScreen()
+{
+    RecordingTray tray;
+    NotificationManager manager;
+    manager.setFallbackTray(&tray);
+    manager.setBalloonWithdrawableForTest(true);
+    manager.setBalloonHoldMsForTest(200);
+    manager.processEvent(textIn(QStringLiteral("!a:example.org"),
+                                QStringLiteral("$a1:example.org")),
+                         baseContext());
+    QCOMPARE(tray.shownTitles.count(), 1);
+    QVERIFY(manager.balloonOnScreenForTest());
+    manager.setBalloonHoldMsForTest(60000);
+    manager.processEvent(textIn(QStringLiteral("!b:example.org"),
+                                QStringLiteral("$b1:example.org")),
+                         baseContext());
+    QCOMPARE(manager.pendingBalloonEntriesForTest(), 1);
+    tray.failNextShow = true;
+    TimelineEvent mention = textIn(QStringLiteral("!b:example.org"),
+                                   QStringLiteral("$b2:example.org"));
+    mention.mentionsMe = true;
+    manager.processEvent(mention, baseContext());
+    QVERIFY(tray.removals.isEmpty());
+    QVERIFY(manager.balloonOnScreenForTest());
+    QTRY_COMPARE(tray.shownTitles.count(), 2);
+    QVERIFY(manager.balloonOnScreenForTest());
+}
+
+void NotificationManagerTest::twoGenericBalloonsKeepSeparateRecords()
+{
+    RecordingTray tray;
+    NotificationManager manager;
+    manager.setFallbackTray(&tray);
+    manager.setBalloonWithdrawableForTest(false);
+    const QString groupOne = QStringLiteral("g") + QChar(0x1f)
+        + QStringLiteral("one");
+    const QString groupTwo = QStringLiteral("g") + QChar(0x1f)
+        + QStringLiteral("two");
+    const auto genericPayload = [](const QString &group) {
+        return QVariantMap{
+            { QStringLiteral("roomId"), QString() },
+            { QStringLiteral("eventId"), QString() },
+            { QStringLiteral("threadRootId"), QString() },
+            { QStringLiteral("group"), group },
+        };
+    };
+    manager.deliverThroughTrayForTest(genericPayload(groupOne));
+    const QString tagOne = manager.shownBalloonTagForGroupForTest(groupOne);
+    const QString shownGroupOne =
+        manager.shownBalloonGroupForGroupForTest(groupOne);
+    QVERIFY(!tagOne.isEmpty());
+    QVERIFY(!shownGroupOne.isEmpty());
+    manager.deliverThroughTrayForTest(genericPayload(groupTwo));
+    const QString tagTwo = manager.shownBalloonTagForGroupForTest(groupTwo);
+    QVERIFY(!tagTwo.isEmpty());
+    QVERIFY(tagTwo != tagOne);
+    QCOMPARE(manager.shownBalloonCountForTest(), 2);
+    manager.withdrawGeneric(QStringLiteral("one"));
+    QCOMPARE(tray.removals, QStringList{ tagOne });
+    QCOMPARE(tray.removalGroups, QStringList{ shownGroupOne });
+    manager.withdrawGeneric(QStringLiteral("one"));
+    QCOMPARE(tray.removals, QStringList{ tagOne });
+    manager.withdrawGeneric(QStringLiteral("two"));
+    QCOMPARE(tray.removals, (QStringList{ tagOne, tagTwo }));
+    QCOMPARE(manager.shownBalloonCountForTest(), 0);
+}
+
+void NotificationManagerTest::withdrawingANonLatestBalloonRemovesOnlyItsTag()
+{
+    RecordingTray tray;
+    NotificationManager manager;
+    manager.setFallbackTray(&tray);
+    manager.setBalloonWithdrawableForTest(false);
+    manager.setBalloonHoldMsForTest(60000);
+    manager.processEvent(textIn(QStringLiteral("!a:example.org"),
+                                QStringLiteral("$a1:example.org")),
+                         baseContext());
+    manager.processEvent(textIn(QStringLiteral("!b:example.org"),
+                                QStringLiteral("$b1:example.org")),
+                         baseContext());
+    QCOMPARE(tray.shownTitles.count(), 2);
+    const QString tagA = manager.shownBalloonTagForTest(
+        QStringLiteral("$a1:example.org"));
+    const QString groupA = manager.shownBalloonGroupForTest(
+        QStringLiteral("$a1:example.org"));
+    const QString tagB = manager.shownBalloonTagForTest(
+        QStringLiteral("$b1:example.org"));
+    QVERIFY(!tagA.isEmpty());
+    QVERIFY(!tagB.isEmpty());
+    QVERIFY(tagA != tagB);
+    manager.withdrawEvent(QStringLiteral("$a1:example.org"));
+    QCOMPARE(tray.removals, QStringList{ tagA });
+    QCOMPARE(tray.removalGroups, QStringList{ groupA });
+    QCOMPARE(manager.shownBalloonTagForTest(QStringLiteral("$b1:example.org")),
+             tagB);
+    manager.withdrawEvent(QStringLiteral("$a1:example.org"));
+    manager.closeRoomNotifications(QStringLiteral("!a:example.org"));
+    QCOMPARE(tray.removals, QStringList{ tagA });
+    QSignalSpy opened(&manager, &NotificationManager::openRequested);
+    QMetaObject::invokeMethod(&manager, "onFallbackMessageClicked");
+    QCOMPARE(opened.count(), 1);
+    QVERIFY2(opened.at(0).at(0).toString().isEmpty(),
+             "a click with two rooms shown guessed the latest room");
 }
 
 void NotificationManagerTest::theBalloonHoldFollowsTheNotificationDuration()

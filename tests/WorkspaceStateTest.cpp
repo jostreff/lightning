@@ -175,6 +175,59 @@ private Q_SLOTS:
         QCOMPARE(state.activeIndex(), -1);
     }
 
+    void movingATabPreservesOrderAndTheActiveRoom()
+    {
+        WorkspaceState state;
+        state.openInNewTab(room(1));
+        state.openInNewTab(room(2));
+        state.openInNewTab(room(3));
+        state.select(0);
+        QVERIFY(state.move(2, 0));
+        QCOMPARE(state.tabAt(0).room, room(3));
+        QCOMPARE(state.tabAt(1).room, room(1));
+        QCOMPARE(state.tabAt(2).room, room(2));
+        QCOMPARE(state.activeIndex(), 1);
+        QCOMPARE(state.activeTab().room, room(1));
+
+        const WorkspaceState::LoadResult loaded =
+            WorkspaceState::fromJson(state.toJson(), {});
+        QVERIFY(loaded.usable);
+        QVERIFY(loaded.state == state);
+
+        WorkspaceState crossed;
+        crossed.openInNewTab(room(1));
+        crossed.openInNewTab(room(2));
+        crossed.openInNewTab(room(3));
+        QVERIFY(crossed.move(0, 2));
+        QCOMPARE(crossed.tabAt(0).room, room(2));
+        QCOMPARE(crossed.tabAt(1).room, room(3));
+        QCOMPARE(crossed.tabAt(2).room, room(1));
+        QCOMPARE(crossed.activeIndex(), 1);
+        QCOMPARE(crossed.activeTab().room, room(3));
+
+        WorkspaceState activeMoved;
+        activeMoved.openInNewTab(room(1));
+        activeMoved.openInNewTab(room(2));
+        activeMoved.openInNewTab(room(3));
+        activeMoved.select(1);
+        QVERIFY(activeMoved.move(1, 0));
+        QCOMPARE(activeMoved.activeIndex(), 0);
+        QCOMPARE(activeMoved.activeTab().room, room(2));
+        QVERIFY(activeMoved.move(0, 2));
+        QCOMPARE(activeMoved.tabAt(0).room, room(1));
+        QCOMPARE(activeMoved.tabAt(1).room, room(3));
+        QCOMPARE(activeMoved.tabAt(2).room, room(2));
+        QCOMPARE(activeMoved.activeIndex(), 2);
+        QCOMPARE(activeMoved.activeTab().room, room(2));
+
+        const WorkspaceState before = activeMoved;
+        QVERIFY(!activeMoved.move(-1, 0));
+        QVERIFY(!activeMoved.move(0, -1));
+        QVERIFY(!activeMoved.move(0, 3));
+        QVERIFY(!activeMoved.move(1, 1));
+        QVERIFY(activeMoved == before);
+    }
+
     void jsonRoundTripsRoomsThreadsAnchorsAndTheActiveTab()
     {
         WorkspaceState state;

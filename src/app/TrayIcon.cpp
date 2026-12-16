@@ -452,19 +452,13 @@ int TrayIcon::balloonHoldMs()
 
 bool TrayIcon::canWithdrawBalloon()
 {
-#ifdef Q_OS_WIN
-    return true;
-#else
     return false;
-#endif
 }
 
-void TrayIcon::hideMessage()
+void TrayIcon::hideMessage(const QString &tag, const QString &group)
 {
-#ifdef Q_OS_WIN
-    if (m_icon && m_icon->isVisible())
-        hideNativeBalloon();
-#endif
+    Q_UNUSED(tag);
+    Q_UNUSED(group);
 }
 
 bool TrayIcon::showMessage(const QString &title, const QString &body,
@@ -586,24 +580,6 @@ void TrayIcon::releaseBalloonIcon()
         DestroyIcon(static_cast<HICON>(m_balloonIcon));
         m_balloonIcon = nullptr;
     }
-}
-
-void TrayIcon::hideNativeBalloon()
-{
-    if (QThread::currentThread() != thread())
-        return;
-    TrayWindowSearch search;
-    EnumThreadWindows(GetCurrentThreadId(), findQtTrayWindow,
-                      reinterpret_cast<LPARAM>(&search));
-    if (search.matches != 1)
-        return;
-    NOTIFYICONDATAW data;
-    std::memset(&data, 0, sizeof(data));
-    data.cbSize = sizeof(data);
-    data.hWnd = search.found;
-    data.uID = kQtTrayIconId;
-    data.uFlags = NIF_INFO | NIF_SHOWTIP;
-    Shell_NotifyIconW(NIM_MODIFY, &data);
 }
 
 bool TrayIcon::showNativeBalloon(const QString &title, const QString &body,
