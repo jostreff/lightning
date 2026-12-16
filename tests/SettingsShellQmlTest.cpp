@@ -1233,6 +1233,35 @@ private slots:
         QCoreApplication::processEvents();
     }
 
+    void clickingMoreThemesChipSwitchesInstantly()
+    {
+        openSection(QStringLiteral("appearance"));
+        m_controller->settings()->setTheme(SettingsManager::IndigoNightTheme);
+        QCoreApplication::processEvents();
+
+        auto *midnight = item("miniThemeCard_4");
+        QVERIFY(midnight);
+        clickItem(midnight);
+        QCOMPARE(int(m_controller->settings()->theme()), 4);
+        QVERIFY(midnight->property("selectedTheme").toBool());
+        auto *indigo = item("featuredThemeCard_9");
+        QVERIFY(indigo);
+        QVERIFY(!indigo->property("selectedTheme").toBool());
+
+        auto *warm = item("miniThemeCard_7");
+        QVERIFY(warm);
+        clickItem(warm);
+        QCOMPARE(int(m_controller->settings()->theme()), 7);
+
+        auto *lightningLight = item("miniThemeCard_1");
+        QVERIFY(lightningLight);
+        clickItem(lightningLight);
+        QCOMPARE(int(m_controller->settings()->theme()), 1);
+
+        m_controller->settings()->setTheme(SettingsManager::IndigoNightTheme);
+        QCoreApplication::processEvents();
+    }
+
     void indigoNightLeadsAndTheMiniRowNeverDuplicatesAFeaturedCard()
     {
         auto *flow = item("featuredThemeFlow");
