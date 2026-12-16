@@ -284,6 +284,17 @@ def main() -> None:
     # Licence texts for GStreamer and the libraries in its plugins.
     gstreamer_licenses = pathlib.Path("/usr/share/licenses/lightning-gstreamer")
     copy_tree(gstreamer_licenses, licenses / gstreamer_licenses.name)
+    # FFmpeg's LGPL texts, staged by the builder image beside its DLLs.
+    ffmpeg_licenses = pathlib.Path("/usr/share/licenses/lightning-ffmpeg")
+    copy_tree(ffmpeg_licenses, licenses / ffmpeg_licenses.name)
+    if not any(path.is_file() and path.stat().st_size > 0
+               and "GNU LESSER GENERAL PUBLIC LICENSE"
+               in path.read_text(encoding="utf-8", errors="ignore")
+               for path in (licenses / ffmpeg_licenses.name).iterdir()):
+        raise SystemExit(
+            f"the FFmpeg licence directory has no non-empty LGPL text: "
+            f"{ffmpeg_licenses} — every staged FFmpeg binary would ship without it"
+        )
     # gst-plugins-good's licence is vendored in this repository because the
     # upstream MinGW SDK does not ship it. See PROVENANCE.txt beside the text.
     good_licenses = (args.source / "packaging-ci" / "packaging" / "common"

@@ -1127,6 +1127,20 @@ for script, label in (("validate-windows-artifacts.sh", "the Windows validator")
     check("GNU LESSER GENERAL PUBLIC LICENSE" in src,
           f"{label} checks the staged text is the LGPL, not just a file")
 
+# FFmpeg's LGPL texts travel with the bundled FFmpeg DLLs: the builder image
+# stages them under /usr/share/licenses/lightning-ffmpeg, and the Windows
+# stage must copy them into the payload or the DLLs ship without their licence.
+_ffmpeg_stage = _read("scripts", "stage-windows-runtime.py")
+check("lightning-ffmpeg" in _ffmpeg_stage,
+      "the Windows stage ships the FFmpeg licence")
+check("GNU LESSER GENERAL PUBLIC LICENSE" in _ffmpeg_stage,
+      "the Windows stage fails without a non-empty FFmpeg LGPL text")
+_ffmpeg_validator = _strip_shell_comments(_read("scripts", "validate-windows-artifacts.sh"))
+check("licenses/lightning-ffmpeg" in _ffmpeg_validator,
+      "the Windows validator asserts the FFmpeg licence is in the extracted payload")
+check("ffmpeg_license_is_lgpl" in _ffmpeg_validator,
+      "the Windows validator checks the staged FFmpeg text is the LGPL, not just a file")
+
 # --- licences for every bundled project -----------------------------------
 #
 # build-appimage.sh harvests /usr/share/doc/<pkg>/copyright for every Debian
