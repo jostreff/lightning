@@ -65,6 +65,22 @@ impl SubscriptionSet {
         Some(self.desired())
     }
 
+    /// The subscription lists for cycling `room` out and back in: the room
+    /// absent from the first, present in the second, sent set made current.
+    pub fn forced_cycle(
+        &mut self,
+        room: &OwnedRoomId,
+    ) -> (Vec<OwnedRoomId>, Vec<OwnedRoomId>) {
+        self.warm(room.clone());
+        let with = self.pending(true).unwrap_or_else(|| self.desired());
+        let without = with
+            .iter()
+            .filter(|candidate| *candidate != room)
+            .cloned()
+            .collect();
+        (without, with)
+    }
+
     pub fn active(&self) -> Option<&OwnedRoomId> {
         self.active.as_ref()
     }
@@ -173,6 +189,23 @@ mod tests {
         set.open(room(3));
         assert!(set.pending(false).is_some());
         assert!(set.pending(true).is_some());
+    }
+
+    #[test]
+    fn a_forced_invite_rescue_cycle_reissues_a_warm_room() {
+        let mut set = SubscriptionSet::default();
+        set.open(room(1));
+        set.open(room(2));
+        assert!(set.pending(false).is_some());
+        assert_eq!(set.pending(false), None, "warm and already sent");
+        let (without, with) = set.forced_cycle(&room(2));
+        assert_eq!(without, vec![room(1)], "the room leaves the set first");
+        assert_eq!(with, vec![room(2), room(1)], "then it is subscribed again");
+        assert_eq!(
+            set.pending(false),
+            None,
+            "the forced cycle marks the sent set current"
+        );
     }
 
     #[test]
