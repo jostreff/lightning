@@ -489,7 +489,7 @@ AppMenu {
     // A Q_INVOKABLE read is not a binding dependency: refreshed on open.
     property var _noiseChoices: []
     onAboutToShow: {
-        app.callDevices.refreshDevices()
+        Qt.callLater(function() { app.callDevices.refreshDevices() })
         if (root.isMicrophone && app.groupCall)
             root._noiseChoices = app.groupCall.noiseSuppressionChoices()
         captionToggle.checked = root.captionsActive

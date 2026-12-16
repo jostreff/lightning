@@ -7268,6 +7268,18 @@ if(BUILD_TESTING)
     set_tests_properties(call-ui-contract PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # Call UI latency sweep: stage create/collapse/pin, speaker storm,
+    # picker open and incoming ring against a large fixture.
+    qt_add_executable(call-stage-perf-test
+        tests/CallStagePerfTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(call-stage-perf-test)
+    target_link_libraries(call-stage-perf-test PRIVATE Qt6::Test)
+    add_test(NAME call-stage-perf COMMAND call-stage-perf-test)
+    set_tests_properties(call-stage-perf PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # A real WebRTC handshake: two GstCallMediaBackends in one process
     # (test-tone mode) complete ICE + DTLS-SRTP over loopback.
     if(HAVE_LIGHTNING_WEBRTC)
