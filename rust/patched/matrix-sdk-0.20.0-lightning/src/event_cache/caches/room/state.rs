@@ -622,11 +622,7 @@ impl<'a> StateLockWriteGuard<'a, RoomEventCacheState> {
             prev_batch_token = None;
         }
 
-        let every_event_known = in_memory_duplicated_event_ids.len()
-            + in_store_duplicated_event_ids.len()
-            == events.len();
-
-        if all_duplicates || (every_event_known && prev_batch_token.is_none()) {
+        if all_duplicates {
             // No new events and no gap (per the previous check), thus no need
             // to change the room state. We're done!
             //

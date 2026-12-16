@@ -416,11 +416,7 @@ impl<'a> StateLockWriteGuard<'a, ThreadEventCacheState> {
         )
         .await?;
 
-        let every_event_known = in_memory_duplicated_event_ids.len()
-            + in_store_duplicated_event_ids.len()
-            == events.len();
-
-        if all_duplicates || (every_event_known && prev_batch_token.is_none()) {
+        if all_duplicates {
             // If all events are duplicates, we don't need to do anything;
             // ignore the new events.
             //
