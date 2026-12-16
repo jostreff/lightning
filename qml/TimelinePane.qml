@@ -3412,6 +3412,12 @@ Rectangle {
                         if (timeline.restoreHoldsGate)
                             return
                         if (!timeline.presentationReady) {
+                            if (timeline.count > 0 && timeline.visible
+                                    && timeline.height > 0
+                                    && timeline.layoutRowsAtLastPass !== timeline.count) {
+                                presentationGuard.restart()
+                                return
+                            }
                             timeline.presentationReady = true
                             if (timeline.stickToBottom)
                                 scrollToEndTimer.restart()
@@ -6023,6 +6029,7 @@ Rectangle {
                         timeline.readerControlledSinceReset = false
                         timeline.wheelLeftNewest = false
                         timeline.presentationReady = false
+                        timeline.layoutRowsAtLastPass = -1
                         timeline.presentationResetPending = true
                         timeline.presentationGeometryStale =
                                 timeline.presentationResetHadRows
