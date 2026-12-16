@@ -6199,7 +6199,7 @@ EXIF-Ausrichtung: %4</translation>
 <context>
     <name>CallPipWindow</name>
     <message>
-        <location filename="../qml/CallPipWindow.qml" line="+84"/>
+        <location filename="../qml/CallPipWindow.qml" line="+161"/>
         <source>Lightning call</source>
         <translation>Lightning-Anruf</translation>
     </message>
@@ -7973,24 +7973,24 @@ EXIF-Ausrichtung: %4</translation>
 <context>
     <name>ContextView</name>
     <message>
-        <location filename="../qml/ContextView.qml" line="+332"/>
+        <location filename="../qml/ContextView.qml" line="+355"/>
         <source>Viewing an older message</source>
         <translation>Du siehst eine ältere Nachricht</translation>
     </message>
     <message>
         <location line="+10"/>
-        <location line="+265"/>
+        <location line="+270"/>
         <source>Jump to latest</source>
         <translation>Zur neuesten springen</translation>
     </message>
     <message>
-        <location line="-258"/>
+        <location line="-263"/>
         <location line="+1"/>
         <source>Dismiss</source>
         <translation>Schließen</translation>
     </message>
     <message>
-        <location line="+226"/>
+        <location line="+231"/>
         <location line="+28"/>
         <source>Could not load. Try again</source>
         <translation>Konnte nicht geladen werden. Erneut versuchen</translation>
@@ -22934,7 +22934,7 @@ Abmelden und erneut Anmelden ist die einzige Lösung.</translation>
 <context>
     <name>PaneManager</name>
     <message>
-        <location filename="../src/app/PaneManager.cpp" line="+996"/>
+        <location filename="../src/app/PaneManager.cpp" line="+1121"/>
         <source>Side-by-side panes need the Matrix SDK backend.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -31019,13 +31019,13 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
         <location line="-868"/>
         <location line="+149"/>
         <location line="+158"/>
-        <location line="+981"/>
-        <location line="+84"/>
+        <location line="+986"/>
+        <location line="+85"/>
         <source>Rust SDK backend could not be initialized.</source>
         <translation>Das Rust-SDK-Backend konnte nicht initialisiert werden.</translation>
     </message>
     <message>
-        <location line="-1231"/>
+        <location line="-1237"/>
         <location line="+159"/>
         <source>A homeserver is required.</source>
         <translation>Ein Homeserver ist erforderlich.</translation>
@@ -31070,11 +31070,12 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
     </message>
     <message>
         <location line="+455"/>
+        <location line="+5557"/>
         <source>This sign-in belongs to another copy of Lightning on this computer. Sign in again.</source>
         <translation>Diese Anmeldung gehört zu einer anderen Lightning-Kopie auf diesem Computer. Melde dich erneut an.</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="-5546"/>
         <source>Lightning could not open this account.</source>
         <translation>Lightning konnte dieses Konto nicht öffnen.</translation>
     </message>
@@ -31129,7 +31130,7 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
         <translation>Du hast dich angemeldet, aber Lightning konnte dieses Konto auf diesem Gerät nicht öffnen und konnte nicht alles entfernen, was es hier zu speichern begonnen hatte. Prüfe das Protokoll, bevor du es erneut versuchst. (%1)</translation>
     </message>
     <message>
-        <location line="+366"/>
+        <location line="+372"/>
         <source>Enter a valid homeserver and Matrix user ID before resetting the local Lightning session.</source>
         <translation>Gib einen gültigen Homeserver und eine gültige Matrix-Benutzer-ID ein, bevor du die lokale Lightning-Sitzung zurücksetzt.</translation>
     </message>
@@ -31155,7 +31156,7 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
         <location line="+199"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+6873"/>
+        <location line="+6943"/>
         <location line="+161"/>
         <location line="+48"/>
         <location line="+27"/>
@@ -31164,15 +31165,15 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
         <translation>Nicht angemeldet.</translation>
     </message>
     <message>
-        <location line="-7376"/>
+        <location line="-7446"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+7171"/>
+        <location line="+7241"/>
         <source>Unknown room: %1</source>
         <translation>Unbekannter Raum: %1</translation>
     </message>
     <message>
-        <location line="-7378"/>
+        <location line="-7448"/>
         <location line="+59"/>
         <location line="+152"/>
         <source>Cannot send to encrypted rooms yet: Rust SDK encrypted send is not verified.</source>
@@ -31180,13 +31181,13 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
     </message>
     <message>
         <location line="+971"/>
-        <location line="+4224"/>
+        <location line="+4294"/>
         <location line="+98"/>
         <source>The sticker could not be sent.</source>
         <translation>Der Sticker konnte nicht gesendet werden.</translation>
     </message>
     <message>
-        <location line="-2556"/>
+        <location line="-2626"/>
         <source>Lightning cannot send that yet.</source>
         <translation>Lightning kann das noch nicht senden.</translation>
     </message>
@@ -31212,7 +31213,7 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
         <translation>Lokale Lightning-Sitzung zurückgesetzt. Du kannst dich erneut anmelden.</translation>
     </message>
     <message>
-        <location line="+1171"/>
+        <location line="+1237"/>
         <source>%1 is already on this device, so this sign-in was not kept and the saved account was not changed. Switch to it from the account menu, or sign in with the full Matrix ID %1. The server now lists an unused session from this attempt; you can sign it out under Sessions.</source>
         <translation>%1 ist bereits auf diesem Gerät, daher wurde diese Anmeldung nicht behalten und das gespeicherte Konto nicht verändert. Wechsle über das Kontomenü dorthin oder melde dich mit der vollständigen Matrix-ID %1 an. Der Server listet jetzt eine ungenutzte Sitzung dieses Versuchs auf; du kannst sie unter „Sitzungen“ abmelden.</translation>
     </message>
@@ -31227,7 +31228,7 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
         <translation>Die Anmeldeantwort des Rust-SDK enthielt keine Benutzer-ID.</translation>
     </message>
     <message>
-        <location line="+41"/>
+        <location line="+45"/>
         <source>Rust SDK login failed.</source>
         <translation>Die Anmeldung des Rust-SDK ist fehlgeschlagen.</translation>
     </message>
@@ -32258,7 +32259,7 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
         <translation>Keine passenden Nachrichten</translation>
     </message>
     <message>
-        <location line="+34"/>
+        <location line="+39"/>
         <location line="+29"/>
         <source>Search filters</source>
         <translation>Suchfilter</translation>
@@ -32289,7 +32290,7 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
         <translation>Raumverlauf durchsuchen …</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+25"/>
         <source>Name this search</source>
         <translation type="unfinished"></translation>
     </message>
@@ -32305,12 +32306,12 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
     </message>
     <message>
         <location line="+8"/>
-        <location line="+230"/>
+        <location line="+263"/>
         <source>Find in loaded messages</source>
         <translation>In geladenen Nachrichten suchen</translation>
     </message>
     <message>
-        <location line="-215"/>
+        <location line="-248"/>
         <source>Indexed</source>
         <translation>Indiziert</translation>
     </message>
@@ -32345,12 +32346,12 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
         <translation>Die Filter „Sticker“ und „Erwähnungen“ gelten nicht für die indizierte Suche. Wechsle zu „Server“, um sie zu verwenden.</translation>
     </message>
     <message>
-        <location line="+54"/>
+        <location line="+84"/>
         <source>Open message from %1</source>
         <translation>Nachricht von %1 öffnen</translation>
     </message>
     <message>
-        <location line="+76"/>
+        <location line="+79"/>
         <source>View in chat</source>
         <translation type="unfinished"></translation>
     </message>
@@ -32451,8 +32452,8 @@ Diese Verknüpfungen bleiben im Raumstatus erhalten. Öffne den Nachfolger über
         <translation>Filter zurücksetzen</translation>
     </message>
     <message>
-        <location line="-457"/>
-        <location line="+466"/>
+        <location line="-490"/>
+        <location line="+499"/>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
     </message>
@@ -47504,7 +47505,7 @@ Vorgeschlagene Zielgruppe
 <context>
     <name>ThreadController</name>
     <message>
-        <location filename="../src/threads/ThreadController.cpp" line="+846"/>
+        <location filename="../src/threads/ThreadController.cpp" line="+869"/>
         <location line="+13"/>
         <source>Attachments are not supported on this backend.</source>
         <translation>Anhänge werden von diesem Backend nicht unterstützt.</translation>
@@ -48470,7 +48471,7 @@ Vorgeschlagene Zielgruppe
     </message>
     <message>
         <location line="+21"/>
-        <location filename="../qml/TimelinePane.qml" line="+8303"/>
+        <location filename="../qml/TimelinePane.qml" line="+8326"/>
         <source>Remove</source>
         <translation>Entfernen</translation>
     </message>
@@ -48514,8 +48515,8 @@ Vorgeschlagene Zielgruppe
     </message>
     <message>
         <location line="+29"/>
-        <location filename="../qml/TimelinePane.qml" line="-6716"/>
-        <location line="+6221"/>
+        <location filename="../qml/TimelinePane.qml" line="-6739"/>
+        <location line="+6244"/>
         <source>Space</source>
         <translation>Space</translation>
     </message>
@@ -48539,9 +48540,9 @@ Vorgeschlagene Zielgruppe
     </message>
     <message>
         <location filename="../qml/SpaceLobby.qml" line="+146"/>
-        <location filename="../qml/TimelinePane.qml" line="-7236"/>
+        <location filename="../qml/TimelinePane.qml" line="-7259"/>
         <location line="+5"/>
-        <location line="+7878"/>
+        <location line="+7901"/>
         <source>Room</source>
         <translation>Raum</translation>
     </message>
@@ -48595,7 +48596,7 @@ Vorgeschlagene Zielgruppe
         <translation>%1 auswählen</translation>
     </message>
     <message>
-        <location filename="../qml/TimelinePane.qml" line="-7410"/>
+        <location filename="../qml/TimelinePane.qml" line="-7433"/>
         <source>Seen by 1 person</source>
         <translation>Von 1 Person gesehen</translation>
     </message>
@@ -48732,12 +48733,12 @@ Vorgeschlagene Zielgruppe
     <message>
         <location line="+16"/>
         <location line="+2"/>
-        <location line="+4466"/>
+        <location line="+4489"/>
         <source>Room information</source>
         <translation>Rauminformationen</translation>
     </message>
     <message>
-        <location line="-4455"/>
+        <location line="-4478"/>
         <location line="+1"/>
         <source>More room actions</source>
         <translation>Weitere Raumaktionen</translation>
@@ -49034,7 +49035,7 @@ Vorgeschlagene Zielgruppe
         <translation>Die Suche konnte nicht abgeschlossen werden.</translation>
     </message>
     <message>
-        <location line="+3090"/>
+        <location line="+3113"/>
         <location line="+27"/>
         <location line="+470"/>
         <source>Loading older messages…</source>
@@ -49458,7 +49459,7 @@ Vorgeschlagene Zielgruppe
         <translation>Dateien zum Anhängen hier ablegen</translation>
     </message>
     <message>
-        <location line="-5972"/>
+        <location line="-5995"/>
         <source>Join space</source>
         <translation>Space beitreten</translation>
     </message>
