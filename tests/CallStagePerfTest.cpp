@@ -488,4 +488,5 @@ ApplicationWindow {
     }
 };
 
+QTEST_MAIN(CallStagePerfTest)
 #include "CallStagePerfTest.moc"
