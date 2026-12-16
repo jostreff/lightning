@@ -71,7 +71,7 @@ use crate::{
     client::caches::CachedValue::{Cached, NotSet},
     config::RequestConfig,
     error::RumaApiError,
-    http_client::HttpClient,
+    http_client::{HttpClient, RetryHook, RetryHookSlot},
     media::{DefaultMediaFetcher, MediaFetcher},
     send_queue::SendQueueData,
     sliding_sync::VersionBuilder as SlidingSyncVersionBuilder,
@@ -148,6 +148,7 @@ pub struct ClientBuilder {
     x509_verifier: Option<Arc<dyn RawX509Verifier>>,
     dm_room_definition: DmRoomDefinition,
     media_fetcher: Arc<dyn MediaFetcher>,
+    http_retry_hook: RetryHookSlot,
 }
 
 impl ClientBuilder {
@@ -193,7 +194,14 @@ impl ClientBuilder {
             x509_verifier: None,
             dm_room_definition: DmRoomDefinition::MatrixSpec,
             media_fetcher: Arc::new(DefaultMediaFetcher),
+            http_retry_hook: RetryHookSlot::new(None),
         }
+    }
+
+    /// Sets the hook called whenever a request is automatically retried.
+    pub fn http_retry_hook(mut self, hook: RetryHook) -> Self {
+        self.http_retry_hook = RetryHookSlot::new(Some(hook));
+        self
     }
 
     /// Sets a [`MediaFetcher`] that will be used to get media from the media
@@ -703,7 +711,7 @@ impl ClientBuilder {
             client
         };
 
-        let http_client = HttpClient::new(
+        let mut http_client = HttpClient::new(
             #[cfg_attr(target_family = "wasm", allow(clippy::infallible_destructuring_match))]
             match self.http_cfg.unwrap_or_default() {
                 #[cfg(not(target_family = "wasm"))]
@@ -715,6 +723,7 @@ impl ClientBuilder {
             },
             self.request_config,
         );
+        http_client.retry_hook = self.http_retry_hook.clone();
 
         #[allow(unused_variables)]
         let HomeserverDiscoveryResult { server, homeserver, supported_versions, well_known } =

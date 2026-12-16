@@ -148,6 +148,7 @@ mod pagewalk;
 mod opoutcome;
 mod optprobe;
 mod pinned;
+mod roompolls;
 mod purge;
 mod search;
 mod sso;
@@ -2910,7 +2911,9 @@ pub unsafe extern "C" fn mx_rust_login(
             let runtime_events = Arc::clone(&events);
             run_async_on(shared_runtime, runtime_events, "login",
                 labs::scope_open(open_context, async move {
-                match build_client(&homeserver, &store_path).await {
+                let hook =
+                    rate_limit_retry_hook(Arc::clone(&events), "login_rate_limited", None);
+                match build_client_with_retry_hook(&homeserver, &store_path, hook).await {
                     Ok(client) => {
                         token_sink.install_on(&client);
                         install_event_handlers(
@@ -2959,6 +2962,7 @@ pub unsafe extern "C" fn mx_rust_login(
                                 break;
                             }
                             Some(Ok(response)) => {
+                                client.http_client().set_retry_hook(None);
                                 let session = MatrixSession::from(&response);
                                 crate::resume_unsent_requests(&client).await;
                                 if let Some(path) = configured_session_file(&session_file) {
@@ -14083,6 +14087,21 @@ pub unsafe extern "C" fn mx_rust_set_room_pinned(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn mx_rust_room_polls(
+    ptr: *mut c_void,
+    room_id: *const c_char,
+    window_days: u32,
+    op_id: u64,
+) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let room_id = unsafe { cstr_arg(room_id) }?;
+        roompolls::fetch_room_polls(bridge, room_id, window_days, op_id)
+            .map(|_| String::new())
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn mx_rust_resolve_room_target(
     ptr: *mut c_void,
     input: *const c_char,
@@ -16523,8 +16542,59 @@ async fn build_client(homeserver: &str, store_path: &Path) -> Result<Client, Str
     build_client_with(HomeserverInput::Discover(homeserver), store_path).await
 }
 
+async fn build_client_with_retry_hook(
+    homeserver: &str,
+    store_path: &Path,
+    hook: matrix_sdk::RetryHook,
+) -> Result<Client, String> {
+    build_client_full(
+        HomeserverInput::Discover(homeserver),
+        store_path,
+        store_path,
+        Some(hook),
+    )
+    .await
+}
+
 pub(crate) async fn build_memory_client(homeserver: &str, route_of: &Path) -> Result<Client, String> {
-    build_client_full(HomeserverInput::Discover(homeserver), Path::new(""), route_of).await
+    build_client_full(HomeserverInput::Discover(homeserver), Path::new(""), route_of, None).await
+}
+
+pub(crate) async fn build_memory_client_with_retry_hook(
+    homeserver: &str,
+    route_of: &Path,
+    hook: matrix_sdk::RetryHook,
+) -> Result<Client, String> {
+    build_client_full(
+        HomeserverInput::Discover(homeserver),
+        Path::new(""),
+        route_of,
+        Some(hook),
+    )
+    .await
+}
+
+pub(crate) fn rate_limit_retry_hook(
+    events: Arc<Mutex<VecDeque<String>>>,
+    event_type: &'static str,
+    homeserver: Option<String>,
+) -> matrix_sdk::RetryHook {
+    Arc::new(move |notice| {
+        if !notice.rate_limited {
+            return;
+        }
+        let mut event = json!({
+            "type": event_type,
+            "delay_ms": notice.delay.as_millis() as u64,
+        });
+        if let Some(retry_after) = notice.retry_after {
+            event["retry_after_ms"] = json!(retry_after.as_millis() as u64);
+        }
+        if let Some(homeserver) = &homeserver {
+            event["homeserver"] = json!(homeserver);
+        }
+        enqueue(&events, event);
+    })
 }
 
 fn encryption_settings() -> matrix_sdk::encryption::EncryptionSettings {
@@ -16540,7 +16610,7 @@ async fn build_client_with(
     homeserver: HomeserverInput<'_>,
     store_path: &Path,
 ) -> Result<Client, String> {
-    build_client_full(homeserver, store_path, store_path).await
+    build_client_full(homeserver, store_path, store_path, None).await
 }
 
 #[cfg(test)]
@@ -16573,6 +16643,7 @@ async fn build_client_full(
     homeserver: HomeserverInput<'_>,
     store_path: &Path,
     route_of: &Path,
+    retry_hook: Option<matrix_sdk::RetryHook>,
 ) -> Result<Client, String> {
     #[cfg(test)]
     build_count::note(store_path);
@@ -16653,6 +16724,9 @@ async fn build_client_full(
                 .retry_limit(retry_limit)
                 .max_retry_time(std::time::Duration::from_millis(max_retry_ms)),
         );
+    }
+    if let Some(hook) = retry_hook {
+        builder = builder.http_retry_hook(hook);
     }
     // The handle captured this at construction; only an unscoped discovery
     // client reads the setting now, and it owns no persistent session.
@@ -33737,6 +33811,70 @@ mod labs_tests {
         format!("http://{}:{}", addr.ip(), addr.port())
     }
 
+    fn serve_rate_limited_login() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("addr");
+        let base_url = format!("http://{}:{}", addr.ip(), addr.port());
+        std::thread::spawn(move || {
+            static LOGIN_ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let base_url = base_url.clone();
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 8192];
+                    let read = stream.read(&mut buf).unwrap_or(0);
+                    let request = String::from_utf8_lossy(&buf[..read]).into_owned();
+                    let line = request.lines().next().unwrap_or("");
+                    let target = line.split_whitespace().nth(1).unwrap_or("");
+                    let path = target.split('?').next().unwrap_or("");
+                    let (status, body) =
+                        if path.starts_with("/.well-known/matrix/client") {
+                            (
+                                "200 OK",
+                                format!(r#"{{"m.homeserver":{{"base_url":"{base_url}"}}}}"#),
+                            )
+                        } else if path.starts_with("/_matrix/client/versions") {
+                            (
+                                "200 OK",
+                                r#"{"versions":["v1.1","v1.11"],"unstable_features":{}}"#
+                                    .to_owned(),
+                            )
+                        } else if path == "/_matrix/client/v3/login" {
+                            let attempt = LOGIN_ATTEMPTS.fetch_add(1, Ordering::SeqCst) + 1;
+                            if attempt <= 2 {
+                                (
+                                    "429 Too Many Requests",
+                                    r#"{"errcode":"M_LIMIT_EXCEEDED","error":"slow down","retry_after_ms":100}"#
+                                        .to_owned(),
+                                )
+                            } else {
+                                (
+                                    "200 OK",
+                                    r#"{"user_id":"@labs:localhost","access_token":"fixture-token","device_id":"LABSDEVICE","refresh_token":"fixture-refresh"}"#
+                                        .to_owned(),
+                                )
+                            }
+                        } else if path == "/_matrix/client/v3/sync" {
+                            ("200 OK", r#"{"next_batch":"b1"}"#.to_owned())
+                        } else {
+                            (
+                                "404 Not Found",
+                                r#"{"errcode":"M_UNRECOGNIZED","error":"test"}"#.to_owned(),
+                            )
+                        };
+                    let response = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+                         Connection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.flush();
+                });
+            }
+        });
+        format!("http://{}:{}", addr.ip(), addr.port())
+    }
+
     struct StoreDir(PathBuf);
 
     impl StoreDir {
@@ -33874,6 +34012,56 @@ mod labs_tests {
             assert!(report.starts_with("store_closed=true "), "{report}");
         }
         assert_eq!(storeclose::reserve_calls(), before);
+    }
+
+    #[test]
+    fn a_rate_limited_login_reports_the_wait_before_it_succeeds() {
+        let _labs = labs_off();
+        let homeserver = serve_rate_limited_login();
+        let store = StoreDir::new("login-rate-limited");
+        let mut seen = Vec::new();
+        unsafe {
+            let handle = super::mx_rust_create(store.c().as_ptr());
+            assert!(!handle.is_null());
+            let hs = CString::new(homeserver.as_bytes()).unwrap();
+            let user = CString::new(USER.as_bytes()).unwrap();
+            let password = CString::new("pw").unwrap();
+            let device = CString::new("").unwrap();
+            let started = take(super::mx_rust_login(
+                handle,
+                hs.as_ptr(),
+                user.as_ptr(),
+                password.as_ptr(),
+                device.as_ptr(),
+            ));
+            assert!(started.is_empty(), "login refused to start: {started}");
+            wait_for(handle, &mut seen, "login_ok", |v| v["type"] == "login_ok");
+            let report = retire(handle);
+            assert!(report.starts_with("store_closed=true "), "{report}");
+        }
+        assert!(
+            !seen.iter().any(|v| v["type"] == "login_failed"),
+            "the 429 retries exhausted instead of succeeding: {seen:?}"
+        );
+        let limited: Vec<&Value> =
+            seen.iter().filter(|v| v["type"] == "login_rate_limited").collect();
+        assert_eq!(limited.len(), 2, "one notice per 429 retry: {seen:?}");
+        assert!(
+            limited.iter().all(|v| v["retry_after_ms"] == 100),
+            "the server's wait was not carried to the UI state: {limited:?}"
+        );
+        let ok_at = seen
+            .iter()
+            .position(|v| v["type"] == "login_ok")
+            .expect("login_ok seen");
+        assert!(
+            seen[..ok_at]
+                .iter()
+                .filter(|v| v["type"] == "login_rate_limited")
+                .count()
+                == 2,
+            "the retrying state was not presented before the sign-in completed: {seen:?}"
+        );
     }
 
     #[test]

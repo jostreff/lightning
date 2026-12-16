@@ -178,6 +178,26 @@ impl HttpError {
         }
     }
 
+    pub(crate) fn is_rate_limited(&self) -> bool {
+        match self {
+            Self::RefreshToken(RefreshTokenError::MatrixAuth(inner)) => inner.is_rate_limited(),
+            Self::Cached(inner) => inner.is_rate_limited(),
+            _ => {
+                matches!(self.client_api_error_kind(), Some(ErrorKind::LimitExceeded(_)))
+                    || self
+                        .as_client_api_error()
+                        .is_some_and(|e| e.status_code == StatusCode::TOO_MANY_REQUESTS)
+            }
+        }
+    }
+
+    pub(crate) fn retry_after(&self) -> Option<Duration> {
+        match self.retry_kind() {
+            RetryKind::Transient { retry_after } => retry_after,
+            _ => None,
+        }
+    }
+
     /// If this is a server error, returns whether it matches the expected
     /// format for an endpoint that is not implemented.
     pub fn is_endpoint_not_implemented(&self) -> bool {
@@ -882,6 +902,20 @@ mod tests {
                 assert_eq!(delay, Duration::from_secs(2));
             }
         );
+
+        let limited = refresh_failure(
+            StatusCode::TOO_MANY_REQUESTS,
+            r#"{"errcode": "M_LIMIT_EXCEEDED", "error": "Too many requests", "retry_after_ms": 2000}"#,
+        );
+        assert!(limited.is_rate_limited());
+        assert_eq!(limited.retry_after(), Some(Duration::from_secs(2)));
+        assert!(refresh_failure(StatusCode::TOO_MANY_REQUESTS, "").is_rate_limited());
+        assert!(!refresh_failure(StatusCode::BAD_GATEWAY, "").is_rate_limited());
+        assert!(!refresh_failure(
+            StatusCode::NOT_FOUND,
+            r#"{"errcode": "M_UNRECOGNIZED", "error": "Not found"}"#,
+        )
+        .is_rate_limited());
     }
 
     #[test]
