@@ -337,10 +337,9 @@ public:
                                             const QString &entryFilter,
                                             const VideoCodecChain &codec = {});
     static QString selfViewBranch(bool glMemory = false);
-    /// The rate stage: `videorate` pinning the output to a fixed rate. A
-    /// desktop capture delivers on damage and videorate needs a second input
-    /// buffer to emit anything; see the definition.
-    static QString videoRateStage(bool screenShare);
+    /// The rate stage: `compositor` for a share (emits on the first
+    /// buffer), `videorate` for the camera and a GL-memory share.
+    static QString videoRateStage(bool screenShare, bool glMemory = false);
     /// Camera entry for the xdg Camera portal route (`pipewiresrc fd=`).
     ///
     /// A fixed downstream framerate propagates up to pipewiresrc and PipeWire

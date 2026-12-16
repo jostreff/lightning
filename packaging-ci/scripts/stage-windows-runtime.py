@@ -130,6 +130,7 @@ GSTREAMER_PLUGINS = (
     "libgstopengl.dll",            # glupload, glcolorconvert, glcolorscale
     "libgstvideoconvertscale.dll", # videoconvert, videoscale
     "libgstvideorate.dll",         # videorate
+    "libgstcompositor.dll",        # compositor (share rate stage)
     "libgstvideotestsrc.dll",      # videotestsrc
     "libgstvolume.dll",            # volume
     "libgstvpx.dll",               # vp8enc, vp8dec
@@ -176,6 +177,7 @@ GSTREAMER_ELEMENTS = (
     "queue", "rtpbin", "rtpopusdepay", "rtpopuspay", "rtpvp8depay", "rtpvp8pay",
     # Loaded by webrtcbin for the data channel, not named by Lightning.
     "sctpdec", "sctpenc",
+    "compositor",
     "srtpenc", "tee", "valve", "videoconvert", "videorate", "videoscale",
     "videotestsrc", "volume", "vp8dec", "vp8enc", "webrtcbin", "webrtcdsp",
 )

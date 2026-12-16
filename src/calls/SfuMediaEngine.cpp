@@ -2800,6 +2800,30 @@ void SfuMediaEngine::rescueMicrophoneFromDsp()
         nullptr, nullptr);
 }
 
+namespace {
+// The size ceiling alone: the framerate stays the source's, because a fixed
+// framerate capsfilter before the capture cannot negotiate with a
+// damage-driven source whose framerate is 0/1.
+QString shareSizeCaps(const QString &limits)
+{
+    GstCaps *caps = gst_caps_from_string(limits.toUtf8().constData());
+    if (!caps || gst_caps_is_empty(caps)) {
+        if (caps)
+            gst_caps_unref(caps);
+        return {};
+    }
+    caps = gst_caps_make_writable(caps);
+    for (guint i = 0; i < gst_caps_get_size(caps); ++i)
+        gst_structure_remove_field(
+            gst_caps_get_structure(caps, i), "framerate");
+    gchar *text = gst_caps_to_string(caps);
+    QString result = text ? QString::fromUtf8(text) : QString();
+    g_free(text);
+    gst_caps_unref(caps);
+    return result;
+}
+}
+
 void SfuMediaEngine::setShareQuality(int maxHeight, int fps,
                                      int bitrateCapKbps)
 {
@@ -2830,11 +2854,12 @@ bool SfuMediaEngine::applyShareQualityLive(const QString &cid)
         gst_object_unref(filter);
         return ok;
     };
-    applied = retarget("publimits",
-                       shareLimitsCaps(m_shareMaxHeight, m_shareFps,
-                                       m_shareGlEncode));
+    const QString fullLimits = shareLimitsCaps(
+        m_shareMaxHeight, m_shareFps, m_shareGlEncode);
+    applied = retarget("publimits", fullLimits);
     if (!applied)
         return false;
+    retarget("sharesize", shareSizeCaps(fullLimits));
     {
         const int h = m_shareMaxHeight;
         retarget("sharegl",
@@ -3075,6 +3100,16 @@ GstPad *SfuMediaEngine::keepAliveInjectionPad(GstElement *bin)
     if (!rate)
         return nullptr;
     GstPad *sink = gst_element_get_static_pad(rate, "sink");
+    if (!sink) {
+        // `compositor` sink pads are request pads, not a static "sink".
+        GstIterator *it = gst_element_iterate_sink_pads(rate);
+        GValue item = G_VALUE_INIT;
+        if (gst_iterator_next(it, &item) == GST_ITERATOR_OK)
+            sink = GST_PAD(gst_object_ref(g_value_get_object(&item)));
+        if (G_IS_VALUE(&item))
+            g_value_unset(&item);
+        gst_iterator_free(it);
+    }
     gst_object_unref(rate);
     return sink;
 }
@@ -5307,22 +5342,18 @@ QString SfuMediaEngine::cpuFallbackScaleStage(bool screenShare,
                        : QStringLiteral("videoconvert ! videoscale");
 }
 
-QString SfuMediaEngine::videoRateStage(bool screenShare)
+QString SfuMediaEngine::videoRateStage(bool screenShare, bool glMemory)
 {
-    Q_UNUSED(screenShare);
-    // One stage for camera and share. Not `compositor`: it is not a scaler
-    // and crops a 4K capture to the top-left quarter of a 1080p canvas.
-    //
-    // videorate emits nothing until a second buffer arrives, so a still
-    // window would never publish; tickShareKeepAlive() re-pushes the last
-    // picture into this element (hence the name). GAP events, queues,
-    // identity, capssetter and source keep-alive properties were all tried
-    // and do not help.
-    //
-    // skip-to-first: videorate starts its clock at segment start, and sources
-    // that stamp pipeline running time (ksvideosrc, gdiscreencapsrc) would
-    // otherwise get one duplicate per frame interval of call age, freezing a
-    // late-started camera on a single picture.
+    // Share: compositor emits on the first buffer and repeats the last frame
+    // at the output rate, so a still desktop publishes immediately; the size
+    // ceiling must precede it or it crops (see videoPipelineDescription()).
+    // start-time-selection=first is the analogue of videorate's skip-to-first.
+    if (screenShare && !glMemory && elementAvailable("compositor"))
+        return QStringLiteral("compositor name=vidrate background=black "
+                              "start-time-selection=first");
+    // Camera, and a GL-memory share (zero-copy passthrough): videorate.
+    // skip-to-first stops running-time-stamped sources back-filling from
+    // segment start and freezing on one picture.
     return QStringLiteral("videorate name=vidrate skip-to-first=true");
 }
 
@@ -5677,12 +5708,24 @@ QString SfuMediaEngine::videoPipelineDescription(const QString &source,
                                                 const QString &entryFilter,
                                                 const VideoCodecChain &codec)
 {
+    // A compositor paints each input at native size on its output canvas, so
+    // the size ceiling must cap its sink pad, not only its output.
+    QString stageAndLimits = rateStage;
+    if (rateStage.contains(QStringLiteral("compositor"))) {
+        const QString sizeCaps = shareSizeCaps(limits);
+        if (!sizeCaps.isEmpty())
+            stageAndLimits = QStringLiteral(
+                                 "capsfilter name=sharesize caps=\"%1\" ! %2")
+                                 .arg(sizeCaps, rateStage);
+    }
+    stageAndLimits += QStringLiteral(" ! capsfilter name=publimits "
+                                     "caps=\"%1\"")
+                          .arg(limits);
     return QStringLiteral(
                "%1 name=capsrc "
                "! %9 "
                "! queue max-size-buffers=4 leaky=downstream "
                "! %8 ! %7 "
-               "! capsfilter name=publimits caps=\"%2\" "
                "! tee name=t %4"
                "t. ! queue max-size-buffers=0 max-size-bytes=0 "
                "max-size-time=100000000 leaky=downstream "
@@ -5697,7 +5740,7 @@ QString SfuMediaEngine::videoPipelineDescription(const QString &source,
              codec.payloader.isEmpty()
                  ? QString::fromLatin1(lightning::rtp::vp8PayloaderName())
                  : codec.payloader,
-             rateStage, scaleStage, entryFilter)
+             stageAndLimits, scaleStage, entryFilter)
         .arg(lightning::rtp::kRtpPayloadMtu)
         .arg(codec.beforeEncoder, codec.afterEncoder,
              codec.rtpCaps.isEmpty() ? QStringLiteral("encoding-name=VP8,")
@@ -6031,7 +6074,7 @@ void SfuMediaEngine::publishVideo(const QString &cid, bool screenShare,
                          : !screenShare ? directCameraRawEntry()
                                         : shareEntry;
     QString description = videoPipelineDescription(
-        source, screenShare ? videoRateStage(true) : cameraRateStage(portalCamera),
+        source, screenShare ? videoRateStage(true, glEncode) : cameraRateStage(portalCamera),
             limits, encoder, selfView,
         nextPublishSsrc(), scaleStageInUse, entryInUse, codec);
 
@@ -6051,7 +6094,7 @@ void SfuMediaEngine::publishVideo(const QString &cid, bool screenShare,
         entryInUse = screenShare ? shareEntry
                                  : directCameraRawEntry();
         description = videoPipelineDescription(
-            source, screenShare ? videoRateStage(true) : cameraRateStage(portalCamera),
+            source, screenShare ? videoRateStage(true, glEncode) : cameraRateStage(portalCamera),
             limits, encoder, selfView,
             nextPublishSsrc(), scaleStageInUse, entryInUse);
         bin = gst_parse_bin_from_description(description.toUtf8().constData(),
@@ -6070,7 +6113,7 @@ void SfuMediaEngine::publishVideo(const QString &cid, bool screenShare,
         dropHardwareEncoder();
         scaleStageInUse = useGpu ? scaleStage : cpuScaleStage;
         description = videoPipelineDescription(
-            source, videoRateStage(true), limits, encoder, selfView,
+            source, videoRateStage(true, glEncode), limits, encoder, selfView,
             nextPublishSsrc(), scaleStageInUse, entryInUse);
         bin = gst_parse_bin_from_description(description.toUtf8().constData(),
                                              TRUE, &error);
@@ -6088,7 +6131,7 @@ void SfuMediaEngine::publishVideo(const QString &cid, bool screenShare,
         dropHardwareEncoder();
         scaleStageInUse = cpuScaleStage;
         description = videoPipelineDescription(
-            source, screenShare ? videoRateStage(true) : cameraRateStage(portalCamera),
+            source, screenShare ? videoRateStage(true, glEncode) : cameraRateStage(portalCamera),
             limits, encoder, selfView,
             nextPublishSsrc(), scaleStageInUse, captureEntryFilter(false));
         bin = gst_parse_bin_from_description(description.toUtf8().constData(),
@@ -6105,7 +6148,7 @@ void SfuMediaEngine::publishVideo(const QString &cid, bool screenShare,
         source = screenShareSource(nodeId, pipewireFd, windowHandle, captureRect,
                                    std::nullopt);
         description = videoPipelineDescription(
-            source, videoRateStage(true), limits, encoder, selfView,
+            source, videoRateStage(true, glEncode), limits, encoder, selfView,
             nextPublishSsrc(), scaleStageInUse, entryInUse, codec);
         bin = gst_parse_bin_from_description(description.toUtf8().constData(),
                                              TRUE, &error);
