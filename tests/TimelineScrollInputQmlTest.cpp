@@ -167,6 +167,8 @@ private:
         mock->resetTimelineForTest(roomId, events, paginationPages);
         pane.timeline = pane.root->findChild<QQuickItem *>(
             QStringLiteral("timelineListView"));
+        if (pane.timeline)
+            QMetaObject::invokeMethod(pane.timeline, "releasePendingRows");
         pane.settleTimer = pane.root->findChild<QObject *>(
             QStringLiteral("scrollSettleTimer"));
         if (!pane.timeline || !pane.settleTimer)

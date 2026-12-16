@@ -19,6 +19,8 @@ constexpr int kRevealBudgetMs = 3;
 constexpr int kRevealMinIntervalMs = 16;
 constexpr int kRevealMaxIntervalMs = 250;
 constexpr int kIdleFactor = 4;
+// A reset exposes a viewportful at once; the timer paces in the rest.
+constexpr int kInitialRevealRows = 32;
 }
 
 ReverseListProxyModel::ReverseListProxyModel(QObject *parent)
@@ -151,7 +153,8 @@ void ReverseListProxyModel::setSourceModel(QAbstractItemModel *model)
     QAbstractProxyModel::setSourceModel(model);
     setWindowSkip(0);
     m_windowCap = 0;
-    m_revealedRows = model ? model->rowCount() : 0;
+    m_revealedRows = model ? std::min(model->rowCount(), kInitialRevealRows)
+                           : 0;
 
     if (model) {
         m_sourceConnections.append(connect(
@@ -252,8 +255,11 @@ void ReverseListProxyModel::setSourceModel(QAbstractItemModel *model)
             this, [this] {
                 setWindowSkip(0);
                 m_windowCap = 0;
-                m_revealedRows = sourceRowTotal();
+                m_revealedRows =
+                    std::min(sourceRowTotal(), kInitialRevealRows);
                 endResetModel();
+                m_revealTimer.setInterval(kRevealMinIntervalMs);
+                scheduleReveal();
             }));
         m_sourceConnections.append(connect(
             model, &QAbstractItemModel::headerDataChanged, this,
@@ -269,6 +275,7 @@ void ReverseListProxyModel::setSourceModel(QAbstractItemModel *model)
             }));
     }
     endResetModel();
+    scheduleReveal();
 }
 
 QModelIndex ReverseListProxyModel::mapToSource(

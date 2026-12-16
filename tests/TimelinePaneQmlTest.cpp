@@ -10,8 +10,6 @@
 
 #include <limits>
 
-#include <cstdio>
-
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QClipboard>
@@ -556,6 +554,9 @@ private:
             QStringLiteral("timelineListView"));
         if (!timeline)
             return nullptr;
+        // Fixtures want the seeded history instantiated, as a reset used to
+        // expose it all at once; pacing is covered by the sweep case.
+        QMetaObject::invokeMethod(timeline, "releasePendingRows");
         if (!QTest::qWaitFor([&] {
                 return timeline->property("presentationReady").toBool();
             }, 5000))
@@ -2064,6 +2065,7 @@ private Q_SLOTS:
             QStringLiteral("timelineListView"));
         if (!timeline)
             return nullptr;
+        QMetaObject::invokeMethod(timeline, "releasePendingRows");
         if (!QTest::qWaitFor([&] {
                 return timeline->property("presentationReady").toBool()
                        && timeline->property("count").toInt() > rows - 100;
@@ -2170,13 +2172,6 @@ private Q_SLOTS:
                               .arg(out.exposed)
                               .arg(out.source)
                               .arg(out.settled ? 1 : 0);
-            std::fprintf(stderr, "room-switch-sweep label=%s syncMs=%lld "
-                                 "settleMs=%lld exposed=%d source=%d "
-                                 "settled=%d\n",
-                         label, static_cast<long long>(out.syncMs),
-                         static_cast<long long>(out.settleMs), out.exposed,
-                         out.source, out.settled ? 1 : 0);
-            std::fflush(stderr);
             return out;
         };
 
@@ -2187,6 +2182,11 @@ private Q_SLOTS:
 
         s = measureSwitch("B-to-A-reopen", roomA, false);
         QVERIFY(s.settled);
+        QVERIFY2(s.exposed <= 64,
+                 qPrintable(QStringLiteral("reopening a %1-row room exposed "
+                                           "%2 rows synchronously")
+                                .arg(s.source)
+                                .arg(s.exposed)));
         QCOMPARE(proxy->rowCount(), eventsA.size());
         QCOMPARE(controller.timeline()->eventIdAt(eventsA.size() - 1),
                  eventsA.last().eventId);
@@ -2196,6 +2196,11 @@ private Q_SLOTS:
 
         s = measureSwitch("B-to-A-openRoom", roomA, true);
         QVERIFY(s.settled);
+        QVERIFY2(s.exposed <= 64,
+                 qPrintable(QStringLiteral("openRoom reopening a %1-row room "
+                                           "exposed %2 rows synchronously")
+                                .arg(s.source)
+                                .arg(s.exposed)));
         QCOMPARE(proxy->rowCount(), eventsA.size());
 
         // Historical-anchor reopen: park the view on an old row (leaving at
@@ -2216,6 +2221,12 @@ private Q_SLOTS:
             timeline->property("diagNavigationLandings").toInt();
         s = measureSwitch("B-to-A-historical", roomA, false);
         QVERIFY(s.settled);
+        QVERIFY2(s.exposed <= 64,
+                 qPrintable(QStringLiteral("historical reopen of a %1-row "
+                                           "room exposed %2 rows "
+                                           "synchronously")
+                                .arg(s.source)
+                                .arg(s.exposed)));
         QVERIFY(QTest::qWaitFor(
             [&] {
                 return timeline->property("diagNavigationLandings").toInt()
@@ -2241,13 +2252,6 @@ private Q_SLOTS:
                           .arg(jumpSyncMs)
                           .arg(jumpTimer.elapsed())
                           .arg(jumpLanded ? 1 : 0);
-        std::fprintf(stderr,
-                     "room-switch-sweep label=jump-oldest syncMs=%lld "
-                     "settleMs=%lld landed=%d\n",
-                     static_cast<long long>(jumpSyncMs),
-                     static_cast<long long>(jumpTimer.elapsed()),
-                     jumpLanded ? 1 : 0);
-        std::fflush(stderr);
         QVERIFY(jumpLanded);
 
         warnings = logs.messages();

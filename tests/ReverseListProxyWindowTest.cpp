@@ -614,6 +614,28 @@ private Q_SLOTS:
         verifyMappingIsConsistent(proxy, source);
     }
 
+    void aSourceResetExposesOnlyTheNewestRowsAtOnce()
+    {
+        FakeSource source;
+        source.seed(100);
+        ReverseListProxyModel proxy;
+        proxy.setSourceModel(&source);
+        proxy.setWindow(40, 20);
+        QCOMPARE(proxy.windowSkip(), 40);
+
+        source.seed(300);
+        QCOMPARE(proxy.windowSkip(), 0);
+        QVERIFY2(proxy.rowCount() <= 64,
+                 qPrintable(QStringLiteral("reset exposed %1 of 300 rows "
+                                           "synchronously")
+                                .arg(proxy.rowCount())));
+        QCOMPARE(proxyText(proxy, 0), QStringLiteral("e299"));
+        verifyMappingIsConsistent(proxy, source);
+
+        QTRY_COMPARE(proxy.rowCount(), 300);
+        verifyMappingIsConsistent(proxy, source);
+    }
+
     void removalsAreHandledInEveryRegion()
     {
         FakeSource source;
