@@ -319,7 +319,7 @@ private:
     void clearNavigation(bool clearMessage);
     void setNavigationHighlight(const QString &eventId);
     bool navigationStale() const;
-    bool threadUnreadHint(const QString &rootEventId) const;
+    bool unreadForEvent(const QString &roomId, const TimelineEvent &event) const;
     static QString threadReadKey(const QString &roomId, const QString &rootEventId);
     void noteThreadReadThrough(const QString &roomId, const QString &rootEventId,
                                qint64 timestampMs);

@@ -303,15 +303,28 @@ AppMenu {
 
     AppMenuSeparator { visible: root.isMicrophone }
 
-    Item {
+    // A MenuItem so menu navigation lands on this row; the focus it gains
+    // is passed straight to the slider, which is the row's only action.
+    AppMenuItem {
         id: gainRow
         objectName: "callMenuMicGainRow"
         visible: root.isMicrophone
+        activeFocusOnTab: visible
+        leftPadding: 0
+        rightPadding: 0
+        onActiveFocusChanged: if (activeFocus)
+            micGain.forceActiveFocus(Qt.ShortcutFocusReason)
         implicitWidth: 200
         implicitHeight: visible
                         ? gainColumn.implicitHeight + AppTheme.spacing6 * 2 : 0
 
-        ColumnLayout {
+        MouseArea {
+            anchors.fill: parent
+            z: -1
+            onClicked: {}
+        }
+
+        contentItem: ColumnLayout {
             id: gainColumn
             anchors.left: parent.left
             anchors.right: parent.right
@@ -367,6 +380,43 @@ AppMenu {
                 Component.onDestruction: if (pressed
                         && app.settings.holdWritesWhileDragging)
                     app.settings.holdWritesWhileDragging(false)
+                Keys.onPressed: event => {
+                    if (event.key === Qt.Key_Backtab
+                            || (event.key === Qt.Key_Tab
+                                && (event.modifiers & Qt.ShiftModifier))) {
+                        root.moveHighlight(-1)
+                        event.accepted = true
+                        return
+                    }
+                    if (event.key === Qt.Key_Tab) {
+                        root.moveHighlight(1)
+                        event.accepted = true
+                        return
+                    }
+                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                            || event.key === Qt.Key_Space) {
+                        event.accepted = true
+                        return
+                    }
+                    let handled = true
+                    let target = 0
+                    const cur = Math.round(value)
+                    if (event.key === Qt.Key_Home) target = from
+                    else if (event.key === Qt.Key_End) target = to
+                    else if (event.key === Qt.Key_PageUp) target = cur + 10
+                    else if (event.key === Qt.Key_PageDown) target = cur - 10
+                    else if (event.key === Qt.Key_Up) target = cur + 1
+                    else if (event.key === Qt.Key_Down) target = cur - 1
+                    else if (event.key === Qt.Key_Right)
+                        target = cur + (mirrored ? -1 : 1)
+                    else if (event.key === Qt.Key_Left)
+                        target = cur + (mirrored ? 1 : -1)
+                    else handled = false
+                    if (!handled)
+                        return
+                    app.settings.microphoneGain = Math.max(from, Math.min(to, target))
+                    event.accepted = true
+                }
 
                 background: Rectangle {
                     x: micGain.leftPadding
@@ -449,7 +499,7 @@ AppMenu {
     // A Q_INVOKABLE read is not a binding dependency: refreshed on open.
     property var _noiseChoices: []
     onAboutToShow: {
-        app.callDevices.refreshDevices()
+        Qt.callLater(function() { app.callDevices.refreshDevices() })
         if (root.isMicrophone && app.groupCall)
             root._noiseChoices = app.groupCall.noiseSuppressionChoices()
         captionToggle.checked = root.captionsActive

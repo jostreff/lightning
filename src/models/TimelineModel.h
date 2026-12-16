@@ -12,10 +12,12 @@
 #include <QPair>
 #include <QSet>
 #include <QStringList>
+#include <QPointer>
 #include <QVariantList>
 #include <QVariantMap>
 
 class MatrixClient;
+class QQuickWindow;
 class UserProfileResolver;
 
 class TimelineModel : public QAbstractListModel
@@ -56,8 +58,10 @@ class TimelineModel : public QAbstractListModel
                    WRITE setThreadFilterRootId
                    NOTIFY threadFilterRootIdChanged)
     Q_PROPERTY(bool hideThreadReplies READ hideThreadReplies
-                   WRITE setHideThreadReplies
-                   NOTIFY threadPresentationChanged)
+               WRITE setHideThreadReplies
+               NOTIFY threadPresentationChanged)
+    Q_PROPERTY(bool pendingReload READ pendingReload
+               NOTIFY pendingReloadChanged)
 
 public:
     enum Roles {
@@ -190,6 +194,11 @@ public:
 
     QString roomId() const { return m_roomId; }
     void setRoomId(const QString &roomId);
+    // With a window registered, setRoomId clears now and reloads after the
+    // next frame, so the room chrome paints before the rows are built.
+    void setDeferReloads(bool on);
+    void setReloadWindow(QQuickWindow *window);
+    bool pendingReload() const { return m_pendingReloadSerial != 0; }
     int eventCount() const { return static_cast<int>(m_events.size()); }
 
     QString latestCallEventId() const { return m_latestCallEventId; }
@@ -438,6 +447,8 @@ Q_SIGNALS:
     void showProfileChangeEventsChanged();
     void threadPresentationChanged();
     void threadFilterRootIdChanged();
+    void pendingReloadChanged();
+    void deferredReloadApplied(const QString &roomId);
 
 private Q_SLOTS:
     void onEventAppended(const QString &roomId, const TimelineEvent &event);
@@ -475,6 +486,10 @@ private:
     void refreshQuotesOfRepliesTo(const QSet<QString> &inserted);
     void recomputeSearch();
     void reload();
+    void resetEvents(QList<TimelineEvent> events);
+    void cancelPendingReload();
+    void applyPendingReload();
+    void schedulePendingReload(quint64 serial);
     QString sharedPlaybackKeyForEvent(const QString &eventId,
                                       QString *reason) const;
     QString sharedPlaybackProbeId(const TimelineEvent &event,
@@ -573,6 +588,11 @@ private:
                                  int index, int radius) const;
 
     MatrixClient *m_client = nullptr;
+    bool m_deferReloads = false;
+    QPointer<QQuickWindow> m_reloadWindow;
+    quint64 m_pendingReloadSerial = 0;
+    quint64 m_nextReloadSerial = 0;
+    QMetaObject::Connection m_reloadFrameConnection;
     QString m_roomId;
     // The room id every room-keyed lookup must use. A thread model's m_roomId
     // is the composite `room ␟ thread ␟ root` (what addresses its diff stream),

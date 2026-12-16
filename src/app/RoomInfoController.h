@@ -260,6 +260,9 @@ Q_SIGNALS:
     void mutualSummariesChanged();
     void roomIdChanged();
     void membersChanged();
+    // When the member rows or their derived levels change, unlike
+    // membersChanged which also fires for loading-only transitions.
+    void memberRowsReplaced();
     void directoryVisibilityChanged();
     void editStateChanged();
     void roomProfileChanged();
@@ -337,6 +340,9 @@ private:
                                 const QString &membership,
                                 bool alphabetical) const;
     int memberIndexFor(const QString &userId) const;
+    void rebuildMemberIndexes();
+    bool memberIndexesReady() const { return m_userIds.size() == m_members.size(); }
+    int memberRowIndex(const QString &userId) const;
 
     MatrixClient *m_client = nullptr;
     QString m_roomId;
@@ -349,6 +355,14 @@ private:
     QSet<quint64> m_adhocLeaveOps;
     QVariantList m_members;
     QHash<QString, int> m_memberIndex;
+    // Per-row indexes rebuilt with m_members (see rebuildMemberIndexes).
+    QHash<QString, int> m_rowByUser;
+    QHash<QString, qlonglong> m_levelByUser;
+    QStringList m_userIds;
+    QStringList m_nameLower;
+    QStringList m_userLower;
+    QStringList m_sortKeys;
+    QStringList m_memberships;
     int m_joinedCount = 0;
     int m_invitedCount = 0;
     bool m_truncated = false;
@@ -382,6 +396,8 @@ private:
     bool m_canChangeHistoryVisibility = false;
     bool m_canChangeGuestAccess = false;
     int m_directoryPublished = -1;
+    mutable QVariantList m_joinedSpacesCache;
+    mutable bool m_joinedSpacesDirty = true;
     QString completeAlias(const QString &alias, QString *error) const;
     void dispatchEdit(quint64 opId);
     QVariantMap m_powerLevels;

@@ -365,6 +365,8 @@ private:
     qint64 remainingInviteMs(qint64 originServerTs, qint64 senderTs,
                              qint64 lifetimeMs) const;
     void trackOp(quint64 opId, const QString &callId);
+    void sendAutoReject(const QString &roomId, const QString &callId,
+                        bool countTowardBusyCap);
     QString ownUserId() const;
     static QString freshPartyId();
 
@@ -423,6 +425,7 @@ private:
     // Bounds busy auto-rejects per session, or any room member could make us
     // send unbounded m.call.reject events.
     int m_busyRejectsThisSession = 0;
+    QSet<QString> m_autoRejectedCalls;
     QString m_ownUserId;
     void applyAudioStateToBackend();
     void resetAudioIntent();

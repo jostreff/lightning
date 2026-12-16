@@ -4,6 +4,7 @@
 
 #include <QAbstractListModel>
 #include <QHash>
+#include <QPointer>
 #include <QSet>
 #include <QStringList>
 #include <QtQmlIntegration/qqmlintegration.h>
@@ -14,6 +15,7 @@ using lightning::WorkspaceSet;
 
 class ConversationPane;
 class MatrixClient;
+class QQuickWindow;
 class SettingsManager;
 
 // The pane a delayed action (dialog, summary, local AI request) was started
@@ -61,6 +63,7 @@ public:
     void setClient(MatrixClient *client);
     void setSettings(SettingsManager *settings);
     void setReturnModeProvider(std::function<int()> provider);
+    void setRenderWindow(QQuickWindow *window);
     void setAccountContextProvider(std::function<QString()> userId,
                                    std::function<quint64()> generation);
 
@@ -141,6 +144,8 @@ private:
     void showEntry(Entry &entry);
     void coverEntry(Entry &entry);
     void uncoverEntry(Entry &entry);
+    void applyRenderWindow(ConversationPane *pane);
+    void restoreWhenTimelineLoaded(Entry &entry);
     void releaseAllViews();
     int indexOfEntry(const QString &paneId) const;
     QString focusedRoom() const;
@@ -167,4 +172,5 @@ private:
     bool m_refreshing = false;
     bool m_refreshAgain = false;
     bool m_suppressRefresh = false;
+    QPointer<QQuickWindow> m_renderWindow;
 };

@@ -897,6 +897,7 @@ private Q_SLOTS:
     void onShareAudioRebuildWanted(const QString &cid);
     void onEngineTransportState(int target, const QString &state);
     void onSignalResumed();
+    void onSubscriberSignalResumed(int id);
     void onEnginePublishFailed(const QString &cid, const QString &category);
     void onCameraChoiceChanged();
     void onCameraCaptureReleased(const QString &cid);
@@ -1202,6 +1203,7 @@ private:
     CaptionStreamId m_captionStream;
 #endif
     QHash<int, QHash<QString, QVariantMap>> m_subscriberParticipants;
+    QSet<int> m_subscriberResumeSnapshotPending;
     QHash<QString, QVariantMap> m_publisherParticipants;
     QHash<int, QString> m_connectionOwnIdentity;
     QStringList m_connectionFocusUrls;

@@ -32,7 +32,7 @@ int CallParticipantModel::rowCount(const QModelIndex &parent) const
 
 QHash<int, QByteArray> CallParticipantModel::roleNames() const
 {
-    return {
+    static const QHash<int, QByteArray> names = {
         { IdentityRole, "identity" },
         { UserIdRole, "userId" },
         { DeviceIdRole, "deviceId" },
@@ -55,6 +55,19 @@ QHash<int, QByteArray> CallParticipantModel::roleNames() const
         { ConnectionQualityRole, "connectionQuality" },
         { JoinedAtMsRole, "joinedAtMs" },
     };
+    return names;
+}
+
+void CallParticipantModel::refreshCamerasOn()
+{
+    int n = 0;
+    for (const Entry &entry : std::as_const(m_rows))
+        if (entry.row.cameraOn)
+            ++n;
+    if (n == m_camerasOn)
+        return;
+    m_camerasOn = n;
+    Q_EMIT camerasOnChanged();
 }
 
 QVariant CallParticipantModel::data(const QModelIndex &index, int role) const
@@ -259,6 +272,7 @@ void CallParticipantModel::applyParticipants(
             Q_EMIT dataChanged(index(i), index(i), changed);
     }
 
+    refreshCamerasOn();
     if (m_rows.size() != before)
         Q_EMIT countChanged();
 }
@@ -392,6 +406,7 @@ void CallParticipantModel::clear()
     beginRemoveRows(QModelIndex(), 0, m_rows.size() - 1);
     m_rows.clear();
     endRemoveRows();
+    refreshCamerasOn();
     Q_EMIT countChanged();
 }
 

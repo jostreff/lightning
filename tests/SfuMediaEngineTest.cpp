@@ -74,7 +74,9 @@ int framesFromASingleCaptureBuffer(const QString &rateStage, int waitMs)
 {
     const QString description =
         QStringLiteral("appsrc name=src is-live=true format=time "
-                       "do-timestamp=true ! videoconvert ! videoscale ! %1 "
+                       "do-timestamp=true ! videoconvert ! videoscale "
+                       "! video/x-raw,width=(int)[1,1920],"
+                       "height=(int)[1,1080] ! %1 "
                        "! video/x-raw,width=(int)[1,1920],"
                        "height=(int)[1,1080],framerate=(fraction)30/1 "
                        "! fakesink name=sink sync=false async=false")
@@ -5075,7 +5077,12 @@ true,2147483,
                     "! videoconvert ! videoscale ! %1 "
                     "! video/x-raw,width=[1,1920],height=[1,1080],"
                     "framerate=30/1 ! fakesink name=out")
-                    .arg(stage);
+                    .arg(screenShare
+                             ? QStringLiteral(
+                                   "video/x-raw,width=[1,1920],"
+                                   "height=[1,1080] ! %1")
+                                   .arg(stage)
+                             : stage);
             GError *error = nullptr;
             GstElement *pipeline =
                 gst_parse_launch(desc.toUtf8().constData(), &error);
@@ -5143,15 +5150,24 @@ true,2147483,
         }
     }
 
-    void theOpeningHoldIsStillPresentAndUnfixed()
+    void aStillSharePublishesFromASingleCaptureBuffer()
     {
-        const int frames =
+        const int control =
             framesFromASingleCaptureBuffer(QStringLiteral("videorate"), 800);
-        QVERIFY2(frames >= 0, "the videorate harness did not run");
-        QCOMPARE(frames, 0);
+        QVERIFY2(control >= 0, "the videorate harness did not run");
+        QCOMPARE(control, 0);
+
+        const int frames = framesFromASingleCaptureBuffer(
+            SfuMediaEngine::videoRateStage(true), 800);
+        QVERIFY2(frames >= 1,
+                 qPrintable(QStringLiteral(
+                     "one capture buffer produced %1 frames through the "
+                     "share rate stage — the first frame still waits for a "
+                     "second buffer")
+                     .arg(frames)));
     }
 
-    void theSingleCapsfilterFollowsTheRateStage()
+    void theShareSizeCeilingPrecedesTheRateStage()
     {
         for (const bool screenShare : { true, false }) {
             const QString limits =
@@ -5169,9 +5185,17 @@ true,2147483,
             const int capsAt = desc.indexOf(limits);
             QVERIFY2(rateAt >= 0 && capsAt >= 0,
                      "the rate stage or the limits are missing entirely");
-            QVERIFY2(rateAt < capsAt,
-                     "the size ceiling is applied before the rate stage");
             QCOMPARE(desc.count(limits), 1);
+            if (screenShare) {
+                const int sizeAt = desc.indexOf(QStringLiteral("sharesize"));
+                QVERIFY2(sizeAt >= 0 && sizeAt < rateAt && rateAt < capsAt,
+                         "the size ceiling does not precede the share rate "
+                         "stage, so a compositor would crop the capture");
+            } else {
+                QVERIFY2(rateAt < capsAt && !desc.contains(
+                                               QStringLiteral("sharesize")),
+                         "the camera chain gained a pre-rate-stage ceiling");
+            }
         }
     }
 
@@ -7903,37 +7927,44 @@ true,2147483,
         };
         const auto measure = [](GstClockTime firstPts) {
             const QString stage = SfuMediaEngine::videoRateStage(true);
-            GstElement *pipeline = gst_pipeline_new(nullptr);
-            GstElement *src = gst_element_factory_make("appsrc", "src");
+            const QString desc =
+                QStringLiteral(
+                    "appsrc name=src format=time is-live=true "
+                    "do-timestamp=false "
+                    "! capsfilter name=size caps=\"video/x-raw,"
+                    "width=(int)[1,1920],height=(int)[1,1080]\" ! %1 "
+                    "! capsfilter name=caps "
+                    "caps=\"video/x-raw,framerate=(fraction)30/1\" "
+                    "! fakesink name=sink sync=false async=false")
+                    .arg(stage);
             GError *error = nullptr;
-            GstElement *rate = gst_parse_bin_from_description(
-                stage.toUtf8().constData(), TRUE, &error);
-            GstElement *caps = gst_element_factory_make("capsfilter", "caps");
-            GstElement *sink = gst_element_factory_make("fakesink", "sink");
+            GstElement *pipeline =
+                gst_parse_launch(desc.toUtf8().constData(), &error);
             if (error) {
                 g_error_free(error);
+                if (pipeline)
+                    gst_object_unref(pipeline);
                 return -1;
             }
-            if (!pipeline || !src || !rate || !caps || !sink)
+            if (!pipeline)
                 return -1;
+            GstElement *src = gst_bin_get_by_name(GST_BIN(pipeline), "src");
+            GstElement *sink = gst_bin_get_by_name(GST_BIN(pipeline), "sink");
+            if (!src || !sink) {
+                if (src)
+                    gst_object_unref(src);
+                if (sink)
+                    gst_object_unref(sink);
+                gst_object_unref(pipeline);
+                return -1;
+            }
 
             GstCaps *inCaps = gst_caps_new_simple(
                 "video/x-raw", "format", G_TYPE_STRING, "BGRA", "width",
                 G_TYPE_INT, 64, "height", G_TYPE_INT, 64, "framerate",
                 GST_TYPE_FRACTION, 10, 1, nullptr);
-            g_object_set(src, "caps", inCaps, "format", GST_FORMAT_TIME,
-                         "is-live", TRUE, "do-timestamp", FALSE, nullptr);
+            g_object_set(src, "caps", inCaps, nullptr);
             gst_caps_unref(inCaps);
-            GstCaps *outCaps = gst_caps_new_simple(
-                "video/x-raw", "framerate", GST_TYPE_FRACTION, 30, 1, nullptr);
-            g_object_set(caps, "caps", outCaps, nullptr);
-            gst_caps_unref(outCaps);
-            g_object_set(sink, "sync", FALSE, "async", FALSE, nullptr);
-
-            gst_bin_add_many(GST_BIN(pipeline), src, rate, caps, sink,
-                             nullptr);
-            if (!gst_element_link_many(src, rate, caps, sink, nullptr))
-                return -1;
 
             auto *counter = new Counter;
             GstPad *pad = gst_element_get_static_pad(sink, "sink");
@@ -7969,6 +8000,8 @@ true,2147483,
                 gst_message_unref(message);
             gst_object_unref(bus);
             gst_element_set_state(pipeline, GST_STATE_NULL);
+            gst_object_unref(src);
+            gst_object_unref(sink);
             gst_object_unref(pipeline);
             const int frames = counter->frames;
             delete counter;
@@ -8001,37 +8034,43 @@ true,2147483,
         };
         const auto measure = [](bool inject) {
             const QString stage = SfuMediaEngine::videoRateStage(true);
-            GstElement *pipeline = gst_pipeline_new(nullptr);
-            GstElement *src = gst_element_factory_make("appsrc", "src");
+            const QString desc =
+                QStringLiteral(
+                    "appsrc name=src format=time is-live=true "
+                    "do-timestamp=false "
+                    "! capsfilter name=size caps=\"video/x-raw,"
+                    "width=(int)[1,1920],height=(int)[1,1080]\" ! %1 "
+                    "! capsfilter name=caps "
+                    "caps=\"video/x-raw,framerate=(fraction)30/1\" "
+                    "! fakesink name=sink sync=false async=false")
+                    .arg(stage);
             GError *error = nullptr;
-            GstElement *rate = gst_parse_bin_from_description(
-                stage.toUtf8().constData(), TRUE, &error);
-            GstElement *caps = gst_element_factory_make("capsfilter", "caps");
-            GstElement *sink = gst_element_factory_make("fakesink", "sink");
+            GstElement *pipeline =
+                gst_parse_launch(desc.toUtf8().constData(), &error);
             if (error) {
                 g_error_free(error);
+                if (pipeline)
+                    gst_object_unref(pipeline);
                 return -1;
             }
-            if (!pipeline || !src || !rate || !caps || !sink)
+            if (!pipeline)
                 return -1;
+            GstElement *src = gst_bin_get_by_name(GST_BIN(pipeline), "src");
+            GstElement *sink = gst_bin_get_by_name(GST_BIN(pipeline), "sink");
+            if (!src || !sink) {
+                if (src)
+                    gst_object_unref(src);
+                if (sink)
+                    gst_object_unref(sink);
+                gst_object_unref(pipeline);
+                return -1;
+            }
             GstCaps *inCaps = gst_caps_new_simple(
                 "video/x-raw", "format", G_TYPE_STRING, "BGRA", "width",
                 G_TYPE_INT, 64, "height", G_TYPE_INT, 64, "framerate",
                 GST_TYPE_FRACTION, 0, 1, nullptr);
-            g_object_set(src, "caps", inCaps, "format", GST_FORMAT_TIME,
-                         "is-live", TRUE, "do-timestamp", FALSE, nullptr);
+            g_object_set(src, "caps", inCaps, nullptr);
             gst_caps_unref(inCaps);
-            GstCaps *outCaps = gst_caps_new_simple(
-                "video/x-raw", "framerate", GST_TYPE_FRACTION, 30, 1, nullptr);
-            g_object_set(caps, "caps", outCaps, nullptr);
-            gst_caps_unref(outCaps);
-            g_object_set(sink, "sync", FALSE, "async", FALSE, nullptr);
-            gst_bin_add_many(GST_BIN(pipeline), src, rate, caps, sink,
-                             nullptr);
-            if (!gst_element_link_many(src, rate, caps, sink, nullptr)) {
-                gst_object_unref(pipeline);
-                return -1;
-            }
             auto *counter = new Counter;
             GstPad *sinkPad = gst_element_get_static_pad(sink, "sink");
             gst_pad_add_probe(
@@ -8062,6 +8101,8 @@ true,2147483,
                     SfuMediaEngine::keepAliveInjectionPad(pipeline);
                 if (!rateSink) {
                     gst_element_set_state(pipeline, GST_STATE_NULL);
+                    gst_object_unref(src);
+                    gst_object_unref(sink);
                     gst_object_unref(pipeline);
                     delete counter;
                     return -2;
@@ -8085,13 +8126,20 @@ true,2147483,
             }
             const int frames = counter->frames;
             gst_element_set_state(pipeline, GST_STATE_NULL);
+            gst_object_unref(src);
+            gst_object_unref(sink);
             gst_object_unref(pipeline);
             delete counter;
             return frames;
         };
 
         const int alone = measure(false);
-        QCOMPARE(alone, 0);
+        QVERIFY2(alone >= 1,
+                 qPrintable(QStringLiteral(
+                     "one capture buffer produced %1 frames with no "
+                     "injection — the first frame still waits for a second "
+                     "buffer")
+                     .arg(alone)));
 
         const int helped = measure(true);
         QVERIFY2(helped != -2,
@@ -8100,10 +8148,9 @@ true,2147483,
                  "publishes nothing");
         QVERIFY2(helped > 0,
                  qPrintable(QStringLiteral("re-pushing the last picture "
-                                           "produced %1 buffers — videorate "
-                                           "is no longer started by a second "
-                                           "buffer, so the keep-alive no "
-                                           "longer fixes a still screen")
+                                           "produced %1 buffers — the "
+                                           "keep-alive no longer reaches a "
+                                           "still screen")
                                 .arg(helped)));
     }
 
@@ -10532,7 +10579,7 @@ true);
             QSKIP("no encoder here takes GL memory");
         const QString description = SfuMediaEngine::videoPipelineDescription(
             QStringLiteral("gltestsrc is-live=true pattern=snow"),
-            SfuMediaEngine::videoRateStage(true),
+            SfuMediaEngine::videoRateStage(true, true),
             SfuMediaEngine::shareLimitsCaps(1080, 30, true),
             SfuMediaEngine::shareEncoderStage(chosen->candidate, 1080, 30, 0),
             SfuMediaEngine::selfViewBranch(true), 1234u,

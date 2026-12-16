@@ -870,6 +870,39 @@ private Q_SLOTS:
         QCOMPARE(client.fetches.size(), 1);
     }
 
+    void badRequestIsPermanentForTheSession()
+    {
+        FakeClient client;
+        MediaBridge bridge;
+        bridge.setClient(&client);
+        QSignalSpy failed(&bridge, &MediaBridge::mediaFetchFailed);
+        QSignalSpy retryable(&bridge, &MediaBridge::mediaRetryable);
+
+        bridge.mediaSource(QStringLiteral("$broken"), QStringLiteral("full"));
+        QCOMPARE(client.fetches.size(), 1);
+        client.fail(client.fetches.first().opId,
+                    QStringLiteral("bad_request"));
+        QCOMPARE(failed.count(), 1);
+        const QString key = failed.first().at(0).toString();
+        QVERIFY(key.startsWith(QStringLiteral("full:")));
+        QCOMPARE(bridge.failureCategory(key), QStringLiteral("bad_request"));
+
+        bridge.setFailureRetryMsForTest(0);
+        for (int i = 0; i < 3; ++i) {
+            bridge.checkInflightTimeouts();
+            QCOMPARE(bridge.mediaSource(QStringLiteral("$broken"),
+                                         QStringLiteral("full")),
+                     QString());
+            QCOMPARE(client.fetches.size(), 1);
+        }
+        QCOMPARE(retryable.count(), 0);
+        QCOMPARE(bridge.failureCategory(key), QStringLiteral("bad_request"));
+
+        bridge.retry(key);
+        bridge.mediaSource(QStringLiteral("$broken"), QStringLiteral("full"));
+        QCOMPARE(client.fetches.size(), 2);
+    }
+
     void breakerRefusalBlocksForItsOwnBackoffAndReportsTheWait()
     {
         FakeClient client;

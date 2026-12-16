@@ -36,7 +36,7 @@ ColumnLayout {
     }
     onActivatedChanged: {
         if (activated)
-            app.callDevices.refreshDevices();
+            Qt.callLater(function() { app.callDevices.refreshDevices(); });
         else
             releaseDeviceTests();
     }

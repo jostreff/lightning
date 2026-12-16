@@ -2477,7 +2477,7 @@ impl TimelineRegistry {
         Some((timeline, thread.thread_gen, self.lifecycle_gen.load(Ordering::SeqCst)))
     }
 
-    pub(crate) async fn redecrypted_replies_missing_from_open_thread(
+    pub(crate) async fn insert_resolved_replies_into_open_threads(
         &self,
         client: &Client,
         room_id: &str,
@@ -2499,7 +2499,13 @@ impl TimelineRegistry {
         let Ok(room_ref) = RoomId::parse(room_id) else { return 0 };
         let Some(room) = client.get_room(&room_ref) else { return 0 };
         let Ok((cache, _drop_handles)) = crate::sdk_room_cache(&room).await else { return 0 };
-        let mut missing = 0;
+        // An undecryptable reply was never routed into the thread cache and
+        // the redecryptor only replaces copies already there.
+        let mut missing: Vec<(
+            OwnedEventId,
+            Arc<Timeline>,
+            matrix_sdk::ruma::serde::Raw<AnySyncTimelineEvent>,
+        )> = Vec::new();
         for id in resolved {
             let Ok(event_id) = matrix_sdk::ruma::EventId::parse(id) else { continue };
             let Ok(Some(event)) = cache.find_event(&event_id).await else { continue };
@@ -2511,10 +2517,41 @@ impl TimelineRegistry {
                 continue;
             };
             if timeline.item_by_event_id(&event_id).await.is_none() {
-                missing += 1;
+                missing.push((event_id, Arc::clone(timeline), event.raw().clone()));
             }
         }
-        missing
+        if missing.is_empty() {
+            return 0;
+        }
+        if let Some(event_cache) = client.event_cache() {
+            let mut joined = matrix_sdk::sync::JoinedRoomUpdate::default();
+            joined.timeline.events = missing
+                .iter()
+                .map(|(_, _, raw)| {
+                    matrix_sdk::deserialized_responses::TimelineEvent::from_plaintext(
+                        raw.clone(),
+                    )
+                })
+                .collect();
+            let mut updates = matrix_sdk::sync::RoomUpdates::default();
+            updates.joined.insert(room_ref.to_owned(), joined);
+            let _ = event_cache.handle_room_updates(updates).await;
+        }
+        let mut still_missing = 0;
+        for (event_id, timeline, _) in &missing {
+            let mut found = false;
+            for _ in 0..50 {
+                if timeline.item_by_event_id(event_id).await.is_some() {
+                    found = true;
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            if !found {
+                still_missing += 1;
+            }
+        }
+        still_missing
     }
 
     pub fn paginate_thread_back(

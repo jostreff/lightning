@@ -3267,6 +3267,66 @@ private Q_SLOTS:
         QCOMPARE(call.streamIdForIdentityForTest(b), QStringLiteral("c2:PA_SAME"));
     }
 
+    void subscriberResumeSnapshotPrunesDepartedParticipant()
+    {
+        RecordingCallClient client;
+        client.simulatedUserId = QStringLiteral("@me:example.org");
+        client.simulatedDeviceId = QStringLiteral("MEDEV");
+        SfuCallController call;
+        call.setClient(&client);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        call.setConnectionFocusUrlsForTest({
+            QStringLiteral("https://own.example.org"),
+            QStringLiteral("https://other.example.org")});
+        QVERIFY(setSfuGeneration(call, 7));
+        const QString own = QStringLiteral("@me:example.org:MEDEV");
+        call.setOwnIdentityForTest(own);
+        const QString a = QStringLiteral("@a:x:A");
+        const QString b = QStringLiteral("@b:y:B");
+        QVariantMap aAudio = sfuTrack(QStringLiteral("microphone"),
+                                      QStringLiteral("TR_sub_a"), false);
+        aAudio.insert(QStringLiteral("kind"), QStringLiteral("audio"));
+        QVariantMap bAudio = sfuTrack(QStringLiteral("microphone"),
+                                      QStringLiteral("TR_sub_b"), false);
+        bAudio.insert(QStringLiteral("kind"), QStringLiteral("audio"));
+        call.ingestSubscriberParticipantsForTest(1, {
+            sfuParticipant(a, QStringLiteral("PA_A"), {aAudio}),
+            sfuParticipant(b, QStringLiteral("PA_B"), {bAudio})}, true);
+        QCOMPARE(rowsFor(call.participantModel(), a), 1);
+        QCOMPARE(rowsFor(call.participantModel(), b), 1);
+        QVERIFY(call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("c1:TR_sub_b")));
+
+        Q_EMIT client.sfuConnectionEvent(QVariantMap{
+            {QStringLiteral("type"), QStringLiteral("sfu_state")},
+            {QStringLiteral("generation"), 7},
+            {QStringLiteral("connection_id"), 1},
+            {QStringLiteral("state"), QStringLiteral("resumed")},
+            {QStringLiteral("category"), QStringLiteral("signal_lost")}});
+        // A delta without our own row is not the resume snapshot.
+        call.ingestSubscriberParticipantsForTest(1, {
+            sfuParticipant(a, QStringLiteral("PA_A"), {aAudio})});
+        QCOMPARE(rowsFor(call.participantModel(), b), 1);
+        QVERIFY(!call.retiredCaptionTracksForTest().contains(
+            QStringLiteral("TR_sub_b")));
+
+        // The snapshot lists us and A; B left during the disconnect.
+        call.ingestSubscriberParticipantsForTest(1, {
+            sfuParticipant(own, QStringLiteral("PA_ME"), {}),
+            sfuParticipant(a, QStringLiteral("PA_A"), {aAudio})});
+        QCOMPARE(rowsFor(call.participantModel(), a), 1);
+        QCOMPARE(rowsFor(call.participantModel(), b), 0);
+        QVERIFY(call.streamIdForIdentityForTest(b).isEmpty());
+        QCOMPARE(call.streamIdForIdentityForTest(a),
+                 QStringLiteral("c1:PA_A"));
+        QVERIFY(call.retiredCaptionTracksForTest().contains(
+            QStringLiteral("TR_sub_b")));
+        QVERIFY(!call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("c1:TR_sub_b")));
+        QVERIFY(!call.retiredCaptionTracksForTest().contains(
+            QStringLiteral("TR_sub_a")));
+    }
+
     void aKeyThatArrivesBeforeTheCallIsParkedRatherThanDiscarded()
     {
         SfuCallController call;
@@ -6950,6 +7010,75 @@ true));
         QCOMPARE(rejects, 8);
         QCOMPARE(calls.state(), CallController::State::Ringing);
         QCOMPARE(calls.activeCallId(), QStringLiteral("call-live"));
+    }
+
+    void duplicateBusyInviteIsRejectedOnceAndCountsOnce()
+    {
+        RecordingCallClient client;
+        CallController calls;
+        calls.setClient(&client);
+        client.emitSignal(freshInvite(QStringLiteral("call-live")));
+        QCOMPARE(calls.state(), CallController::State::Ringing);
+
+        const CallSignal flood0 = freshInvite(
+            QStringLiteral("flood-0"), QStringLiteral("!other-0:x"));
+        client.emitSignal(flood0);
+        client.emitSignal(flood0);
+        for (int i = 1; i <= 7; ++i) {
+            client.emitSignal(freshInvite(
+                QStringLiteral("flood-%1").arg(i),
+                QStringLiteral("!other-%1:x").arg(i)));
+        }
+        client.emitSignal(freshInvite(QStringLiteral("flood-8"),
+                                      QStringLiteral("!other-8:x")));
+
+        const auto rejectsFor = [&client](const QString &callId) {
+            int count = 0;
+            for (const auto &event : client.sent)
+                if (event.kind == QLatin1String("reject")
+                    && event.callId == callId)
+                    ++count;
+            return count;
+        };
+        QCOMPARE(rejectsFor(QStringLiteral("flood-0")), 1);
+        QCOMPARE(rejectsFor(QStringLiteral("flood-7")), 1);
+        QCOMPARE(rejectsFor(QStringLiteral("flood-8")), 0);
+        int rejects = 0;
+        for (const auto &event : client.sent)
+            if (event.kind == QLatin1String("reject"))
+                ++rejects;
+        QCOMPARE(rejects, 8);
+        QCOMPARE(calls.state(), CallController::State::Ringing);
+        QCOMPARE(calls.activeCallId(), QStringLiteral("call-live"));
+    }
+
+    void busyRejectViaMembershipPathIsNotRepeatedByRedelivery()
+    {
+        RecordingCallClient client;
+        client.deferMemberReplies = true;
+        CallController calls;
+        calls.setClient(&client);
+        const CallSignal invite = freshInvite(QStringLiteral("call-busy"));
+        client.emitSignal(invite);
+        QCOMPARE(client.memberRequests, 1);
+        QVERIFY(calls.placeCallWithOffer(QStringLiteral("!other:x"),
+                                         QStringLiteral("v=0 sdp")));
+        const QString outbound = calls.activeCallId();
+
+        client.flushRoomMembers();
+        const auto rejectsForBusy = [&client]() {
+            int count = 0;
+            for (const auto &event : client.sent)
+                if (event.kind == QLatin1String("reject")
+                    && event.callId == QLatin1String("call-busy"))
+                    ++count;
+            return count;
+        };
+        QCOMPARE(rejectsForBusy(), 1);
+
+        client.emitSignal(invite);
+        QCOMPARE(rejectsForBusy(), 1);
+        QCOMPARE(calls.activeCallId(), outbound);
     }
 
     void duplicateDeliveryOfLiveInviteIsIdempotent()

@@ -4015,7 +4015,7 @@ async fn run_crypto_bootstrap_observer(
                         let ids: Vec<String> =
                             resolved.iter().map(|id| id.to_string()).collect();
                         let missing = timelines
-                            .redecrypted_replies_missing_from_open_thread(
+                            .insert_resolved_replies_into_open_threads(
                                 &client, room_id.as_str(), &ids,
                             )
                             .await;

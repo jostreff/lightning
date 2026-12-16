@@ -371,6 +371,21 @@ void ThreadController::setClient(MatrixClient *client)
                        bool endReached, bool failed) {
                     if (m_listRoomId.isEmpty() || roomId != m_listRoomId)
                         return;
+                    // One room fetch serves every entry's unread flag.
+                    const QList<TimelineEvent> roomEvents =
+                        m_client->timeline(roomId);
+                    QHash<QString, const TimelineEvent *> byRoot;
+                    byRoot.reserve(roomEvents.size() * 2);
+                    for (const TimelineEvent &event : roomEvents) {
+                        if (!byRoot.contains(event.eventId))
+                            byRoot.insert(event.eventId, &event);
+                    }
+                    const auto unreadHint = [this, &byRoot, &roomId](
+                                                const QString &id) {
+                        const auto it = byRoot.constFind(id);
+                        return it != byRoot.constEnd()
+                               && unreadForEvent(roomId, *it.value());
+                    };
                     // Servers that bundle no latest reply leave latestTimestamp
                     // null, so activity falls back to the root and ties are broken.
                     struct Key {
@@ -392,7 +407,7 @@ void ThreadController::setClient(MatrixClient *client)
                         const QDateTime latest =
                             map.value(QStringLiteral("latestTimestamp"))
                                 .toDateTime();
-                        keys.append({ threadUnreadHint(id),
+                        keys.append({ unreadHint(id),
                                       latest.isValid()
                                           ? latest.toMSecsSinceEpoch() : root,
                                       root, id, entry });
@@ -414,10 +429,11 @@ void ThreadController::setClient(MatrixClient *client)
                     for (auto &entry : sorted) {
                         QVariantMap map = entry.toMap();
                         map.insert(QStringLiteral("unread"),
-                                   threadUnreadHint(
-                                       map.value(QStringLiteral("rootEventId"))
-                                           .toString()));
-                        entry = map;
+                                   unreadHint(map.value(
+                                                  QStringLiteral("rootEventId"))
+                                                  .toString()));
+                        // Decorated once here, not per QML binding evaluation.
+                        entry = forum::decorateEntry(map);
                     }
                     // A new list resets the view to its top.
                     if (sorted == m_threadList && !m_listLoading
@@ -1550,26 +1566,18 @@ void ThreadController::markReadNow()
     m_client->markThreadRead(m_roomId, m_rootEventId, opId);
 }
 
-bool ThreadController::threadUnreadHint(const QString &rootEventId) const
+bool ThreadController::unreadForEvent(const QString &roomId,
+                                      const TimelineEvent &event) const
 {
-    if (!m_client || rootEventId.isEmpty())
+    if (!event.threadUnread)
         return false;
-    const QString roomId = m_listRoomId.isEmpty() ? m_roomId : m_listRoomId;
-    const auto events = m_client->timeline(roomId);
-    for (const auto &event : events) {
-        if (event.eventId != rootEventId)
-            continue;
-        if (!event.threadUnread)
-            return false;
-        // The root's summary is not re-emitted when only a thread receipt moves, so
-        // a receipt we sent for the latest reply outranks a stale unread flag.
-        const auto read = m_threadReadThroughMs.constFind(
-            threadReadKey(roomId, rootEventId));
-        return !(read != m_threadReadThroughMs.constEnd()
-                 && event.threadLatestTimestamp.isValid()
-                 && event.threadLatestTimestamp.toMSecsSinceEpoch() <= read.value());
-    }
-    return false;
+    // The root's summary is not re-emitted when only a thread receipt moves, so
+    // a receipt we sent for the latest reply outranks a stale unread flag.
+    const auto read = m_threadReadThroughMs.constFind(
+        threadReadKey(roomId, event.eventId));
+    return !(read != m_threadReadThroughMs.constEnd()
+             && event.threadLatestTimestamp.isValid()
+             && event.threadLatestTimestamp.toMSecsSinceEpoch() <= read.value());
 }
 
 QString ThreadController::threadReadKey(const QString &roomId, const QString &rootEventId)
@@ -1601,7 +1609,7 @@ void ThreadController::refreshListUnread(const TimelineEvent &root)
         QVariantMap map = entry.toMap();
         if (map.value(QStringLiteral("rootEventId")).toString() != root.eventId)
             continue;
-        const bool unread = threadUnreadHint(root.eventId);
+        const bool unread = unreadForEvent(m_listRoomId, root);
         if (map.value(QStringLiteral("unread")).toBool() == unread)
             return;
         map.insert(QStringLiteral("unread"), unread);

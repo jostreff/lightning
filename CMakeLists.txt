@@ -4995,7 +4995,7 @@ if(BUILD_TESTING)
         src/matrix/EventPreview.cpp
     )
     target_include_directories(timeline-model-diff-test PRIVATE src)
-    target_link_libraries(timeline-model-diff-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(timeline-model-diff-test PRIVATE Qt6::Core Qt6::Quick Qt6::Test)
     add_test(NAME timeline-model-diff COMMAND timeline-model-diff-test)
 
     # Bounded, ordered summary sources and their coverage record. Pure
@@ -5054,7 +5054,7 @@ if(BUILD_TESTING)
         src/models/RoomExportHtml.cpp
     )
     target_include_directories(state-sentence-test PRIVATE src)
-    target_link_libraries(state-sentence-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(state-sentence-test PRIVATE Qt6::Core Qt6::Quick Qt6::Test)
     add_test(NAME state-sentence COMMAND state-sentence-test)
 
     # State-activity grouping passes through virtual rows (date dividers, read
@@ -5073,7 +5073,7 @@ if(BUILD_TESTING)
         src/matrix/MatrixClient.cpp
     )
     target_include_directories(state-activity-grouping-test PRIVATE src)
-    target_link_libraries(state-activity-grouping-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(state-activity-grouping-test PRIVATE Qt6::Core Qt6::Quick Qt6::Test)
     add_test(NAME state-activity-grouping COMMAND state-activity-grouping-test)
 
     # Member-profile change sentences, built translatably from typed old/new
@@ -5095,7 +5095,7 @@ if(BUILD_TESTING)
         src/matrix/MatrixClient.cpp
     )
     target_include_directories(profile-activity-test PRIVATE src)
-    target_link_libraries(profile-activity-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(profile-activity-test PRIVATE Qt6::Core Qt6::Quick Qt6::Test)
     add_test(NAME profile-activity COMMAND profile-activity-test)
 
     # One hover toolbar per row, anchored in place (rows do not clip); only one
@@ -5223,7 +5223,7 @@ if(BUILD_TESTING)
         src/matrix/MatrixClient.cpp
     )
     target_include_directories(timeline-state-flood-perf-test PRIVATE src)
-    target_link_libraries(timeline-state-flood-perf-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(timeline-state-flood-perf-test PRIVATE Qt6::Core Qt6::Quick Qt6::Test)
     add_test(NAME timeline-state-flood-perf COMMAND timeline-state-flood-perf-test)
 
     # CacheStore refuses encrypted-room rows on every write path; decrypted
@@ -6316,7 +6316,7 @@ if(BUILD_TESTING)
     )
     target_include_directories(draft-store-test PRIVATE src)
     target_link_libraries(draft-store-test PRIVATE
-        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Test)
+        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Quick Qt6::Test)
     add_test(NAME draft-store COMMAND draft-store-test)
 
     # Workspaces: the pure pane layout model and its JSON form.
@@ -7294,6 +7294,18 @@ if(BUILD_TESTING)
     set_tests_properties(call-ui-contract PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # Call UI latency sweep: stage create/collapse/pin, speaker storm,
+    # picker open and incoming ring against a large fixture.
+    qt_add_executable(call-stage-perf-test
+        tests/CallStagePerfTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(call-stage-perf-test)
+    target_link_libraries(call-stage-perf-test PRIVATE Qt6::Test)
+    add_test(NAME call-stage-perf COMMAND call-stage-perf-test)
+    set_tests_properties(call-stage-perf PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # A real WebRTC handshake: two GstCallMediaBackends in one process
     # (test-tone mode) complete ICE + DTLS-SRTP over loopback.
     if(HAVE_LIGHTNING_WEBRTC)
@@ -7564,7 +7576,7 @@ if(BUILD_TESTING)
     )
     target_include_directories(thread-controller-test PRIVATE src)
     target_link_libraries(thread-controller-test PRIVATE
-        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Test)
+        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Quick Qt6::Test)
     add_test(NAME thread-controller COMMAND thread-controller-test)
 
     # The experimental HTTP backend against a loopback homeserver: replacement
@@ -7633,7 +7645,7 @@ if(BUILD_TESTING)
     )
     target_include_directories(context-controller-test PRIVATE src)
     target_link_libraries(context-controller-test PRIVATE
-        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Test)
+        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Quick Qt6::Test)
     add_test(NAME context-controller COMMAND context-controller-test)
 
     # Read-only E2EE health model: readiness, tri-state trust, backup/recovery
@@ -7865,6 +7877,19 @@ if(BUILD_TESTING)
     add_test(NAME room-info-overflow-qml COMMAND room-info-overflow-qml-test)
     set_tests_properties(room-info-overflow-qml PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # Room-info latency sweep: open/tabs/member filter/media/export timings
+    # and structural guards against per-read rescans and hidden-tab rebuilds.
+    qt_add_executable(room-info-perf-qml-test
+        tests/RoomInfoPerfQmlTest.cpp
+    )
+    lightning_configure_qml_test(room-info-perf-qml-test)
+    target_include_directories(room-info-perf-qml-test PRIVATE src)
+    target_compile_definitions(room-info-perf-qml-test PRIVATE
+        QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+    add_test(NAME room-info-perf-qml COMMAND room-info-perf-qml-test)
+    set_tests_properties(room-info-perf-qml PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ROOM_INFO_PERF_DUMP=../out/room-info-perf.txt")
 
     # Escape steps back out of a conversation (GitHub #27) in the real shell,
     # and every earlier owner of Escape (composer reply/edit, other text
@@ -8840,7 +8865,7 @@ if(BUILD_TESTING)
         src/matrix/MatrixClient.cpp
     )
     target_include_directories(pagination-controller-test PRIVATE src)
-    target_link_libraries(pagination-controller-test PRIVATE Qt6::Core Qt6::Qml Qt6::Test)
+    target_link_libraries(pagination-controller-test PRIVATE Qt6::Core Qt6::Qml Qt6::Quick Qt6::Test)
     add_test(NAME pagination-controller COMMAND pagination-controller-test)
 
     # Reader mode extracts the loaded rows in message order with current edit
@@ -8859,7 +8884,7 @@ if(BUILD_TESTING)
         src/matrix/MatrixClient.cpp
     )
     target_include_directories(reader-mode-test PRIVATE src)
-    target_link_libraries(reader-mode-test PRIVATE Qt6::Core Qt6::Qml Qt6::Test)
+    target_link_libraries(reader-mode-test PRIVATE Qt6::Core Qt6::Qml Qt6::Quick Qt6::Test)
     add_test(NAME reader-mode COMMAND reader-mode-test)
 
     # Wheel-scroll math: per-notch distance, coalescing, partial deltas,
@@ -8903,7 +8928,7 @@ if(BUILD_TESTING)
         src/matrix/MatrixClient.cpp
     )
     target_include_directories(read-receipt-coordinator-test PRIVATE src)
-    target_link_libraries(read-receipt-coordinator-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(read-receipt-coordinator-test PRIVATE Qt6::Core Qt6::Quick Qt6::Test)
     add_test(NAME read-receipt-coordinator COMMAND read-receipt-coordinator-test)
 
     qt_add_executable(room-state-model-test

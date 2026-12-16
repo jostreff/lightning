@@ -2297,6 +2297,7 @@ Rectangle {
             objectName: "timelineCallStageHost"
             Layout.fillWidth: true
             Layout.preferredHeight: active ? root.callPanelHeight : 0
+            asynchronous: true
             active: root.callStageOwnsColumn
             visible: active
             sourceComponent: CallStage {
@@ -4463,7 +4464,9 @@ Rectangle {
                             ? pane.timeline.rowForStableId(snapshot.eventId) : -1
                     if (row < 0)
                         return ids
-                    for (var distance = 1; distance < pane.timeline.count; ++distance) {
+                    // Nearest neighbours only: one Q_INVOKABLE call per loaded
+                    // row made every main-view thread open O(room size).
+                    for (var distance = 1; distance <= 32; ++distance) {
                         var older = row - distance
                         var newer = row + distance
                         var id = older >= 0 ? pane.timeline.eventIdAt(older) : ""
@@ -5984,13 +5987,15 @@ Rectangle {
                         restoreHoldsGate = true
                         presentationReady = false
                         restoreHoldGuard.restart()
-                        pane.pagination.restoreConversation(
-                            pane.roomId, app.settings.conversationReturnMode)
+                        if (!pane.timeline.pendingReload)
+                            pane.pagination.restoreConversation(
+                                pane.roomId, app.settings.conversationReturnMode)
                     }
                     if (!restoreHoldsGate)
                         scrollToEndTimer.restart()
                     presentationComponentReady = true
-                    maybeFillViewport()
+                    if (!pane.timeline.pendingReload)
+                        maybeFillViewport()
                     if (pane.roomId !== "" && count > 0) {
                         presentationGuard.restart()
                         presentationGraceTimer.restart()
@@ -6007,7 +6012,8 @@ Rectangle {
                     onTriggered: {
                         if (timeline.resetEpoch !== timeline.resetRestoreEpoch
                                 || timeline.navigationEpoch
-                                        !== timeline.resetRestoreReaderEpoch)
+                                        !== timeline.resetRestoreReaderEpoch
+                                || (pane.timeline && pane.timeline.pendingReload))
                             return
                         pane.pagination.restoreConversation(
                             pane.roomId,
@@ -6018,7 +6024,10 @@ Rectangle {
                     id: resetFillTimer
                     interval: 0
                     repeat: false
-                    onTriggered: timeline.maybeFillViewport()
+                    onTriggered: {
+                        if (!(pane.timeline && pane.timeline.pendingReload))
+                            timeline.maybeFillViewport()
+                    }
                 }
                 Connections {
                     target: pane.timeline
