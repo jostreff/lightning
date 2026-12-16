@@ -159,6 +159,7 @@ private Q_SLOTS:
     void normalizedIdentityClearsLegacyKey();
     void reportsSecretCleanupFailureButClearsMetadata();
     void clearingAnAccountRemovesEveryStoreKeyFromTheSharedLegacyCopy();
+    void signingOutAnAdoptedAccountRemovesItsPreRotationLegacyTokens();
     void clearingWithoutALegacyTokenStillRemovesOwnStoreKeys();
     void aPartlyFailedLegacyDeletionKeepsTheCurrentSecretsForARetry();
     void aPendingSignOutJournalRecordsTheVaultAndCleanupInventory();
@@ -629,6 +630,83 @@ void SettingsSessionTest::clearingAnAccountRemovesEveryStoreKeyFromTheSharedLega
     QVERIFY(secrets.hasLegacy(bob, QStringLiteral("accessToken")));
     QVERIFY(secrets.hasLegacy(bob, QStringLiteral("stateStoreKey")));
     QVERIFY(settings.hasSavedAccount(bob));
+}
+
+void SettingsSessionTest::signingOutAnAdoptedAccountRemovesItsPreRotationLegacyTokens()
+{
+    const QString alice = QStringLiteral("@alice:matrix.example");
+    const QString bob = QStringLiteral("@bob:matrix.example");
+    const QString carol = QStringLiteral("@carol:matrix.example");
+    seedAccountRecord(alice, QStringLiteral("https://matrix.example"));
+    seedAccountRecord(bob, QStringLiteral("https://matrix.example"));
+    seedAccountRecord(carol, QStringLiteral("https://matrix.example"));
+
+    FakeSecretStore secrets;
+    secrets.setShared(true);
+    secrets.seedLegacy(alice, QStringLiteral("accessToken"),
+                       QStringLiteral("alice-access-adopted"));
+    secrets.seedLegacy(alice, QStringLiteral("refreshToken"),
+                       QStringLiteral("alice-refresh-adopted"));
+    secrets.seedLegacy(bob, QStringLiteral("accessToken"),
+                       QStringLiteral("bob-access-adopted"));
+    secrets.seedLegacy(bob, QStringLiteral("refreshToken"),
+                       QStringLiteral("bob-refresh-adopted"));
+    secrets.seedLegacy(carol, QStringLiteral("accessToken"),
+                       QStringLiteral("carol-access-adopted"));
+    secrets.seedLegacy(carol, QStringLiteral("refreshToken"),
+                       QStringLiteral("carol-refresh-adopted"));
+
+    {
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        QCOMPARE(secrets.readSecret(alice, QStringLiteral("accessToken")),
+                 QStringLiteral("alice-access-adopted"));
+        QVERIFY(settings.keyringItemsAdoptedUnverified(alice));
+
+        const QByteArray onDisk =
+            settingsFileBytes(QSettings().fileName());
+        QVERIFY2(!onDisk.contains("alice-access-adopted")
+                     && !onDisk.contains("alice-refresh-adopted"),
+                 "an adopted token reached the settings file in clear");
+
+        QVERIFY(settings.updateSessionTokens(
+            alice, QStringLiteral("alice-access-rotated"),
+            QStringLiteral("alice-refresh-rotated")));
+        QVERIFY(settings.updateSessionTokens(
+            bob, QStringLiteral("bob-access-rotated"),
+            QStringLiteral("bob-refresh-rotated")));
+        QVERIFY(settings.updateSessionTokens(
+            carol, QStringLiteral("carol-access-rotated"),
+            QStringLiteral("carol-refresh-rotated")));
+    }
+    secrets.seedLegacy(bob, QStringLiteral("accessToken"),
+                       QStringLiteral("bob-access-other-install"));
+    secrets.seedLegacy(bob, QStringLiteral("refreshToken"),
+                       QStringLiteral("bob-refresh-other-install"));
+    secrets.seedLegacy(carol, QStringLiteral("accessToken"),
+                       QStringLiteral("carol-access-other-install"));
+
+    SettingsManager reopened;
+    reopened.setSecretStore(&secrets);
+
+    QVERIFY(reopened.clearSessionForAccount(alice));
+    QVERIFY2(!secrets.hasLegacy(alice, QStringLiteral("accessToken")),
+             "the pre-rotation legacy access token survived sign-out");
+    QVERIFY2(!secrets.hasLegacy(alice, QStringLiteral("refreshToken")),
+             "the pre-rotation legacy refresh token survived sign-out");
+    QVERIFY(secrets.readSecret(alice, QStringLiteral("accessToken")).isEmpty());
+
+    QVERIFY(reopened.clearSessionForAccount(bob));
+    QCOMPARE(secrets.readLegacySecret(bob, QStringLiteral("accessToken")),
+             QStringLiteral("bob-access-other-install"));
+    QCOMPARE(secrets.readLegacySecret(bob, QStringLiteral("refreshToken")),
+             QStringLiteral("bob-refresh-other-install"));
+
+    QVERIFY(reopened.clearSessionForAccount(carol));
+    QCOMPARE(secrets.readLegacySecret(carol, QStringLiteral("accessToken")),
+             QStringLiteral("carol-access-other-install"));
+    QVERIFY2(!secrets.hasLegacy(carol, QStringLiteral("refreshToken")),
+             "an adopted legacy refresh token survived on its own proof");
 }
 
 void SettingsSessionTest::aPendingSignOutJournalRecordsTheVaultAndCleanupInventory()
