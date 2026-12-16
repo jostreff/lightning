@@ -87,7 +87,10 @@ private slots:
         const quint64 opId = client.localSearch(
             QStringLiteral("quarterly deployment"), QString(), 10, 0);
         QVERIFY(opId != 0);
-        client.pollRustEvents();
+        for (int i = 0; i < 200 && search.count() == 0; ++i) {
+            client.pollRustEvents();
+            QTest::qWait(5);
+        }
         QCOMPARE(search.count(), 1);
         QCOMPARE(search.first().at(0).value<quint64>(), opId);
 #endif

@@ -12183,6 +12183,149 @@ false);
         QVERIFY(panel->isVisible());
     }
 
+    // Latency sweep over the search surface (open, typing, results,
+    // loadMore, jump, close) against a large timeline: timings print as
+    // PERF lines, and the structural assertions pin the work that must not
+    // happen again. Wall-clock bounds are hang guards only.
+    void searchPanelInteractionsStayCheapWithALargeTimeline()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller, 0).isEmpty());
+        const QString roomId = QStringLiteral("!general:mock.local");
+        auto events = textFixture(roomId, 600, QStringLiteral("perf"),
+                                  QStringLiteral("body"));
+        for (int i = 0; i < events.size(); i += 3)
+            events[i].body = QStringLiteral("zephyrine protocol note %1").arg(i);
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QQuickItem *root = paneWithEvents(controller, engine, window, roomId,
+                                          events, 0, 640, &timeline);
+        QVERIFY(root != nullptr);
+        window.resize(900, 640);
+        root->setSize(QSizeF(900, 640));
+        QCoreApplication::processEvents();
+        QTest::qWait(60);
+
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        auto *panel = root->findChild<QQuickItem *>(
+            QStringLiteral("roomSearchPanel"));
+        auto *roomColumn = root->findChild<QQuickItem *>(
+            QStringLiteral("roomColumn"));
+        auto *field = panel ? panel->findChild<QQuickItem *>(
+            QStringLiteral("roomSearchField")) : nullptr;
+        auto *search = controller.messageSearch();
+        QVERIFY(panel != nullptr && roomColumn != nullptr && field != nullptr
+                && search != nullptr);
+
+        QTest::qWait(80);
+        mock->clearClientRequestLogForTest();
+        const auto memberRequests = [&mock] {
+            int n = 0;
+            for (const QString &name : mock->clientRequestLogForTest())
+                if (name == QStringLiteral("requestRoomMembers"))
+                    ++n;
+            return n;
+        };
+
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(QMetaObject::invokeMethod(root, "toggleSearchPanel"));
+        QTRY_VERIFY(panel->isVisible());
+        qInfo() << "PERF search open (beside) settled in" << timer.elapsed()
+                << "ms";
+        QVERIFY(timer.elapsed() < 5000);
+
+        qint64 worstKey = 0;
+        QString typed;
+        for (const QChar c : QStringLiteral("zephyrine")) {
+            typed += c;
+            QElapsedTimer keyTimer;
+            keyTimer.start();
+            field->setProperty("text", typed);
+            QCoreApplication::processEvents();
+            worstKey = qMax(worstKey, keyTimer.elapsed());
+        }
+        qInfo() << "PERF search typing worst keystroke" << worstKey << "ms";
+        QCOMPARE(search->query(), QStringLiteral("zephyrine"));
+
+        timer.restart();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            search->state() == QLatin1String("results"), 5000);
+        qInfo() << "PERF search debounce+query+results settled in"
+                << timer.elapsed() << "ms (includes the 400ms debounce)";
+        QCOMPARE(search->rowCount(), 50);
+
+        timer.restart();
+        QVERIFY(QMetaObject::invokeMethod(root, "toggleSearchPanel"));
+        QTRY_VERIFY(!root->property("searchOpen").toBool());
+        qInfo() << "PERF search close (beside) settled in" << timer.elapsed()
+                << "ms";
+        QVERIFY(timer.elapsed() < 5000);
+        QCOMPARE(memberRequests(), 0);
+
+        QVERIFY(QMetaObject::invokeMethod(root, "toggleSearchPanel"));
+        QTRY_VERIFY(panel->isVisible());
+        QTest::qWait(80);
+        QCOMPARE(memberRequests(), 0);
+        QCOMPARE(search->rowCount(), 50);
+
+        QSignalSpy resets(search, &QAbstractItemModel::modelAboutToBeReset);
+        timer.restart();
+        search->loadMore();
+        QTRY_COMPARE(search->rowCount(), 100);
+        qInfo() << "PERF search loadMore 50->100 settled in"
+                << timer.elapsed() << "ms";
+        QCOMPARE(resets.count(), 0);
+
+        auto *list = panel->findChild<QQuickItem *>(
+            QStringLiteral("roomSearchResultsList"));
+        QVERIFY(list != nullptr);
+        QQuickItem *row = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(list, "itemAtIndex",
+                                          Q_RETURN_ARG(QQuickItem *, row),
+                                          Q_ARG(int, 0)));
+        QVERIFY(row != nullptr);
+        const QString target =
+            search->rowAt(0).value(QStringLiteral("eventId")).toString();
+        timer.restart();
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier,
+                          row->mapToScene(QPointF(row->width() / 2,
+                                                  row->height() / 2)).toPoint());
+        qInfo() << "PERF search result click dispatched in"
+                << timer.elapsed() << "ms";
+        QTRY_VERIFY_WITH_TIMEOUT(
+            controller.pagination()->highlightedEventId() == target
+                || controller.timeline()->rowForStableId(target) >= 0,
+            5000);
+        qInfo() << "PERF search jump landed in" << timer.elapsed() << "ms";
+        QVERIFY(timer.elapsed() < 5000);
+
+        window.resize(560, 640);
+        root->setSize(QSizeF(560, 640));
+        QCoreApplication::processEvents();
+        QTest::qWait(60);
+        if (root->property("searchOpen").toBool()) {
+            QVERIFY(QMetaObject::invokeMethod(root, "toggleSearchPanel"));
+            QTRY_VERIFY(!root->property("searchOpen").toBool());
+        }
+        timer.restart();
+        QVERIFY(QMetaObject::invokeMethod(root, "toggleSearchPanel"));
+        QTRY_VERIFY(panel->isVisible());
+        QTRY_VERIFY(!roomColumn->isVisible());
+        qInfo() << "PERF search open (overlay) settled in" << timer.elapsed()
+                << "ms";
+        timer.restart();
+        QVERIFY(QMetaObject::invokeMethod(root, "toggleSearchPanel"));
+        QTRY_VERIFY(!root->property("searchOpen").toBool());
+        QTRY_VERIFY(roomColumn->isVisible());
+        qInfo() << "PERF search close (overlay) settled in" << timer.elapsed()
+                << "ms";
+        QVERIFY(timer.elapsed() < 5000);
+        QCOMPARE(memberRequests(), 0);
+    }
+
     void indexingThisRoomReachesTheBackend()
     {
         AppController controller(AppController::MockBackend);

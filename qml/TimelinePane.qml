@@ -754,7 +754,8 @@ Rectangle {
             app.messageSearch.roomId = pane.roomId
             app.messageSearch.filters = ({})
         }
-        app.roomInfo.roomId = pane.roomId
+        if (app.roomInfo.roomId !== pane.roomId)
+            app.roomInfo.roomId = pane.roomId
         searchOpen = true
     }
 

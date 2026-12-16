@@ -3502,6 +3502,9 @@ pub unsafe extern "C" fn mx_rust_start_sync(ptr: *mut c_void) {
                 let lost_rooms = membership_lost::run_membership_reconciler(
                     sync_client.clone(), Arc::clone(&events), membership_list_slot,
                 );
+                let pending_deletes = serveradmin::run_pending_admin_deletes(
+                    sync_client.clone(), Arc::clone(&events),
+                );
                 tokio::select! {
                     _ = switchtrace::sync_scope(switch_trace_started, run_authoritative_sync(
                         sync_client, events, sync_search_index, sync_search_open, sync_index_all,
@@ -3513,6 +3516,7 @@ pub unsafe extern "C" fn mx_rust_start_sync(ptr: *mut c_void) {
                     )) => {}
                     _ = stale_invites => {}
                     _ = lost_rooms => {}
+                    _ = pending_deletes => {}
                 }
             });
         });
@@ -13115,12 +13119,18 @@ pub unsafe extern "C" fn mx_rust_local_search(
             eprintln!("local search: index unavailable: {err}");
             return Err(err);
         }
-        let guard = admit_correlated_read(bridge, opoutcome::Family::Search, op_id)?;
-        let lifecycle = guard.lifecycle();
+        let index = Arc::clone(&bridge.search_index);
+        let terminal = Arc::clone(&bridge.command_events);
+        let timelines = Arc::clone(&bridge.timelines);
+        let lifecycle = timelines.lifecycle();
         if !bridge.timelines.lifecycle_current(lifecycle) {
             return Ok(String::new());
         }
-
+        // The query runs on a worker: its cost grows with the index, the caller's thread is the GUI's.
+        if !bridge.spawn_correlated_action_emitting(
+            opoutcome::Family::Search,
+            op_id,
+            async move {
         let result = if !localsearch::query_is_long_enough(&query) {
             json!({
                 "type": "local_search_result", "op_id": op_id,
@@ -13131,7 +13141,7 @@ pub unsafe extern "C" fn mx_rust_local_search(
             })
         } else {
             let searched = (|| -> Result<Vec<localsearch::Hit>, String> {
-                let guard = bridge.search_index.lock()
+                let guard = index.lock()
                     .map_err(|_| "search index unavailable".to_owned())?;
                 let index = guard.as_ref()
                     .ok_or_else(|| "search index unavailable".to_owned())?;
@@ -13165,11 +13175,14 @@ pub unsafe extern "C" fn mx_rust_local_search(
                 }
             }
         };
-        if !bridge.timelines.lifecycle_current(lifecycle) {
-            return Ok(String::new());
+        if !timelines.lifecycle_current(lifecycle) {
+            return;
         }
-        enqueue_terminal_routed(&bridge.command_events, None, None, result);
-        drop(guard);
+        enqueue_terminal_routed(&terminal, None, None, result);
+            },
+        ) {
+            return Err("the operation queue is busy".to_owned());
+        }
         Ok(String::new())
     })
 }
@@ -16628,17 +16641,20 @@ fn resolved_homeserver_path(store_path: &Path) -> PathBuf {
     store_path.join(RESOLVED_HOMESERVER_FILE)
 }
 
+fn parse_http_homeserver_url(text: &str) -> Option<String> {
+    let url = url::Url::parse(text.trim()).ok()?;
+    if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
+        return None;
+    }
+    Some(url.to_string())
+}
+
 fn read_resolved_homeserver(store_path: &Path) -> Option<String> {
     if store_path.as_os_str().is_empty() {
         return None;
     }
     let text = std::fs::read_to_string(resolved_homeserver_path(store_path)).ok()?;
-    let text = text.trim();
-    let url = url::Url::parse(text).ok()?;
-    if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
-        return None;
-    }
-    Some(url.to_string())
+    parse_http_homeserver_url(&text)
 }
 
 fn record_resolved_homeserver(store_path: &Path, url: &str) {
@@ -16968,15 +16984,22 @@ async fn build_client_for_restore(
             RESTORE_BUILD_BUDGET.as_secs()
         ),
     };
-    let Some(url) = read_resolved_homeserver(store_path) else {
+    if reason == route::ROUTE_UNAVAILABLE {
         return Err(reason);
+    }
+    let (url, source) = match read_resolved_homeserver(store_path) {
+        Some(url) => (url, "the recorded homeserver URL"),
+        None => match parse_http_homeserver_url(homeserver) {
+            Some(url) => (url, "the typed homeserver URL"),
+            None => return Err(reason),
+        },
     };
     let client = switchtrace::timed(
         Some(switchtrace::RestoreStep::FallbackBuild),
         build_client_with(HomeserverInput::Url(&url), store_path),
     )
         .await
-        .map_err(|fallback| format!("{reason}; restoring from the recorded homeserver URL failed too: {fallback}"))?;
+        .map_err(|fallback| format!("{reason}; restoring from {source} failed too: {fallback}"))?;
     enqueue(events, json!({ "type": "session_restored_offline" }));
     switchtrace::note_offline_fallback();
     Ok(client)
@@ -32222,6 +32245,107 @@ mod delegation_tests {
                 "the app was never told this session came off the disk: {said:?}"
             );
         });
+    }
+
+    #[test]
+    fn a_first_offline_restore_reuses_a_typed_homeserver_url() {
+        let (homeserver, stop) = serve_stoppable(versions_body());
+        let store = StoreDir::new("offline-restore-first-start");
+        let typed = format!("http://{homeserver}");
+        let events: Arc<Mutex<VecDeque<String>>> =
+            Arc::new(Mutex::new(VecDeque::new()));
+
+        runtime().block_on(async {
+            let resolved = {
+                let online = build_client(&typed, store.path())
+                    .await
+                    .expect("the server is up; this must build");
+                online.homeserver().to_string()
+            };
+            std::fs::remove_file(
+                store.path().join(super::RESOLVED_HOMESERVER_FILE),
+            )
+            .expect("remove the recorded homeserver");
+            assert!(
+                read_resolved_homeserver(store.path()).is_none(),
+                "the recorded homeserver is still there; the rest proves nothing"
+            );
+
+            stop_serving(&homeserver, &stop);
+
+            assert!(
+                build_client(&typed, store.path()).await.is_err(),
+                "the test server is still answering; the rest proves nothing"
+            );
+
+            let offline = build_client_for_restore(&typed, store.path(), &events)
+                .await
+                .expect("a first offline restore must reuse the typed URL");
+            assert_eq!(
+                offline.homeserver().to_string(),
+                resolved,
+                "the offline client is pointed somewhere else than the account is"
+            );
+            let said: Vec<String> =
+                events.lock().expect("events").iter().cloned().collect();
+            assert!(
+                said.iter().any(|e| e.contains("session_restored_offline")),
+                "the app was never told this session came off the disk: {said:?}"
+            );
+            assert_eq!(
+                read_resolved_homeserver(store.path()).as_deref(),
+                Some(resolved.as_str()),
+                "a successful fallback build did not record the homeserver"
+            );
+        });
+    }
+
+    #[test]
+    fn a_bare_server_name_is_not_reused_as_a_restore_url() {
+        for junk in [
+            "",
+            "   ",
+            "matrix.example.org",
+            "matrix.example.org:8448",
+            "127.0.0.1:8008",
+            "ftp://example.org",
+            "https://",
+        ] {
+            assert!(
+                super::parse_http_homeserver_url(junk).is_none(),
+                "a bare or non-http homeserver was accepted as a URL: {junk:?}"
+            );
+        }
+        assert_eq!(
+            super::parse_http_homeserver_url("  http://127.0.0.1:8008  ").as_deref(),
+            Some("http://127.0.0.1:8008/")
+        );
+        assert_eq!(
+            super::parse_http_homeserver_url("https://matrix.example.org").as_deref(),
+            Some("https://matrix.example.org/")
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let closed = listener.local_addr().expect("addr").to_string();
+        drop(listener);
+        let store = StoreDir::new("offline-restore-bare-name");
+        let events: Arc<Mutex<VecDeque<String>>> =
+            Arc::new(Mutex::new(VecDeque::new()));
+        let result = runtime().block_on(build_client_for_restore(
+            &closed,
+            store.path(),
+            &events,
+        ));
+        assert!(
+            result.is_err(),
+            "an offline restore from a bare server name must still fail"
+        );
+        let said: Vec<String> =
+            events.lock().expect("events").iter().cloned().collect();
+        assert!(
+            !said.iter().any(|e| e.contains("session_restored_offline")),
+            "a failed restore was reported as offline: {said:?}"
+        );
     }
 
     #[test]

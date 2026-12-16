@@ -1135,8 +1135,10 @@ private:
     void startKeyLane();
     void distributeKeyIfNeeded();
     void rotateMediaKey(const QList<KeyTarget> &targets, const char *reason);
-    void sendNewestKeyTo(const QList<KeyTarget> &targets);
-    void startUseKeyDelay(quint64 serial, bool reachesKeyInUse);
+    bool sendNewestKeyTo(const QList<KeyTarget> &targets);
+    void startUseKeyDelay(quint64 serial);
+    bool allPresentTargetsAnswered() const;
+    void onUseKeyDelayExpired();
     bool keySwitchPending() const;
     void adoptNewestKey();
     void installNewestKey();
@@ -1531,7 +1533,10 @@ private:
     int m_adoptedKeyIndex = -1;
     QHash<QString, QString> m_keyRecipients;
     QHash<QString, QString> m_keyHolders;
-    QSet<QString> m_adoptedKeyRecipients;
+    QHash<QString, QString> m_answeredKeyRecipients;
+    QHash<QString, QString> m_adoptedKeyRecipients;
+    bool m_keySwitchConfirming = false;
+    bool m_keySwitchConfirmed = false;
     struct KeyResendBackoff {
         int failures = 0;
         qint64 notBeforeMs = 0;
@@ -1561,7 +1566,6 @@ private:
     struct KeySend {
         quint64 serial = 0;
         QStringList devices;
-        QStringList keyInUseHolders;
         QHash<QString, QString> instances;
     };
     void onMediaKeySent(quint64 op, bool ok, const QString &category,

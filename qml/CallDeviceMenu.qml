@@ -195,6 +195,7 @@ AppMenu {
         visible: root.isMicrophone && (app.callDevices.activeMicrophoneId !== ""
                                        || app.callDevices.preferredMicrophoneMissing)
         text: qsTr("Use only this microphone for this session")
+        wrapText: true
         radio: true
         radioSelected: app.callDevices.microphonePinned
         onTriggered: app.callDevices.microphonePinned = !app.callDevices.microphonePinned
