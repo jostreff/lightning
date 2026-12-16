@@ -1007,6 +1007,28 @@ private Q_SLOTS:
                  root, QStringLiteral("stateActivityDayLabel")))
             dayLabels += label->isVisible() ? 1 : 0;
         QCOMPARE(dayLabels, 1);
+        int timeLabels = 0;
+        for (auto *label : findVisualChildren(
+                 root, QStringLiteral("stateActivityEntryTime"))) {
+            QVERIFY(label->isVisible());
+            QVERIFY(label->property("text").toString().contains(QStringLiteral("12")));
+            ++timeLabels;
+        }
+        QCOMPARE(timeLabels, 3);
+
+        QVariantList undated;
+        undated.append(QVariantMap{
+            { QStringLiteral("eventKind"), QStringLiteral("m.room.topic") },
+            { QStringLiteral("description"), QStringLiteral("Topic changed.") },
+        });
+        QVERIFY(root->setProperty("entries", undated));
+        QTRY_COMPARE_WITH_TIMEOUT(root->property("renderedEntryCount").toInt(),
+                                  1, kSignalTimeoutMs);
+        int visibleTimes = 0;
+        for (auto *label : findVisualChildren(
+                 root, QStringLiteral("stateActivityEntryTime")))
+            visibleTimes += label->isVisible() ? 1 : 0;
+        QCOMPARE(visibleTimes, 0);
         QCOMPARE(realWarnings(warnings), QStringList{});
     }
 

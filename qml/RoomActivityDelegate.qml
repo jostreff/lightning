@@ -114,6 +114,16 @@ Item {
             ts, ts.getFullYear() === now.getFullYear() ? "d MMMM"
                                                        : "d MMMM yyyy")
     }
+    function timeLabel(value) {
+        if (!root.validDate(value))
+            return ""
+        // Standalone component tests load this without the app context.
+        if (typeof app !== "undefined" && app && app.settings)
+            return Qt.formatTime(value, app.settings.clockTimeFormat)
+        var locale = Qt.locale(AppLocale.name)
+        return locale.toString(value, locale.timeFormat(Locale.ShortFormat))
+    }
+
     readonly property bool spansDays: {
         if (root.entryCount < 2)
             return false
@@ -336,6 +346,17 @@ Item {
                         lineHeightMode: Text.ProportionalHeight
                         wrapMode: Text.WordWrap
                         Accessible.name: text
+                        }
+
+                        Label {
+                            objectName: "stateActivityEntryTime"
+                            visible: text.length > 0
+                            text: root.timeLabel(entryRow.modelData.timestamp)
+                            textFormat: Text.PlainText
+                            color: AppTheme.textMuted
+                            font.pixelSize: AppTheme.textMeta
+                            Layout.alignment: Qt.AlignTop
+                            Accessible.ignored: true
                         }
                     }
                 }
