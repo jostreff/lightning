@@ -4552,6 +4552,39 @@ private slots:
         QCOMPARE(editorText(editor, mode), QStringLiteral("a :"));
     }
 
+    void backspaceAndUndoRevertARichShortcodeAutoConversion()
+    {
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *settings = m_controller->findChild<SettingsManager *>();
+        ModeScope scope{ settings, settings->composerMode(), m_controller->composer() };
+        auto *editor = editorFor(QStringLiteral("rich"));
+        QVERIFY(editor);
+        const auto richText = [&] {
+            return editorText(editor, QStringLiteral("rich")).trimmed();
+        };
+        QTest::keyClick(m_window, ':');
+        QTest::keyClick(m_window, '+');
+        QTest::keyClick(m_window, '1');
+        QTest::keyClick(m_window, ':');
+        QTest::keyClick(m_window, Qt::Key_Space);
+        QTRY_VERIFY(richText() == QStringLiteral("👍"));
+        QTest::keyClick(m_window, Qt::Key_Backspace);
+        QTRY_VERIFY(richText() == QStringLiteral(":+1:"));
+        QCOMPARE(m_controller->composer()->text().trimmed(),
+                 QStringLiteral(":+1:"));
+        QTest::keyClick(m_window, Qt::Key_Space);
+        QTest::qWait(80);
+        QCOMPARE(richText(), QStringLiteral(":+1:"));
+        QTest::keyClick(m_window, Qt::Key_Backspace);
+
+        for (const char c : { ':', 't', 'h', 'u', 'm', 'b', 's', 'u', 'p', ':' })
+            QTest::keyClick(m_window, c);
+        QTest::keyClick(m_window, Qt::Key_Space);
+        QTRY_VERIFY(richText() == QStringLiteral(":+1: 👍"));
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_VERIFY(richText() == QStringLiteral(":+1: :thumbsup:"));
+    }
+
     void menuKeyAndShiftF10OpenTheComposerMenu_data() { modeColumn(); }
     void menuKeyAndShiftF10OpenTheComposerMenu()
     {

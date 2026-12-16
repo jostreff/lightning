@@ -3429,6 +3429,17 @@ Item {
                                     root.openEditMenuAtCaret(richInput)
                                     return
                                 }
+                                if ((event.key === Qt.Key_Backspace
+                                     && event.modifiers === Qt.NoModifier)
+                                        || event.matches(StandardKey.Undo)) {
+                                    var undone = pane.composer.undoShortcodeAutoConvert(
+                                        richInput.cursorPosition)
+                                    if (undone >= 0) {
+                                        richInput.cursorPosition = undone
+                                        event.accepted = true
+                                        return
+                                    }
+                                }
                                 if (richAutocorrect.handleKey(event))
                                     return
                                 var timelineAction =
