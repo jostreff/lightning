@@ -305,7 +305,9 @@ build-ai-runtimes:
       for engine in $engines; do
         src="$pkg/libexec/lightning/lightning-ai-$engine"
         test -x "$src"
-        cp "$src" out/ai-runtimes/
+        # The Qt wrapper only execs the wrapped ELF by its store path, so ship the ELF itself.
+        if [ -x "$pkg/libexec/lightning/.lightning-ai-$engine-wrapped" ]; then src="$pkg/libexec/lightning/.lightning-ai-$engine-wrapped"; fi
+        cp "$src" out/ai-runtimes/lightning-ai-$engine
         test -x "out/ai-runtimes/lightning-ai-$engine"
         echo "== lightning-ai-$engine"
         timeout 5 "out/ai-runtimes/lightning-ai-$engine" </dev/null >"out/$engine-startup.stdout" 2>"out/$engine-startup.stderr" || true
@@ -315,14 +317,16 @@ build-ai-runtimes:
       done
       union=""
       for engine in $engines; do
-        readelf_out=$(nix develop -c readelf -d "$pkg/libexec/lightning/lightning-ai-$engine")
-        echo "$readelf_out"
-        roots=$(printf '%s\n' "$readelf_out" | grep -E '\((RUNPATH|RPATH)\)' | grep -o '/nix/store/[^:/]*' | sort -u)
+        readelf_out=$(nix develop -c readelf -d "out/ai-runtimes/lightning-ai-$engine")
+        printf '%s\n' "$readelf_out" | grep -E '\((NEEDED|RUNPATH|RPATH)\)'
+        roots=$(for p in $(grep -aoE '/nix/store/[a-z0-9]{32}-[^/[:space:]:"]+' "out/ai-runtimes/lightning-ai-$engine" | sort -u); do if [ -e "$p" ]; then echo "$p"; fi; done)
         test -n "$roots"
         echo "lightning-ai-$engine closure roots: $roots"
         union="$union $roots"
       done
       test -n "$union"
+      if printf '%s\n' $union | grep -qxF "$pkg"; then echo "a runtime references the whole client package"; exit 1; fi
+      nix path-info -Sh $union
       nix-store --export $(nix-store -qR $union | sort -u) | nix shell --inputs-from . nixpkgs#zstd -c zstd -19 -T0 -q -o out/ai-runtimes.closure.zst
       test -s out/ai-runtimes.closure.zst
       ls -lh out/ai-runtimes.closure.zst out/ai-runtimes
