@@ -17817,11 +17817,9 @@ async fn run_authoritative_sync(
             .abort_handle(),
         )
     });
-    let _unread_gap_watch = background
-        .is_none()
-        .then(|| AbortOnDrop(
-            spawn_unread_gap_watch(&client, &events, &sync_notify, &timelines).abort_handle(),
-        ));
+    let _unread_gap_watch = AbortOnDrop(
+        spawn_unread_gap_watch(&client, &events, &sync_notify, &timelines).abort_handle(),
+    );
     let _key_watch = background.is_none().then(|| {
         AbortOnDrop(tokio::spawn(watch_room_keys_for_index_all(
             client.clone(), Arc::clone(&index_all))).abort_handle())
