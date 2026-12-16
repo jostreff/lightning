@@ -776,10 +776,7 @@ QtObject {
         const QMetaMethod activeMethod = signalMeta->method(activeSignal);
         QSignalSpy activeSpy(d.window.get(), activeMethod);
         QVERIFY(activeSpy.isValid());
-        bool activeArg = true;
-        QVERIFY(activeMethod.invoke(d.window.get(), Qt::DirectConnection,
-                                     QGenericReturnArgument(),
-                                     QGenericArgument("bool", &activeArg)));
+        QVERIFY(activeMethod.invoke(d.window.get(), Qt::DirectConnection));
         QCOMPARE(activeSpy.count(), 1);
         QTRY_VERIFY_WITH_TIMEOUT(!controller.animationsSuspended(),
                                  kTimeoutMs);
