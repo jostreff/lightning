@@ -9,6 +9,7 @@ Rectangle {
     property int focusedTabIndex: -1
     property int dragFrom: -1
     property int dragTarget: -1
+    property bool committingDrag: false
 
     property var tabWidths: []
 
@@ -29,6 +30,16 @@ Rectangle {
         }
         return insertion > from ? insertion - 1 : insertion
     }
+    Connections {
+        target: app.roomTabs
+        function onTabsChanged() {
+            if (root.dragFrom >= 0 && !root.committingDrag) {
+                root.dragFrom = -1
+                root.dragTarget = -1
+            }
+        }
+    }
+
     visible: app.settings.roomTabsEnabled && tabs.length > 0
              && app.currentScreen === 1
     implicitHeight: visible ? AppTheme.scaled(36) : 0
@@ -99,6 +110,12 @@ Rectangle {
                     Qt.callLater(() => tabItem.forceActiveFocus(Qt.OtherFocusReason))
             }
             onWidthChanged: root.noteTabWidth(index, width)
+            Component.onDestruction: {
+                if (root.dragFrom === index) {
+                    root.dragFrom = -1
+                    root.dragTarget = -1
+                }
+            }
 
             Keys.onReturnPressed: app.roomTabs.activateTab(index)
             Keys.onEnterPressed: app.roomTabs.activateTab(index)
@@ -130,18 +147,7 @@ Rectangle {
                 event.accepted = true
             }
             Keys.onPressed: (event) => {
-                if ((event.modifiers & Qt.ControlModifier)
-                    && event.key === Qt.Key_Left && index > 0) {
-                    root.focusedTabIndex = index - 1
-                    app.roomTabs.moveTab(index, index - 1)
-                    event.accepted = true
-                } else if ((event.modifiers & Qt.ControlModifier)
-                           && event.key === Qt.Key_Right
-                           && index + 1 < tabList.count) {
-                    root.focusedTabIndex = index + 1
-                    app.roomTabs.moveTab(index, index + 1)
-                    event.accepted = true
-                } else if (event.key === Qt.Key_Delete) {
+                if (event.key === Qt.Key_Delete) {
                     app.roomTabs.closeTab(index)
                     event.accepted = true
                 }
@@ -189,17 +195,22 @@ Rectangle {
                         tabItem.dragStartContentX = tabItem.x + centroid.position.x
                         tabItem.forceActiveFocus(Qt.MouseFocusReason)
                     } else {
-                        root.focusedTabIndex = root.dragTarget
-                        if (root.dragFrom >= 0 && root.dragTarget >= 0
-                            && root.dragTarget !== root.dragFrom)
+                        if (root.dragTarget >= 0)
+                            root.focusedTabIndex = root.dragTarget
+                        if (root.dragFrom === tabItem.index
+                            && root.dragTarget >= 0
+                            && root.dragTarget !== root.dragFrom) {
+                            root.committingDrag = true
                             app.roomTabs.moveTab(root.dragFrom, root.dragTarget)
+                            root.committingDrag = false
+                        }
                         root.dragFrom = -1
                         root.dragTarget = -1
                         tabItem.dragShift = 0
                     }
                 }
                 onCentroidChanged: {
-                    if (!active)
+                    if (!active || root.dragFrom !== tabItem.index)
                         return
                     tabItem.dragShift = centroid.scenePosition.x
                                        - tabItem.dragStartSceneX

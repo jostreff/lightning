@@ -189,10 +189,16 @@ private Q_SLOTS:
         QTRY_COMPARE_WITH_TIMEOUT(m_controller->currentRoomId(), kRoom, 5000);
         QCOMPARE(tabs()->activeIndex(), 0);
 
+        tabs()->saveNow();
+        QVERIFY2(!tabs()->dirtyForTest(),
+                 "the preceding activation left an unsaved change");
+
         QSignalSpy changed(tabs(), &RoomTabsController::tabsChanged);
         QVERIFY(changed.isValid());
         changed.clear();
         tabs()->moveTab(2, 0);
+        QVERIFY2(tabs()->dirtyForTest(),
+                 "the reorder did not schedule a workspace save");
         QCOMPARE(tabs()->tabAt(0).room, kBob);
         QCOMPARE(tabs()->tabAt(1).room, kRoom);
         QCOMPARE(tabs()->tabAt(2).room, kDevs);
@@ -265,6 +271,104 @@ private Q_SLOTS:
         QCOMPARE(tabs()->tabAt(1).room, kRoom);
         QCOMPARE(tabs()->activeIndex(), 0);
         QCOMPARE(m_controller->currentRoomId(), kDevs);
+    }
+
+    void externalModelChangeCancelsADragInProgress()
+    {
+        QCOMPARE(tabs()->activeIndex(), 1);
+        QQuickItem *fromItem = tab(0);
+        QQuickItem *toItem = tab(1);
+        QVERIFY(fromItem && toItem);
+        const QPoint from =
+            fromItem->mapToScene(QPointF(fromItem->width() / 2,
+                                         fromItem->height() / 2))
+                .toPoint();
+        const QPoint to =
+            toItem->mapToScene(QPointF(toItem->width() * 0.75,
+                                       toItem->height() / 2))
+                .toPoint();
+        QVERIFY(!from.isNull() && !to.isNull() && to.x() > from.x());
+
+        QTest::mousePress(m_quick, Qt::LeftButton, Qt::NoModifier, from);
+        QCoreApplication::processEvents();
+        QPoint current = from;
+        for (int i = 1; i <= 6; ++i) {
+            current = QPoint(from.x() + (to.x() - from.x()) * i / 10,
+                             from.y() + (to.y() - from.y()) * i / 10);
+            QTest::mouseMove(m_quick, current);
+            QCoreApplication::processEvents();
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(m_bar->property("dragFrom").toInt(), 0, 3000);
+
+        m_mock->setRoomNameForTest(kDevs,
+                                   QStringLiteral("Devs Renamed Mid Drag"));
+        QTRY_COMPARE_WITH_TIMEOUT(m_bar->property("dragFrom").toInt(), -1, 5000);
+        QCOMPARE(m_bar->property("dragTarget").toInt(), -1);
+
+        QTest::mouseRelease(m_quick, Qt::LeftButton, Qt::NoModifier, current);
+        QCoreApplication::processEvents();
+        QCOMPARE(m_bar->property("dragFrom").toInt(), -1);
+        QCOMPARE(m_bar->property("dragTarget").toInt(), -1);
+        QCOMPARE(tabs()->tabAt(0).room, kRoom);
+        QCOMPARE(tabs()->tabAt(1).room, kDevs);
+        QCOMPARE(tabs()->activeIndex(), 1);
+        QCOMPARE(m_controller->currentRoomId(), kDevs);
+
+        QQuickItem *first = tab(0);
+        QVERIFY(first);
+        const QPoint tap =
+            first->mapToScene(QPointF(first->width() / 2, first->height() / 2))
+                .toPoint();
+        QTest::mousePress(m_quick, Qt::LeftButton, Qt::NoModifier, tap);
+        QTest::mouseRelease(m_quick, Qt::LeftButton, Qt::NoModifier, tap);
+        QTRY_COMPARE_WITH_TIMEOUT(m_controller->currentRoomId(), kRoom, 5000);
+        QCOMPARE(tabs()->activeIndex(), 0);
+    }
+
+    void draggingTheLastTabLeftwardsMovesItFirst()
+    {
+        QVERIFY(m_controller->openRoomInNewTab(kBob));
+        QTRY_COMPARE_WITH_TIMEOUT(m_controller->currentRoomId(), kBob, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(tabs()->count(), 3, 5000);
+        tabs()->activateTab(0);
+        QTRY_COMPARE_WITH_TIMEOUT(m_controller->currentRoomId(), kRoom, 5000);
+        QCOMPARE(tabs()->activeIndex(), 0);
+
+        QQuickItem *last = tab(2);
+        QQuickItem *first = tab(0);
+        QVERIFY(last && first);
+        const QPoint from =
+            last->mapToScene(QPointF(last->width() / 2, last->height() / 2))
+                .toPoint();
+        const QPoint to =
+            first->mapToScene(QPointF(first->width() * 0.25,
+                                      first->height() / 2))
+                .toPoint();
+        QVERIFY(!from.isNull() && !to.isNull() && to.x() < from.x());
+
+        QTest::mousePress(m_quick, Qt::LeftButton, Qt::NoModifier, from);
+        QCoreApplication::processEvents();
+        for (int i = 1; i <= 12; ++i) {
+            const QPoint p(from.x() + (to.x() - from.x()) * i / 12,
+                           from.y() + (to.y() - from.y()) * i / 12);
+            QTest::mouseMove(m_quick, p);
+            QCoreApplication::processEvents();
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(m_bar->property("dragFrom").toInt(), 2, 3000);
+        QCOMPARE(m_bar->property("dragTarget").toInt(), 0);
+        QQuickItem *edge =
+            findItem(m_quick->contentItem(), QStringLiteral("roomTabDropEdge_0"));
+        QVERIFY2(edge && edge->isVisible(),
+                 "no drop indicator showed at the first tab while dragging");
+
+        QTest::mouseRelease(m_quick, Qt::LeftButton, Qt::NoModifier, to);
+        QCoreApplication::processEvents();
+        QTRY_COMPARE_WITH_TIMEOUT(tabs()->tabAt(0).room, kBob, 5000);
+        QCOMPARE(tabs()->tabAt(1).room, kRoom);
+        QCOMPARE(tabs()->tabAt(2).room, kDevs);
+        QCOMPARE(tabs()->activeIndex(), 1);
+        QCOMPARE(tabs()->activeTab().room, kRoom);
+        QCOMPARE(m_controller->currentRoomId(), kRoom);
     }
 
     void controlArrowsMoveTheFocusedTab()
