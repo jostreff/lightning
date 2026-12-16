@@ -3260,6 +3260,66 @@ private Q_SLOTS:
         QCOMPARE(call.streamIdForIdentityForTest(b), QStringLiteral("c2:PA_SAME"));
     }
 
+    void subscriberResumeSnapshotPrunesDepartedParticipant()
+    {
+        RecordingCallClient client;
+        client.simulatedUserId = QStringLiteral("@me:example.org");
+        client.simulatedDeviceId = QStringLiteral("MEDEV");
+        SfuCallController call;
+        call.setClient(&client);
+        call.setCallStateForTest(SfuCallController::State::Connected);
+        call.setConnectionFocusUrlsForTest({
+            QStringLiteral("https://own.example.org"),
+            QStringLiteral("https://other.example.org")});
+        call.setSfuGenerationForTest(7);
+        const QString own = QStringLiteral("@me:example.org:MEDEV");
+        call.setOwnIdentityForTest(own);
+        const QString a = QStringLiteral("@a:x:A");
+        const QString b = QStringLiteral("@b:y:B");
+        QVariantMap aAudio = sfuTrack(QStringLiteral("microphone"),
+                                      QStringLiteral("TR_sub_a"), false);
+        aAudio.insert(QStringLiteral("kind"), QStringLiteral("audio"));
+        QVariantMap bAudio = sfuTrack(QStringLiteral("microphone"),
+                                      QStringLiteral("TR_sub_b"), false);
+        bAudio.insert(QStringLiteral("kind"), QStringLiteral("audio"));
+        call.ingestSubscriberParticipantsForTest(1, {
+            sfuParticipant(a, QStringLiteral("PA_A"), {aAudio}),
+            sfuParticipant(b, QStringLiteral("PA_B"), {bAudio})}, true);
+        QCOMPARE(rowsFor(call.participantModel(), a), 1);
+        QCOMPARE(rowsFor(call.participantModel(), b), 1);
+        QVERIFY(call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("c1:TR_sub_b")));
+
+        Q_EMIT client.sfuConnectionEvent(QVariantMap{
+            {QStringLiteral("type"), QStringLiteral("sfu_state")},
+            {QStringLiteral("generation"), 7},
+            {QStringLiteral("connection_id"), 1},
+            {QStringLiteral("state"), QStringLiteral("resumed")},
+            {QStringLiteral("category"), QStringLiteral("signal_lost")}});
+        // A delta without our own row is not the resume snapshot.
+        call.ingestSubscriberParticipantsForTest(1, {
+            sfuParticipant(a, QStringLiteral("PA_A"), {aAudio})});
+        QCOMPARE(rowsFor(call.participantModel(), b), 1);
+        QVERIFY(!call.retiredCaptionTracksForTest().contains(
+            QStringLiteral("TR_sub_b")));
+
+        // The snapshot lists us and A; B left during the disconnect.
+        call.ingestSubscriberParticipantsForTest(1, {
+            sfuParticipant(own, QStringLiteral("PA_ME"), {}),
+            sfuParticipant(a, QStringLiteral("PA_A"), {aAudio})});
+        QCOMPARE(rowsFor(call.participantModel(), a), 1);
+        QCOMPARE(rowsFor(call.participantModel(), b), 0);
+        QVERIFY(call.streamIdForIdentityForTest(b).isEmpty());
+        QCOMPARE(call.streamIdForIdentityForTest(a),
+                 QStringLiteral("c1:PA_A"));
+        QVERIFY(call.retiredCaptionTracksForTest().contains(
+            QStringLiteral("TR_sub_b")));
+        QVERIFY(!call.remoteTrackMuteTrackedForTest(
+            QStringLiteral("c1:TR_sub_b")));
+        QVERIFY(!call.retiredCaptionTracksForTest().contains(
+            QStringLiteral("TR_sub_a")));
+    }
+
     void aKeyThatArrivesBeforeTheCallIsParkedRatherThanDiscarded()
     {
         SfuCallController call;

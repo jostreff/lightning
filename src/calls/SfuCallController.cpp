@@ -2545,6 +2545,7 @@ void SfuCallController::onMembershipPublished(quint64 opId, bool ok,
 void SfuCallController::clearSubscriberEngines()
 {
     m_subscriberParticipants.clear();
+    m_subscriberResumeSnapshotPending.clear();
     m_connectionOwnIdentity.clear();
 #ifdef HAVE_LIGHTNING_WEBRTC
     const auto engines = m_subscriberEngines;
@@ -2601,7 +2602,38 @@ void SfuCallController::updateSubscriberParticipants(
     QVariantList previous;
     for (const QVariantMap &row : m_subscriberParticipants.value(id))
         previous.append(row);
-    retireRemovedCaptionTracks(id, previous, rows, replace);
+    const QString expectedOwn = m_client
+        ? m_client->currentUserId() + QLatin1Char(':')
+            + m_client->currentDeviceId() : QString();
+    const auto ownIdentity = [this, id, &expectedOwn](const QString &identity) {
+        return !identity.isEmpty()
+            && (identity == m_connectionOwnIdentity.value(id)
+                || identity == m_ownIdentity || identity == expectedOwn);
+    };
+    QSet<QString> present;
+    bool confirmedSnapshot = replace;
+    for (const QVariant &value : rows) {
+        const QString identity =
+            value.toMap().value(QStringLiteral("identity")).toString();
+        if (!identity.isEmpty())
+            present.insert(identity);
+        if (!confirmedSnapshot
+            && m_subscriberResumeSnapshotPending.contains(id)
+            && ownIdentity(identity))
+            confirmedSnapshot = true;
+    }
+    retireRemovedCaptionTracks(id, previous, rows, confirmedSnapshot);
+    if (confirmedSnapshot) {
+        m_subscriberResumeSnapshotPending.remove(id);
+        // The resume snapshot lists everyone on this connection, us included.
+        for (auto it = m_subscriberParticipants[id].begin();
+             it != m_subscriberParticipants[id].end();) {
+            if (present.contains(it.key()))
+                ++it;
+            else
+                it = m_subscriberParticipants[id].erase(it);
+        }
+    }
     if (replace)
         m_subscriberParticipants.remove(id);
     auto &known = m_subscriberParticipants[id];
@@ -2609,9 +2641,6 @@ void SfuCallController::updateSubscriberParticipants(
     for (const QVariant &value : rows) {
         QVariantMap row = value.toMap();
         const QString identity = row.value(QStringLiteral("identity")).toString();
-        const QString expectedOwn = m_client
-            ? m_client->currentUserId() + QLatin1Char(':')
-                + m_client->currentDeviceId() : QString();
         if (identity.isEmpty() || identity == m_connectionOwnIdentity.value(id)
             || identity == m_ownIdentity || identity == expectedOwn)
             continue;
@@ -2742,21 +2771,27 @@ void SfuCallController::onSfuConnectionEvent(const QVariantMap &event)
         learnSfuGeneration(generation);
     if (generation != m_sfuGeneration || id == 0)
         return;
-#ifdef HAVE_LIGHTNING_WEBRTC
-    auto *engine = m_subscriberEngines.value(id).data();
-    if (!engine)
-        return;
     const QString type = event.value(QStringLiteral("type")).toString();
     if (type == QLatin1String("sfu_state")) {
         const QString state = event.value(QStringLiteral("state")).toString();
+        if (state == QLatin1String("resumed")) {
+            onSubscriberSignalResumed(id);
+            return;
+        }
+#ifdef HAVE_LIGHTNING_WEBRTC
         if (state == QLatin1String("failed")
             || state == QLatin1String("reconnecting")
             || state == QLatin1String("closed")
             || state == QLatin1String("ended")) {
             onSfuState(state, event.value(QStringLiteral("category")).toString());
         }
+#endif
         return;
     }
+#ifdef HAVE_LIGHTNING_WEBRTC
+    auto *engine = m_subscriberEngines.value(id).data();
+    if (!engine)
+        return;
     if (type == QLatin1String("sfu_joined")) {
         engine->start();
         engine->setOutputMuted(m_deafened);
@@ -3195,6 +3230,15 @@ void SfuCallController::onSignalResumed()
         && !m_iceDisconnectedTimer.isActive()) {
         m_iceDisconnectedTimer.start();
     }
+}
+
+void SfuCallController::onSubscriberSignalResumed(int id)
+{
+    m_subscriberResumeSnapshotPending.insert(id);
+#ifdef HAVE_LIGHTNING_WEBRTC
+    if (auto *engine = m_subscriberEngines.value(id).data())
+        engine->renegotiateAfterResume();
+#endif
 }
 
 void SfuCallController::onEngineTransportState(int target,
