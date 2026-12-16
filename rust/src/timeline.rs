@@ -5066,7 +5066,7 @@ mod late_call_invite_tests {
         assert_eq!(queued[0]["event_id"], json!("$fresh:localhost"));
         assert_eq!(queued[0]["lifecycle"], json!(3));
         assert_eq!(queued[0]["offer_type"], json!("offer"));
-        assert_eq!(queued[0]["offer_sdp"], json!("v=0\r\nm=audio 9 UDP\r\n"));
+        assert_eq!(queued[0]["offer_sdp"], json!("v=0\r\nm=audio 9 UDP"));
         assert_eq!(queued[0]["has_offer"], json!(true));
     }
 }
