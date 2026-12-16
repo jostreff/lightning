@@ -4781,14 +4781,27 @@ impl TimelineRegistry {
             else {
                 continue;
             };
-            timeline.retry_decryption(session_ids.iter().cloned()).await;
-            if !self.lifecycle_current(lifecycle) {
-                continue;
-            }
             let mut items = timeline.items().await;
             let mut attempts = 0;
             while items.is_empty() && attempts < 20 {
                 tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                items = timeline.items().await;
+                attempts += 1;
+            }
+            timeline.retry_decryption(session_ids.iter().cloned()).await;
+            if !self.lifecycle_current(lifecycle) {
+                continue;
+            }
+            items = timeline.items().await;
+            let mut attempts = 0;
+            while attempts < 20
+                && items.iter().any(|item| {
+                    item.as_event()
+                        .is_some_and(|event| event.content().is_unable_to_decrypt())
+                })
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                timeline.retry_decryption(session_ids.iter().cloned()).await;
                 items = timeline.items().await;
                 attempts += 1;
             }
@@ -5379,7 +5392,7 @@ mod late_call_invite_tests {
             .enable_all()
             .build()
             .expect("runtime");
-        runtime.block_on(async {
+        let registry = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
             client
@@ -5436,8 +5449,9 @@ mod late_call_invite_tests {
             assert_eq!(payload["offer_sdp"], json!("v=0\r\nm=audio 9 UDP"));
             tokio::time::sleep(Duration::from_millis(300)).await;
             assert_eq!(queued_call_invites(&events).len(), 1, "exactly one ring");
-            registry.shutdown(&runtime);
+            registry
         });
+        registry.shutdown(&runtime);
     }
 
     #[test]
@@ -5447,7 +5461,7 @@ mod late_call_invite_tests {
             .enable_all()
             .build()
             .expect("runtime");
-        runtime.block_on(async {
+        let registry = runtime.block_on(async {
             let server = MatrixMockServer::new().await;
             let client = server.client_builder().build().await;
             client
@@ -5494,8 +5508,9 @@ mod late_call_invite_tests {
                 1,
                 "the stale invite stays excluded"
             );
-            registry.shutdown(&runtime);
+            registry
         });
+        registry.shutdown(&runtime);
     }
 
     #[test]
