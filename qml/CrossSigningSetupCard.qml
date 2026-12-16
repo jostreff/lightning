@@ -23,12 +23,13 @@ Rectangle {
     // Closing Settings hides this card with the page; an armed destructive
     // confirmation or a half-typed account password must not wait for the next
     // visit (the secrets are wiped, not just hidden).
-    function wipeSecrets() {
-        pendingConfirm = ""
-        passwordField.text = ""
-        currentKeyField.text = ""
+    onVisibleChanged: {
+        if (!visible) {
+            pendingConfirm = ""
+            passwordField.text = ""
+            currentKeyField.text = ""
+        }
     }
-    onVisibleChanged: if (!visible) wipeSecrets()
 
     visible: app.backendName === "rust"
              && app.cryptoHealth && app.cryptoHealth.cryptoSupported
