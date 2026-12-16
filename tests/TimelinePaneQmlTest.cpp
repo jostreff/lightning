@@ -132,7 +132,11 @@ private:
             return nullptr;
         };
         auto *top = qobject_cast<QQuickItem *>(root);
-        return top ? walk(top) : nullptr;
+        QObject *hit = nullptr;
+        if (top)
+            QTest::qWaitFor([&] { return (hit = walk(top)) != nullptr; },
+                            kSignalTimeoutMs);
+        return hit;
     }
 
     // Logs in on the mock backend and waits for the room list to populate.
