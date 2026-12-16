@@ -146,6 +146,7 @@ public:
                                 const QString &rootEventId);
     Q_INVOKABLE void reopen();
     Q_INVOKABLE void close();
+    void closeNow();
     void setOutgoingEmoji(
         std::function<void(QString &body, QVariantMap &bodySpec)> apply)
     { m_outgoingEmoji = std::move(apply); }
@@ -247,6 +248,7 @@ private Q_SLOTS:
                                    bool ok, const QString &category);
 
 private:
+    void closeInternal(bool clearModelNow);
     void traceState(const char *reason) const;
     void setState(State state, const QString &failureCategory = QString());
     void onEventRedacted(const QString &roomId, const QString &eventId);

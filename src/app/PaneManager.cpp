@@ -691,6 +691,131 @@ void PaneManager::applyWorkspace(const WorkspaceSet::Workspace &workspace)
     ConversationPane *oldFocusedPane = focusedPane();
     const QString oldFocus = m_focusedId;
     const QString oldFocusedRoom = focusedRoom();
+
+    // Closing a pane only removes rows; a reset would recreate every
+    // surviving pane's delegate.
+    bool pureRemoval = next.size() < m_entries.size()
+        && next.size() == records.size();
+    int adoptedIndex = -1;
+    if (pureRemoval) {
+        QSet<QString> nextIds;
+        for (const Entry &entry : std::as_const(next))
+            nextIds.insert(entry.id);
+        bool primaryRowRemoved = false;
+        for (const Entry &entry : std::as_const(m_entries)) {
+            if (entry.pane == m_primary && !nextIds.contains(entry.id))
+                primaryRowRemoved = true;
+        }
+        int cursor = 0;
+        for (int i = 0; i < next.size() && pureRemoval; ++i) {
+            const Entry &wanted = next.at(i);
+            const WorkspaceSet::PaneRecord &record = records.at(i);
+            const QString nextThread =
+                (!record.threadPanel && !record.thread.isEmpty())
+                    ? record.thread : QString();
+            bool found = false;
+            for (int j = cursor; j < m_entries.size(); ++j) {
+                const Entry &old = m_entries.at(j);
+                if (old.id != wanted.id)
+                    continue;
+                found = true;
+                cursor = j + 1;
+                if (old.pane == wanted.pane) {
+                    pureRemoval = wanted.pane
+                        && wanted.pane->paneId() == wanted.id
+                        && oldRooms.value(wanted.pane) == record.room
+                        && oldThreads.value(wanted.pane) == nextThread
+                        && previous.value(wanted.pane).threadRoot
+                            == record.thread
+                        && previous.value(wanted.pane).panelOwned
+                            == record.threadPanel;
+                } else if (wanted.pane == m_primary && primaryRowRemoved
+                           && adoptedIndex < 0) {
+                    // Closing the primary's own row: it adopts this row.
+                    adoptedIndex = i;
+                } else {
+                    pureRemoval = false;
+                }
+                break;
+            }
+            pureRemoval = pureRemoval && found;
+        }
+    }
+    if (pureRemoval) {
+        QSet<QString> keptIds;
+        for (const Entry &entry : std::as_const(next))
+            keptIds.insert(entry.id);
+        for (int row = int(m_entries.size()) - 1; row >= 0; --row) {
+            if (keptIds.contains(m_entries.at(row).id))
+                continue;
+            beginRemoveRows({}, row, row);
+            m_entries.removeAt(row);
+            endRemoveRows();
+        }
+        for (int i = 0; i < m_entries.size(); ++i) {
+            if (i != adoptedIndex) {
+                m_entries[i].size = records.at(i).size;
+                continue;
+            }
+            m_entries[i] = next.at(i);
+            Entry &entry = m_entries[i];
+            ConversationPane *pane = entry.pane;
+            if (pane->paneId() != entry.id)
+                pane->setPaneId(entry.id);
+            const WorkspaceSet::PaneRecord &record = records.at(i);
+            const QString nextThread =
+                (!record.threadPanel && !record.thread.isEmpty())
+                    ? record.thread : QString();
+            if (oldRooms.value(pane, QString()) != record.room
+                || oldThreads.value(pane, QString()) != nextThread
+                || previous.value(pane).threadRoot != record.thread) {
+                entry.atLatest = false;
+                entry.hydrating = false;
+                entry.threadFailed = false;
+            }
+            if (oldRooms.value(pane) != record.room)
+                entry.membershipLoss.clear();
+            pane->setTarget(record.room, nextThread);
+            if (!entry.visible && !entry.retained) {
+                pane->timeline()->setRoomId(QString());
+            } else if (entry.visible) {
+                const bool changed =
+                    oldRooms.value(pane, QString()) != record.room
+                    || oldThreads.value(pane, QString())
+                        != pane->threadRootId();
+                if (changed) {
+                    if (pane->roomId().isEmpty()) {
+                        hideEntry(entry);
+                    } else {
+                        pane->timeline()->setRoomId(pane->roomId());
+                        syncThread(entry);
+                        if (pane->pagination()) {
+                            const int mode = m_returnMode ? m_returnMode() : 0;
+                            pane->pagination()->restoreConversation(
+                                pane->roomId(), mode);
+                        }
+                    }
+                }
+            }
+            evaluateAvailability(entry);
+        }
+        m_focusedId = indexOfEntry(workspace.focus) >= 0
+            ? workspace.focus : m_entries.first().id;
+        Q_EMIT dataChanged(index(0, 0), index(int(m_entries.size()) - 1, 0),
+                           { PaneRole, SizeRole, FocusedRole });
+        for (ConversationPane *pane : std::as_const(leftovers)) {
+            m_attached.remove(pane);
+            pane->deleteLater();
+        }
+        Q_EMIT countChanged();
+        m_suppressRefresh = false;
+        refreshAvailability();
+        if (oldFocusedPane != focusedPane() || oldFocus != m_focusedId
+            || oldFocusedRoom != focusedRoom())
+            Q_EMIT focusedPaneChanged();
+        return;
+    }
+
     beginResetModel();
     m_entries = next;
     for (int i = 0; i < m_entries.size(); ++i) {
@@ -1017,8 +1142,8 @@ void PaneManager::clearForAccountSwitch()
     }
     releaseAllViews();
     for (Entry &entry : m_entries) {
-        if (entry.pane && entry.pane->thread() && entry.pane->thread()->active())
-            entry.pane->thread()->close();
+        if (entry.pane && entry.pane->thread())
+            entry.pane->thread()->closeNow();
         if (entry.pane) {
             entry.pane->advanceComposerGeneration();
             entry.pane->advanceThreadComposerGeneration();
