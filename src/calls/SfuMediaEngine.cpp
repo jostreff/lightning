@@ -7546,13 +7546,35 @@ void SfuMediaEngine::applyRemoteDescription(Target target, const QString &kind,
             peer.declinedVideoSections.insert(section.mid,
                                               section.encodings);
             if (!anyKnown) {
-                // Port 0 rejects only this section; webrtcbin has no payloader
-                // for an unknown codec and refuses an answer naming it.
+                // Port 0 rejects only this section; inactive too, as webrtcbin
+                // demands a fingerprint for its rejected copy unless inactive.
                 GstSDPMedia *media = const_cast<GstSDPMedia *>(
                     gst_sdp_message_get_media(message, section.index));
-                if (media)
+                if (media) {
                     gst_sdp_media_set_port_info(
                         media, 0, gst_sdp_media_get_num_ports(media));
+                    bool replaced = false;
+                    const guint mediaAttrs =
+                        gst_sdp_media_attributes_len(media);
+                    for (guint i = 0; i < mediaAttrs; ++i) {
+                        const GstSDPAttribute *attr =
+                            gst_sdp_media_get_attribute(media, i);
+                        if (!attr || !attr->key)
+                            continue;
+                        if (qstrcmp(attr->key, "sendonly") != 0
+                            && qstrcmp(attr->key, "sendrecv") != 0
+                            && qstrcmp(attr->key, "recvonly") != 0
+                            && qstrcmp(attr->key, "inactive") != 0)
+                            continue;
+                        GstSDPAttribute replacement{};
+                        gst_sdp_attribute_set(&replacement, "inactive", "");
+                        gst_sdp_media_replace_attribute(media, i, &replacement);
+                        replaced = true;
+                        break;
+                    }
+                    if (!replaced)
+                        gst_sdp_media_add_attribute(media, "inactive", "");
+                }
                 rejectedMids << section.mid;
             }
             if (anyKnown) {
@@ -7737,13 +7759,6 @@ void SfuMediaEngine::declineUndecodableVideoSections(Peer &peer)
         g_free(mid);
         const auto declined = peer.declinedVideoSections.constFind(id);
         if (declined == peer.declinedVideoSections.cend())
-            continue;
-        const bool anyKnown = std::any_of(
-            declined.value().cbegin(), declined.value().cend(),
-            [](const QString &encoding) {
-                return knownVideoEncoding(encoding);
-            });
-        if (!anyKnown)
             continue;
         QStringList capsList;
         for (const QString &encoding : declined.value()) {
