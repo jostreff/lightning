@@ -1161,6 +1161,29 @@ check("Lightning-GPL-3.0.txt" in _macos_validator,
       "the macOS validator asserts the GPL-3 text is in the BUNDLE")
 check("gst-plugins-good-1.0" in _macos_validator,
       "the macOS validator asserts the gst-plugins-good licence is in the BUNDLE")
+_qt_license = os.path.join(HERE, "..", "packaging", "common", "licenses",
+                           "qt-6", "LGPL-3.0.txt")
+check(os.path.isfile(_qt_license),
+      "the Qt LGPL-3.0 licence text is vendored in the repository")
+_qt_text = ""
+if os.path.isfile(_qt_license):
+    with open(_qt_license, encoding="utf-8") as handle:
+        _qt_text = handle.read()
+check("GNU LESSER GENERAL PUBLIC LICENSE" in _qt_text
+      and "Version 3, 29 June 2007" in _qt_text,
+      "the vendored text is the LGPL 3.0")
+check('"$QT_PREFIX/share"' in _macos_build,
+      "the macOS build sweeps licence-shaped files from $QT_PREFIX/share")
+check('"$BREW_PREFIX/share/qt"' in _macos_build,
+      "the macOS build sweeps licence-shaped files from the brew Qt share")
+check("qt/LGPL-3.0.txt" in _macos_build,
+      "the macOS build stages the vendored Qt LGPL-3.0 text")
+check("licenses/qt/LGPL-3.0.txt" in _macos_validator,
+      "the macOS validator asserts the Qt LGPL-3.0 text is in the BUNDLE")
+check("GNU LESSER GENERAL PUBLIC LICENSE" in _macos_validator,
+      "the macOS validator checks the staged Qt text is the LGPL, not just a file")
+check("licence_count" in _macos_validator and "-ge 4" in _macos_validator,
+      "the macOS validator asserts a staged licence-file COUNT")
 for _needle in ("LSMinimumSystemVersion", "macos_floor_audit_bundle"):
     check(_needle in _macos_validator,
           f"the macOS validator lost part of the bundled-minos audit ({_needle})")

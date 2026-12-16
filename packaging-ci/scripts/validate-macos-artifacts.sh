@@ -433,6 +433,14 @@ check "Lightning's own GPL-3 text is in the bundle" \
     test -s "$APP_DIR/Contents/Resources/licenses/Lightning-GPL-3.0.txt"
 check "the staged gst-plugins-good licence is present" \
     test -s "$APP_DIR/Contents/Resources/licenses/lightning-gstreamer/gst-plugins-good-1.0/COPYING"
+check "Qt's LGPL-3.0 text is in the bundle" \
+    test -s "$APP_DIR/Contents/Resources/licenses/qt/LGPL-3.0.txt"
+check "the staged Qt text is the LGPL-3.0" \
+    grep -q "GNU LESSER GENERAL PUBLIC LICENSE" \
+        "$APP_DIR/Contents/Resources/licenses/qt/LGPL-3.0.txt"
+licence_count="$(find "$APP_DIR/Contents/Resources/licenses" -type f 2>/dev/null | wc -l | tr -d ' ')"
+printf '  staged licence files: %s\n' "$licence_count"
+check "at least four licence files are staged" test "$licence_count" -ge 4
 
 # --- signature ---------------------------------------------------------------
 # An invalid ad-hoc signature will not run on Apple Silicon at all.
