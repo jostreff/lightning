@@ -1624,6 +1624,105 @@ private Q_SLOTS:
         QVERIFY2(!call("isOpen").toBool(), "Escape did not close the viewer");
     }
 
+    void thumbnailTapWheelScrollAndVideoEntryStayBounded()
+    {
+        const auto measured = [](const char *label, const auto &act) {
+            QElapsedTimer timer;
+            timer.start();
+            act();
+            QCoreApplication::processEvents();
+            const qint64 ms = timer.elapsed();
+            qInfo("perf-media-viewer %s %lld ms", label,
+                  static_cast<long long>(ms));
+            return ms;
+        };
+
+        QVERIFY(QMetaObject::invokeMethod(
+            m_root, "openAt", Q_ARG(QVariant, QVariant(manyEntries(40))),
+            Q_ARG(QVariant, QVariant(0))));
+        QVERIFY(call("isOpen").toBool());
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$e0"));
+
+        auto *strip = m_window->findChild<QQuickItem *>(
+            QStringLiteral("viewerThumbnailStrip"));
+        QVERIFY(strip);
+        QTRY_VERIFY(strip->isVisible());
+        QTRY_VERIFY(strip->opacity() > 0.99);
+        auto *content = strip->property("contentItem").value<QQuickItem *>();
+        QVERIFY(content);
+        QQuickItem *third = nullptr;
+        const auto findThird = [content]() -> QQuickItem * {
+            for (QQuickItem *thumb : content->childItems()) {
+                const QVariant idx = thumb->property("index");
+                if (idx.isValid() && idx.toInt() == 2 && thumb->width() > 0)
+                    return thumb;
+            }
+            return nullptr;
+        };
+        QTRY_VERIFY2((third = findThird()) != nullptr,
+                     "no delegate for the third thumbnail");
+        const QPointF tapAt = third->mapToScene(
+            QPointF(third->width() / 2, third->height() / 2));
+
+        qint64 ms = measured("thumbnail-tap", [&] {
+            QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier,
+                              tapAt.toPoint());
+        });
+        QVERIFY2(ms < 2000,
+                 qPrintable(QStringLiteral("thumbnail-tap took %1 ms").arg(ms)));
+        QVERIFY2(call("isOpen").toBool(),
+                 "tapping a thumbnail closed the viewer");
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$e2"));
+
+        const qreal cell = strip->property("cell").toReal();
+        const qreal x0 = strip->property("contentX").toReal();
+        const qreal zoom0 = call("zoomNow").toReal();
+        const QPointF wheelAt = strip->mapToScene(
+            QPointF(strip->width() / 2, strip->height() / 2));
+        ms = measured("strip-wheel", [&] {
+            QTest::wheelEvent(m_window, wheelAt, QPoint(0, -120));
+        });
+        QVERIFY2(ms < 2000,
+                 qPrintable(QStringLiteral("strip-wheel took %1 ms").arg(ms)));
+        QTRY_COMPARE(strip->property("contentX").toReal(), x0 + cell);
+        QCOMPARE(call("zoomNow").toReal(), zoom0);
+        QVERIFY(call("isOpen").toBool());
+
+        QVariantMap video = historyEntry(QStringLiteral("$perfVideo"));
+        video.insert(QStringLiteral("kind"), QStringLiteral("video"));
+        video.insert(QStringLiteral("mime"), QStringLiteral("video/mp4"));
+        video.insert(QStringLiteral("isImage"), false);
+        video.insert(QStringLiteral("isVideo"), true);
+        video.insert(QStringLiteral("isVisual"), true);
+        video.insert(QStringLiteral("thumbAvailable"), true);
+        const QVariantList withVideo{video,
+                                     historyEntry(QStringLiteral("$perfStill"))};
+        bool invoked = false;
+        ms = measured("open-video-entry", [&] {
+            invoked = QMetaObject::invokeMethod(
+                m_root, "openAt", Q_ARG(QVariant, QVariant(withVideo)),
+                Q_ARG(QVariant, QVariant(0)));
+        });
+        QVERIFY(invoked);
+        QVERIFY2(ms < 2000,
+                 qPrintable(QStringLiteral("open-video-entry took %1 ms").arg(ms)));
+        QVERIFY(call("isOpen").toBool());
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$perfVideo"));
+
+        ms = measured("step-from-video-entry",
+                      [&] { QTest::keyClick(m_window, Qt::Key_Right); });
+        QVERIFY2(ms < 2000,
+                 qPrintable(QStringLiteral("step-from-video-entry took %1 ms")
+                                .arg(ms)));
+        QCOMPARE(call("currentKey").toString(), QStringLiteral("$perfStill"));
+
+        ms = measured("close-video-entry",
+                      [&] { QTest::keyClick(m_window, Qt::Key_Escape); });
+        QVERIFY2(ms < 2000,
+                 qPrintable(QStringLiteral("close-video-entry took %1 ms").arg(ms)));
+        QVERIFY2(!call("isOpen").toBool(), "Escape did not close the viewer");
+    }
+
 private:
     void openZoomFixture()
     {
