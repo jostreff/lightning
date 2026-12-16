@@ -9585,6 +9585,8 @@ void AppController::registerMainWindow(QObject *window)
         disconnect(m_mainWindow, nullptr, this, nullptr);
     }
     m_mainWindow = quick;
+    if (m_panes)
+        m_panes->setRenderWindow(quick);
     quick->installEventFilter(this);
     connect(quick, &QWindow::activeChanged, this,
             &AppController::refreshMainWindowState);

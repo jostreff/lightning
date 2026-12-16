@@ -6,6 +6,7 @@
 
 #include <QCoreApplication>
 #include <QLoggingCategory>
+#include <QQuickWindow>
 #include <QSet>
 
 #include <algorithm>
@@ -19,6 +20,42 @@ PaneManager::PaneManager(QObject *parent)
 }
 
 PaneManager::~PaneManager() = default;
+
+void PaneManager::setRenderWindow(QQuickWindow *window)
+{
+    m_renderWindow = window;
+    for (Entry &entry : m_entries) {
+        if (entry.pane)
+            applyRenderWindow(entry.pane);
+    }
+}
+
+void PaneManager::applyRenderWindow(ConversationPane *pane)
+{
+    pane->timeline()->setReloadWindow(m_renderWindow);
+    pane->timeline()->setDeferReloads(m_renderWindow != nullptr);
+}
+
+void PaneManager::restoreWhenTimelineLoaded(Entry &entry)
+{
+    if (!entry.pane || !entry.pane->pagination())
+        return;
+    const QString roomId = entry.pane->roomId();
+    const int mode = m_returnMode ? m_returnMode() : 0;
+    TimelineModel *timeline = entry.pane->timeline();
+    if (!timeline->pendingReload()) {
+        entry.pane->pagination()->restoreConversation(roomId, mode);
+        return;
+    }
+    ConversationPane *pane = entry.pane;
+    connect(timeline, &TimelineModel::deferredReloadApplied, this,
+            [pane, roomId, mode](const QString &loadedRoom) {
+                if (loadedRoom == roomId && pane->roomId() == roomId
+                    && pane->timeline()->roomId() == roomId)
+                    pane->pagination()->restoreConversation(roomId, mode);
+            },
+            Qt::SingleShotConnection);
+}
 
 void PaneManager::setPrimaryPane(ConversationPane *pane)
 {
@@ -314,10 +351,7 @@ void PaneManager::showEntry(Entry &entry)
     entry.pane->timeline()->setRoomId(entry.pane->roomId());
     entry.pane->setVisible(true);
     // Only the timeline's presentation gate can make it read-visible.
-    if (entry.pane->pagination()) {
-        const int mode = m_returnMode ? m_returnMode() : 0;
-        entry.pane->pagination()->restoreConversation(entry.pane->roomId(), mode);
-    }
+    restoreWhenTimelineLoaded(entry);
 }
 
 // Settings covers panes without unloading model, scroll or backend views.
@@ -349,6 +383,7 @@ void PaneManager::attachPane(ConversationPane *pane)
     if (!pane || m_attached.contains(pane))
         return;
     m_attached.insert(pane);
+    applyRenderWindow(pane);
     if (ThreadController *thread = pane->thread()) {
         connect(thread, &ThreadController::stateChanged, this,
                 [this, pane, thread] {
@@ -725,11 +760,7 @@ void PaneManager::applyWorkspace(const WorkspaceSet::Workspace &workspace)
                 } else {
                     entry.pane->timeline()->setRoomId(entry.pane->roomId());
                     syncThread(entry);
-                    if (entry.pane->pagination()) {
-                        const int mode = m_returnMode ? m_returnMode() : 0;
-                        entry.pane->pagination()->restoreConversation(
-                            entry.pane->roomId(), mode);
-                    }
+                    restoreWhenTimelineLoaded(entry);
                 }
             }
         }
