@@ -993,7 +993,8 @@ impl TimelineRegistry {
         };
         let room_id = room_id.to_owned();
         tokio::spawn(async move {
-            crate::calls::subscribe_call_room(&subscriptions, &room_list, &room_id).await;
+            crate::calls::subscribe_call_room_forced(&subscriptions, &room_list, &room_id)
+                .await;
         });
     }
 
@@ -4686,6 +4687,7 @@ impl TimelineRegistry {
 
     pub async fn retry_decryption_after_import(
         &self,
+        client: &Client,
         sessions_by_room: &[(String, Vec<String>)],
     ) {
         let context = {
@@ -4759,6 +4761,37 @@ impl TimelineRegistry {
             let session_ids = sessions_for_room(sessions_by_room, &room_id);
             if !session_ids.is_empty() {
                 timeline.retry_decryption(session_ids.iter().cloned()).await;
+            }
+        }
+
+        let open_rooms: HashSet<String> = {
+            let Ok(guard) = self.views.lock() else { return };
+            guard.keys().cloned().collect()
+        };
+        for (room_id, session_ids) in sessions_by_room {
+            if session_ids.is_empty() || open_rooms.contains(room_id) {
+                continue;
+            }
+            let Ok(room_ref) = RoomId::parse(room_id) else { continue };
+            let Some(room) = client.get_room(&room_ref) else { continue };
+            let Ok(timeline) = lightning_timeline_builder(&room)
+                .with_focus(TimelineFocus::Live { hide_threaded_events: true })
+                .build()
+                .await
+            else {
+                continue;
+            };
+            timeline.retry_decryption(session_ids.iter().cloned()).await;
+            if !self.lifecycle_current(lifecycle) {
+                continue;
+            }
+            let items = timeline.items().await;
+            let ended = ended_call_ids_in_cache(&room).await;
+            let emitted_remote = emit_late_call_invites(
+                &self.events, self, room_id, lifecycle, items.iter(), &ended,
+            );
+            if emitted_remote {
+                self.rescue_late_call_room(&room_ref);
             }
         }
     }
@@ -4924,6 +4957,50 @@ async fn heal_open_room_hole(
     }
 }
 
+fn ended_call_ids_in_items(items: &[&Arc<TimelineItem>]) -> HashSet<String> {
+    let mut ended = HashSet::new();
+    for item in items {
+        let Some(event) = item.as_event() else { continue };
+        let Some(raw) = event.original_json() else { continue };
+        let Ok(value) = raw.deserialize_as::<serde_json::Value>() else { continue };
+        let kind = value.get("type").and_then(|value| value.as_str()).unwrap_or_default();
+        if kind == "m.call.hangup" || kind == "m.call.reject" {
+            if let Some(call_id) = value
+                .pointer("/content/call_id")
+                .and_then(|value| value.as_str())
+            {
+                ended.insert(call_id.to_owned());
+            }
+        }
+    }
+    ended
+}
+
+/// Hangups and rejects never become timeline items by default; the cache holds them.
+async fn ended_call_ids_in_cache(room: &matrix_sdk::Room) -> HashSet<String> {
+    let mut ended = HashSet::new();
+    let Ok((cache, _drop_handles)) = crate::sdk_room_cache(room).await else {
+        return ended;
+    };
+    let Ok(events) = cache.events().await else { return ended };
+    for event in events.iter().rev().take(100) {
+        let raw = event.raw();
+        let kind = raw.get_field::<String>("type").ok().flatten().unwrap_or_default();
+        if kind == "m.call.hangup" || kind == "m.call.reject" {
+            if let Some(call_id) = raw
+                .get_field::<serde_json::Value>("content")
+                .ok()
+                .flatten()
+                .and_then(|content| content.get("call_id").and_then(|value| value.as_str()))
+                .map(str::to_owned)
+            {
+                ended.insert(call_id);
+            }
+        }
+    }
+    ended
+}
+
 /// Sync handlers never see an invite undecryptable at sync time; C++ dedups repeats.
 fn emit_late_call_invites<'a>(
     events: &EventQueue,
@@ -4931,7 +5008,11 @@ fn emit_late_call_invites<'a>(
     room_id: &str,
     lifecycle: u64,
     items: impl IntoIterator<Item = &'a Arc<TimelineItem>>,
+    ended_call_ids: &HashSet<String>,
 ) -> bool {
+    let items: Vec<&Arc<TimelineItem>> = items.into_iter().collect();
+    let mut ended = ended_call_ids.clone();
+    ended.extend(ended_call_ids_in_items(&items));
     let capable = registry.call_media_capable();
     let mut emitted_remote = false;
     for item in items {
@@ -4960,6 +5041,12 @@ fn emit_late_call_invites<'a>(
             lifecycle,
             &capable,
         ) {
+            let already_ended = payload["call_id"]
+                .as_str()
+                .is_some_and(|call_id| ended.contains(call_id));
+            if already_ended {
+                continue;
+            }
             emitted_remote |= !own;
             enqueue(events, payload);
         }
@@ -5049,6 +5136,7 @@ mod late_call_invite_tests {
         registry.set_call_media_capable(Arc::new(AtomicBool::new(true)));
         let emitted_remote = emit_late_call_invites(
             &events, &registry, room_id.as_str(), 3, items.iter(),
+            &std::collections::HashSet::new(),
         );
         assert!(emitted_remote, "a fresh remote invite must replay");
 
@@ -5296,7 +5384,20 @@ send queue owes nothing for them: {in_flight:?}"
             "trim_shrunk": trim_report.map(|(_, shrunk)| shrunk),
         }),
     );
-    emit_late_call_invites(&events, &registry, &room_id, lifecycle, items.iter());
+    let ended = if items.iter().any(|item| {
+        item.as_event()
+            .is_some_and(|event| matches!(event.content(), TimelineItemContent::CallInvite))
+    }) {
+        ended_call_ids_in_cache(&room).await
+    } else {
+        HashSet::new()
+    };
+    let emitted_remote = emit_late_call_invites(
+        &events, &registry, &room_id, lifecycle, items.iter(), &ended,
+    );
+    if emitted_remote {
+        registry.rescue_late_call_room(&room_ref);
+    }
     let poll_view = StablePollRepaint {
         room: &room, registry: &registry, events: &events, room_id: &room_id,
         room_gen, lifecycle, own_user: &own_user, thread_root: None,
@@ -5400,6 +5501,7 @@ send queue owes nothing for them: {in_flight:?}"
                     if decrypted || arrival {
                         let emitted_remote = emit_late_call_invites(
                             &events, &registry, &room_id, lifecycle, changed.iter(),
+                            &HashSet::new(),
                         );
                         if decrypted && emitted_remote {
                             registry.rescue_late_call_room(&room_ref);

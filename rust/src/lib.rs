@@ -4122,7 +4122,7 @@ async fn run_crypto_bootstrap_observer(
                     let sessions: Vec<(String, Vec<String>)> =
                         by_room.into_iter().collect();
                     timelines
-                        .retry_decryption_after_import(&sessions)
+                        .retry_decryption_after_import(&client, &sessions)
                         .await;
                 }
             }
@@ -8232,9 +8232,10 @@ pub unsafe extern "C" fn mx_rust_import_room_keys_op(
                             Ok(import) => {
                                 if registry.lifecycle_current(lifecycle) {
                                     let sessions = timeline::sessions_by_room_from_import(&import.keys);
+                                    let import_client = client.clone();
                                     tokio::spawn(async move {
                                         if registry.lifecycle_current(lifecycle) {
-                                            registry.retry_decryption_after_import(&sessions).await;
+                                            registry.retry_decryption_after_import(&import_client, &sessions).await;
                                         }
                                     });
                                     let backup_client = client.clone();

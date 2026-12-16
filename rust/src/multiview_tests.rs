@@ -701,13 +701,13 @@ fn a_key_import_retries_every_open_view_and_skips_closed_ones() {
         };
 
         events.lock().unwrap().clear();
-        registry.retry_decryption_after_import(&sessions()).await;
+        registry.retry_decryption_after_import(&client, &sessions()).await;
         assert_eq!(started(&events, "!a:localhost"), 1);
         assert_eq!(started(&events, "!b:localhost"), 1);
 
         registry.close_room_view(Some(&client), "!b:localhost");
         events.lock().unwrap().clear();
-        registry.retry_decryption_after_import(&sessions()).await;
+        registry.retry_decryption_after_import(&client, &sessions()).await;
         assert_eq!(started(&events, "!a:localhost"), 1);
         assert_eq!(
             started(&events, "!b:localhost"), 0,

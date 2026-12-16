@@ -329,6 +329,26 @@ pub(crate) async fn subscribe_call_room(
     }
 }
 
+/// An unchanged subscription set is deduped by the SDK, so cycle the room out and back in.
+pub(crate) async fn subscribe_call_room_forced(
+    subscriptions: &Mutex<SubscriptionSet>,
+    room_list: &Mutex<Option<Arc<RoomListService>>>,
+    room_id: &matrix_sdk::ruma::RoomId,
+) {
+    let (without, with) = {
+        let Ok(mut guard) = subscriptions.lock() else { return };
+        guard.forced_cycle(&room_id.to_owned())
+    };
+    let service = room_list.lock().ok().and_then(|guard| guard.clone());
+    let Some(service) = service else { return };
+    let without_refs: Vec<&matrix_sdk::ruma::RoomId> =
+        without.iter().map(|r| r.as_ref()).collect();
+    service.set_room_subscriptions(&without_refs).await;
+    let with_refs: Vec<&matrix_sdk::ruma::RoomId> =
+        with.iter().map(|r| r.as_ref()).collect();
+    service.set_room_subscriptions(&with_refs).await;
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn send_invite(
     bridge: &RustClient,

@@ -65,6 +65,22 @@ impl SubscriptionSet {
         Some(self.desired())
     }
 
+    /// The subscription lists for cycling `room` out and back in: the room
+    /// absent from the first, present in the second, sent set made current.
+    pub fn forced_cycle(
+        &mut self,
+        room: &OwnedRoomId,
+    ) -> (Vec<OwnedRoomId>, Vec<OwnedRoomId>) {
+        self.warm(room.clone());
+        let with = self.pending(true).unwrap_or_else(|| self.desired());
+        let without = with
+            .iter()
+            .filter(|candidate| *candidate != room)
+            .cloned()
+            .collect();
+        (without, with)
+    }
+
     pub fn active(&self) -> Option<&OwnedRoomId> {
         self.active.as_ref()
     }
