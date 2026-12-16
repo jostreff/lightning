@@ -30770,13 +30770,13 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <location line="-1115"/>
         <location line="+149"/>
         <location line="+152"/>
-        <location line="+967"/>
-        <location line="+84"/>
+        <location line="+972"/>
+        <location line="+85"/>
         <source>Rust SDK backend could not be initialized.</source>
         <translation>Não foi possível inicializar o backend Rust SDK.</translation>
     </message>
     <message>
-        <location line="-1211"/>
+        <location line="-1217"/>
         <location line="+153"/>
         <source>A homeserver is required.</source>
         <translation>É necessário um servidor.</translation>
@@ -30922,11 +30922,12 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
     </message>
     <message>
         <location line="+1043"/>
+        <location line="+5533"/>
         <source>This sign-in belongs to another copy of Lightning on this computer. Sign in again.</source>
         <translation>Esta sessão pertence a outra cópia do Lightning neste computador. Inicie sessão novamente.</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="-5522"/>
         <source>Lightning could not open this account.</source>
         <translation>O Lightning não conseguiu abrir esta conta.</translation>
     </message>
@@ -30976,7 +30977,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Iniciou sessão, mas o Lightning não conseguiu abrir esta conta neste dispositivo, e não conseguiu remover tudo o que começara a guardar aqui. Verifique o registo antes de tentar novamente. (%1)</translation>
     </message>
     <message>
-        <location line="+366"/>
+        <location line="+372"/>
         <source>Enter a valid homeserver and Matrix user ID before resetting the local Lightning session.</source>
         <translation>Introduza um servidor e um ID de utilizador Matrix válidos antes de repor a sessão local do Lightning.</translation>
     </message>
@@ -31002,7 +31003,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <location line="+199"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+6798"/>
+        <location line="+6868"/>
         <location line="+161"/>
         <location line="+48"/>
         <location line="+27"/>
@@ -31011,15 +31012,15 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Sessão não iniciada.</translation>
     </message>
     <message>
-        <location line="-7301"/>
+        <location line="-7371"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+7096"/>
+        <location line="+7166"/>
         <source>Unknown room: %1</source>
         <translation>Sala desconhecida: %1</translation>
     </message>
     <message>
-        <location line="-7303"/>
+        <location line="-7373"/>
         <location line="+59"/>
         <location line="+152"/>
         <source>Cannot send to encrypted rooms yet: Rust SDK encrypted send is not verified.</source>
@@ -31027,13 +31028,13 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
     </message>
     <message>
         <location line="+963"/>
-        <location line="+4208"/>
+        <location line="+4278"/>
         <location line="+98"/>
         <source>The sticker could not be sent.</source>
         <translation>Não foi possível enviar o adesivo.</translation>
     </message>
     <message>
-        <location line="-2549"/>
+        <location line="-2619"/>
         <source>Lightning cannot send that yet.</source>
         <translation>O Lightning ainda não consegue enviar isso.</translation>
     </message>
@@ -31059,7 +31060,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Sessão local do Lightning reposta. Pode iniciar sessão novamente.</translation>
     </message>
     <message>
-        <location line="+1164"/>
+        <location line="+1230"/>
         <source>%1 is already on this device, so this sign-in was not kept and the saved account was not changed. Switch to it from the account menu, or sign in with the full Matrix ID %1. The server now lists an unused session from this attempt; you can sign it out under Sessions.</source>
         <translation>%1 já está neste dispositivo, pelo que este início de sessão não foi guardado e a conta guardada não foi alterada. Mude para essa conta no menu de contas ou inicie sessão com o ID Matrix completo %1. O servidor apresenta agora uma sessão não utilizada resultante desta tentativa; pode terminá-la em Sessões.</translation>
     </message>
@@ -31074,7 +31075,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>A resposta de início de sessão do Rust SDK não incluía um ID de utilizador.</translation>
     </message>
     <message>
-        <location line="+41"/>
+        <location line="+45"/>
         <source>Rust SDK login failed.</source>
         <translation>O início de sessão pelo Rust SDK falhou.</translation>
     </message>
@@ -31136,7 +31137,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Não foi possível concluir a ação da sondagem.</translation>
     </message>
     <message>
-        <location line="-8756"/>
+        <location line="-8832"/>
         <source>This account&apos;s data is still in use by a background session. Wait a moment and try again.</source>
         <translation>Os dados desta conta ainda estão em uso por uma sessão em segundo plano. Aguarde um momento e tente novamente.</translation>
     </message>
@@ -31176,7 +31177,7 @@ Estas ligações permanecem no estado da sala. Abra a sucessora a partir do avis
         <translation>Introduza a sua palavra-passe.</translation>
     </message>
     <message>
-        <location line="+7537"/>
+        <location line="+7613"/>
         <source>Message could not be sent. You can retry from the message&apos;s Retry action.</source>
         <translation>Não foi possível enviar a mensagem. Pode tentar de novo a partir da ação Tentar novamente da mensagem.</translation>
     </message>

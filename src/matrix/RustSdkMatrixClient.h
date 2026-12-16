@@ -1297,6 +1297,9 @@ private:
     };
     void *m_whoamiHandle = nullptr;
     AdoptedSessionCheck m_adoptedSessionCheck;
+    QString m_oauthAdoptedAnswer;
+    QString m_oauthAdoptedAnsweredDevice;
+    bool m_oauthAdoptedAnswered = false;
     QSet<QString> m_adoptedSessionsChecked;
     bool startAdoptedSessionCheck(const matrix::app_data::AccountIdentity &identity,
                                   const QString &userId, const QString &deviceId,
