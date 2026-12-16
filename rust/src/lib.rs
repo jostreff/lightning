@@ -15,6 +15,7 @@ use std::{
         atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex,
     },
+    time::Duration,
 };
 
 #[cfg(unix)]
@@ -183,6 +184,7 @@ mod rtc;
 mod handoff;
 mod sticky;
 mod aboutinfo;
+mod eventcachecap;
 mod serveradmin;
 mod sfu;
 mod spoiler;
@@ -928,6 +930,9 @@ struct RustClient {
     // sign-in can call `OAuth::abort_login(state)`. Scoped to this handle.
     // Never logged.
     oauth_state: Arc<Mutex<Option<matrix_sdk::authentication::oauth::CsrfToken>>>,
+    login_generation: Arc<AtomicU64>,
+    login_cancel_generation: Arc<AtomicU64>,
+    oauth_finish_client: Arc<Mutex<Option<Client>>>,
     token_task: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
     token_ledger: Arc<sessiontokens::TokenLedger>,
     active_qr: Arc<Mutex<Option<(String, QrVerification)>>>,
@@ -1055,6 +1060,9 @@ impl RustClient {
             active_request: Arc::new(Mutex::new(None)),
             active_sas: Arc::new(Mutex::new(None)),
             oauth_state: Arc::new(Mutex::new(None)),
+            login_generation: Arc::new(AtomicU64::new(0)),
+            login_cancel_generation: Arc::new(AtomicU64::new(0)),
+            oauth_finish_client: Arc::new(Mutex::new(None)),
             token_task: Arc::new(Mutex::new(None)),
             token_ledger: sessiontokens::TokenLedger::new(),
             active_qr: Arc::new(Mutex::new(None)),
@@ -2796,6 +2804,52 @@ fn retire_bridge_tagged(
     released
 }
 
+const LOGIN_MAX_ATTEMPTS: u32 = 3;
+
+fn login_cancel_requested(generation: u64, cancelled: &AtomicU64) -> bool {
+    cancelled.load(Ordering::SeqCst) >= generation
+}
+
+async fn login_wait_cancelled(generation: u64, cancelled: &AtomicU64) {
+    loop {
+        if login_cancel_requested(generation, cancelled) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+// True when the wait was cancelled.
+async fn sleep_login_wait(
+    wait: Duration,
+    generation: u64,
+    cancelled: &AtomicU64,
+) -> bool {
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        if login_cancel_requested(generation, cancelled) {
+            return true;
+        }
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            return login_cancel_requested(generation, cancelled);
+        }
+        tokio::time::sleep(left.min(Duration::from_millis(100))).await;
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mx_rust_cancel_login(ptr: *mut c_void) -> *mut c_char {
+    ffi_string(|| {
+        let bridge = unsafe { bridge(ptr)? };
+        let generation = bridge.login_generation.load(Ordering::SeqCst);
+        bridge
+            .login_cancel_generation
+            .store(generation, Ordering::SeqCst);
+        Ok(String::new())
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_login(
     ptr: *mut c_void,
@@ -2835,6 +2889,9 @@ pub unsafe extern "C" fn mx_rust_login(
         let outbox_timelines = Arc::clone(&bridge.timelines);
         let open_context = bridge.open_context();
         let snapshot = trust_snapshot(bridge, false);
+        let login_cancel_generation = Arc::clone(&bridge.login_cancel_generation);
+        let login_generation =
+            bridge.login_generation.fetch_add(1, Ordering::SeqCst) + 1;
         spawn_session_thread(bridge.op_thread_name(), move || {
             let runtime_events = Arc::clone(&events);
             run_async_on(shared_runtime, runtime_events, "login",
@@ -2852,16 +2909,42 @@ pub unsafe extern "C" fn mx_rust_login(
                             Arc::clone(&active_start),
                             Arc::clone(&sync_notify),
                         );
-                        let mut builder = client
-                            .matrix_auth()
-                            .login_username(&user, &password)
-                            .initial_device_display_name("Lightning");
-                        if !device_id.is_empty() {
-                            builder = builder.device_id(&device_id);
-                        }
-                        let login = builder.send().await;
-                        match login {
-                            Ok(response) => {
+                        let mut attempt = 0u32;
+                        loop {
+                            attempt += 1;
+                            let mut builder = client
+                                .matrix_auth()
+                                .login_username(&user, &password)
+                                .initial_device_display_name("Lightning")
+                                .request_config(
+                                    matrix_sdk::config::RequestConfig::new().disable_retry(),
+                                );
+                            if !device_id.is_empty() {
+                                builder = builder.device_id(&device_id);
+                            }
+                            let outcome = tokio::select! {
+                                biased;
+                                _ = login_wait_cancelled(
+                                    login_generation,
+                                    &login_cancel_generation,
+                                ) => None,
+                                reply = builder.send() => Some(reply),
+                            };
+                            match outcome {
+                            None => {
+                                drop(client);
+                                enqueue(
+                                    &events,
+                                    json!({
+                                        "type": "login_failed",
+                                        "stage": "password",
+                                        "reason": "cancelled",
+                                        "message": "Matrix Rust SDK login failed: cancelled",
+                                    }),
+                                );
+                                break;
+                            }
+                            Some(Ok(response)) => {
                                 let session = MatrixSession::from(&response);
                                 crate::resume_unsent_requests(&client).await;
                                 if let Some(path) = configured_session_file(&session_file) {
@@ -2912,8 +2995,45 @@ pub unsafe extern "C" fn mx_rust_login(
                                         "trust_snapshot": snapshot,
                                     }),
                                 );
+                                break;
                             }
-                            Err(err) => {
+                            Some(Err(err)) => {
+                                if attempt < LOGIN_MAX_ATTEMPTS {
+                                    if let Some(hint) =
+                                        oauth::sdk_rate_limit_retry_after_ms(&err)
+                                    {
+                                        let wait_ms = hint
+                                            .unwrap_or_else(|| 1000u64 << (attempt - 1));
+                                        enqueue(
+                                            &events,
+                                            json!({
+                                                "type": "login_rate_limited",
+                                                "stage": "password",
+                                                "retry_after_ms": wait_ms,
+                                            }),
+                                        );
+                                        let cancelled = sleep_login_wait(
+                                            Duration::from_millis(wait_ms),
+                                            login_generation,
+                                            &login_cancel_generation,
+                                        )
+                                        .await;
+                                        if cancelled {
+                                            drop(client);
+                                            enqueue(
+                                                &events,
+                                                json!({
+                                                    "type": "login_failed",
+                                                    "stage": "password",
+                                                    "reason": "cancelled",
+                                                    "message": "Matrix Rust SDK login failed: cancelled",
+                                                }),
+                                            );
+                                            break;
+                                        }
+                                        continue;
+                                    }
+                                }
                                 // Release SDK/store ownership before C++ reacts to login_failed with a
                                 // local reset.
                                 drop(client);
@@ -2936,6 +3056,8 @@ pub unsafe extern "C" fn mx_rust_login(
                                         "message": format_matrix_error("Matrix Rust SDK login failed", err),
                                     }),
                                 );
+                                break;
+                            }
                             }
                         }
                     }
@@ -6035,6 +6157,14 @@ enum VerificationClaim {
     Occupied,
 }
 
+enum IncomingAdmission<R> {
+    Claimed,
+    AlreadyClaimed,
+    Superseded(R),
+    Busy,
+    Finished,
+}
+
 impl VerificationStartGate {
     fn begin(
         &self,
@@ -6075,14 +6205,49 @@ impl VerificationStartGate {
         self.attempt.fetch_add(1, Ordering::SeqCst);
     }
 
-    fn claim_incoming<T>(&self, slot: &Mutex<Option<T>>, value: T) -> bool {
-        let _guard = self.gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let Ok(mut guard) = slot.lock() else { return false };
-        if guard.is_some() {
-            return false;
+    fn admit_incoming<R>(
+        &self,
+        slot: &Mutex<Option<R>>,
+        value: R,
+        method_live: bool,
+    ) -> IncomingAdmission<R>
+    where
+        R: PendingRequestView + FlowLiveness,
+    {
+        if value.is_finished() {
+            return IncomingAdmission::Finished;
         }
-        *guard = Some(value);
-        true
+        if method_live {
+            return IncomingAdmission::Busy;
+        }
+        let _guard = self.gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Ok(mut guard) = slot.lock() else {
+            return IncomingAdmission::Busy;
+        };
+        match guard.as_ref() {
+            Some(old)
+                if !old.is_finished()
+                    && old.flow_key() == value.flow_key()
+                    && old.peer_key() == value.peer_key() =>
+            {
+                IncomingAdmission::AlreadyClaimed
+            }
+            Some(old)
+                if !old.is_finished()
+                    && !old.we_started()
+                    && old.peer_key() == value.peer_key()
+                    && old.pending() == PendingRequest::Waiting =>
+            {
+                let old = guard.take().expect("occupant checked");
+                *guard = Some(value);
+                IncomingAdmission::Superseded(old)
+            }
+            Some(old) if !old.is_finished() => IncomingAdmission::Busy,
+            _ => {
+                *guard = Some(value);
+                IncomingAdmission::Claimed
+            }
+        }
     }
 
     fn publish(
@@ -6167,6 +6332,27 @@ fn verification_cancelled_event(
         "attempt": owner_attempt,
         "we_started": we_started,
     })
+}
+
+// A gate-current local cancel came from the SDK, not the user: the cancel FFI invalidates the gate and emits its own terminal.
+fn peer_wait_terminal_event(
+    flow_id: &str,
+    lifecycle: u64,
+    category: VerificationFailureCategory,
+    owner_attempt: u64,
+    we_started: bool,
+) -> serde_json::Value {
+    if category == VerificationFailureCategory::CancelledLocal {
+        verification_failure_event(
+            flow_id,
+            lifecycle,
+            VerificationFailureCategory::Unknown,
+            owner_attempt,
+            we_started,
+        )
+    } else {
+        verification_cancelled_event(flow_id, lifecycle, category, owner_attempt, we_started)
+    }
 }
 
 #[no_mangle]
@@ -7300,7 +7486,7 @@ fn start_own_verification_inner(
             if !timelines.lifecycle_current(lifecycle) {
                 return;
             }
-            let request = match identity
+            let mut request = match identity
                 .request_verification_with_methods(advertised_verification_methods())
                 .await
             {
@@ -7310,6 +7496,20 @@ fn start_own_verification_inner(
                     return;
                 }
             };
+            // Send the doomed request's cancel before recreating it so the peer sees request, cancel, retry in order.
+            if request.is_cancelled() {
+                let _ = request.cancel().await;
+                request = match identity
+                    .request_verification_with_methods(advertised_verification_methods())
+                    .await
+                {
+                    Ok(r) => r,
+                    Err(err) => {
+                        fail(classify_verification_request_error(&err));
+                        return;
+                    }
+                };
+            }
             if !timelines.lifecycle_current(lifecycle) {
                 let _ = request.cancel().await;
                 return;
@@ -7402,14 +7602,12 @@ fn start_own_verification_inner(
                 } else {
                     VerificationFailureCategory::Timeout
                 };
-                if category != VerificationFailureCategory::CancelledLocal {
-                    starts.publish(
-                        attempt, &timelines, lifecycle, &events,
-                        verification_cancelled_event(
-                            &flow_id, lifecycle, category, owner_attempt, true,
-                        ),
-                    );
-                }
+                starts.publish(
+                    attempt, &timelines, lifecycle, &events,
+                    peer_wait_terminal_event(
+                        &flow_id, lifecycle, category, owner_attempt, true,
+                    ),
+                );
                 return;
             }
 
@@ -16149,6 +16347,14 @@ pub unsafe extern "C" fn mx_rust_set_keep_media(enabled: c_int) -> *mut c_char {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn mx_rust_set_event_cache_retention_days(days: c_int) -> *mut c_char {
+    ffi_string(|| {
+        eventcachecap::set_retention_days(days);
+        Ok(String::new())
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn mx_rust_media_cache_clear(
     ptr: *mut c_void,
     op_id: u64,
@@ -16903,6 +17109,7 @@ fn hide_spoiler_caption(event: &mut serde_json::Value, raw_json: &str) {
     event["body"] = "".into();
     event["formatted_body"] = "".into();
     event["new_body"] = "".into();
+    event["media_spoiler"] = true.into();
 }
 
 fn trace_remote_edit(stage: &str, event_id: &str, target: &str, encrypted: bool) {
@@ -17331,11 +17538,19 @@ fn install_event_handlers(
                     return;
                 }
 
-                if flow_slots_are_live(&slot, &sas_slot, &qr_slot)
-                    || !starts.claim_incoming(&slot, request.clone())
-                {
-                    let _ = request.cancel().await;
-                    return;
+                let method_live =
+                    keyed_slot_is_live(&sas_slot) || keyed_slot_is_live(&qr_slot);
+                match starts.admit_incoming(&slot, request.clone(), method_live) {
+                    IncomingAdmission::Finished => return,
+                    IncomingAdmission::AlreadyClaimed => return,
+                    IncomingAdmission::Busy => {
+                        let _ = request.cancel().await;
+                        return;
+                    }
+                    IncomingAdmission::Superseded(old) => {
+                        let _ = old.cancel().await;
+                    }
+                    IncomingAdmission::Claimed => {}
                 }
 
                 enqueue(
@@ -17877,7 +18092,7 @@ async fn run_authoritative_sync(
         if let Some(cancel) = run_modern_sync(
             client.clone(), Arc::clone(&events), Arc::clone(&sync_mode),
             room_list_slot, entries_slot, active_subscription,
-            Arc::clone(&sync_notify), cancel
+            Arc::clone(&timelines), Arc::clone(&sync_notify), cancel
         ).await {
             set_sync_mode(
                 &sync_mode, &events, SyncMode::ClassicSyncFallback, Some("unsupported")
@@ -17891,7 +18106,11 @@ async fn run_authoritative_sync(
                     "supported": false,
                 }));
             }
-            run_classic_sync(client, events, verification_live, sync_notify, cancel).await;
+            run_classic_sync(
+                client, events, verification_live, sync_notify,
+                Arc::clone(&timelines), cancel,
+            )
+            .await;
         }
     } else {
         set_sync_mode(
@@ -17907,7 +18126,11 @@ async fn run_authoritative_sync(
             push_verdict::now_ms(),
         )
         .await;
-        run_classic_sync(client, events, verification_live, sync_notify, cancel).await;
+        run_classic_sync(
+            client, events, verification_live, sync_notify,
+            Arc::clone(&timelines), cancel,
+        )
+        .await;
     }
 }
 
@@ -18004,6 +18227,7 @@ async fn run_modern_sync(
     room_list_slot: Arc<Mutex<Option<Arc<RoomListService>>>>,
     entries_slot: Arc<Mutex<Option<Arc<RoomListDynamicEntriesController>>>>,
     active_subscription: Arc<Mutex<warm_rooms::SubscriptionSet>>,
+    timelines: Arc<timeline::TimelineRegistry>,
     sync_notify: Arc<syncnotify::SyncNotify>,
     mut cancel: tokio::sync::oneshot::Receiver<()>,
 ) -> Option<tokio::sync::oneshot::Receiver<()>> {
@@ -18335,6 +18559,17 @@ async fn run_modern_sync(
                             first_response.store(false, Ordering::SeqCst);
                             optprobe::settle(&client).await;
                             enqueue(&events, json!({ "type": "initial_sync_done" }));
+                            let report =
+                                eventcachecap::trim_after_first_sync(&client, &timelines).await;
+                            if report.cleared > 0 {
+                                enqueue(&events, json!({
+                                    "type": "rust_trace",
+                                    "line": format!(
+                                        "event cache trimmed: {} room(s) cleared",
+                                        report.cleared
+                                    ),
+                                }));
+                            }
                         }
                     }
                 }
@@ -18699,10 +18934,17 @@ async fn run_classic_sync(
     events: Arc<Mutex<VecDeque<String>>>,
     verification_live: VerificationLive,
     sync_notify: Arc<syncnotify::SyncNotify>,
+    timelines: Arc<timeline::TimelineRegistry>,
     cancel: tokio::sync::oneshot::Receiver<()>,
 ) {
-    run_classic_sync_with(
-        client, events, verification_live, sync_notify, cancel, CLASSIC_SYNC_SILENCE,
+    run_classic_sync_with_timelines(
+        client,
+        events,
+        verification_live,
+        sync_notify,
+        cancel,
+        CLASSIC_SYNC_SILENCE,
+        timelines,
     )
     .await;
 }
@@ -18712,8 +18954,24 @@ async fn run_classic_sync_with(
     events: Arc<Mutex<VecDeque<String>>>,
     verification_live: VerificationLive,
     sync_notify: Arc<syncnotify::SyncNotify>,
+    cancel: tokio::sync::oneshot::Receiver<()>,
+    silence: ClassicSilenceBudget,
+) {
+    let timelines = Arc::new(crate::timeline::TimelineRegistry::new(Arc::clone(&events)));
+    run_classic_sync_with_timelines(
+        client, events, verification_live, sync_notify, cancel, silence, timelines,
+    )
+    .await;
+}
+
+async fn run_classic_sync_with_timelines(
+    client: Client,
+    events: Arc<Mutex<VecDeque<String>>>,
+    verification_live: VerificationLive,
+    sync_notify: Arc<syncnotify::SyncNotify>,
     mut cancel: tokio::sync::oneshot::Receiver<()>,
     silence: ClassicSilenceBudget,
+    timelines: Arc<timeline::TimelineRegistry>,
 ) {
     enqueue(&events, json!({ "type": "room_list_sync_state", "state": "starting" }));
     sync_notify.catchup.begin(syncnotify::mono_ms());
@@ -18754,6 +19012,7 @@ async fn run_classic_sync_with(
         let callback_progress = progress.clone();
         let callback_notify = Arc::clone(&sync_notify);
         let callback_background = background.clone();
+        let callback_timelines = Arc::clone(&timelines);
         progress.touch();
         let wedged = {
         let callback = move |result: Result<matrix_sdk::sync::SyncResponse, matrix_sdk::Error>| {
@@ -18767,6 +19026,7 @@ async fn run_classic_sync_with(
             let progress = callback_progress.clone();
             let notify = Arc::clone(&callback_notify);
             let background = callback_background.clone();
+            let timelines = Arc::clone(&callback_timelines);
             async move {
                 progress.touch();
                 let answered_ms = syncnotify::mono_ms();
@@ -18923,6 +19183,17 @@ async fn run_classic_sync_with(
                 if first_response.swap(false, Ordering::SeqCst) {
                     optprobe::settle(&client).await;
                     enqueue(&events, json!({ "type": "initial_sync_done" }));
+                    let report =
+                        eventcachecap::trim_after_first_sync(&client, &timelines).await;
+                    if report.cleared > 0 {
+                        enqueue(&events, json!({
+                            "type": "rust_trace",
+                            "line": format!(
+                                "event cache trimmed: {} room(s) cleared",
+                                report.cleared
+                            ),
+                        }));
+                    }
                 }
                 progress.touch();
                 Ok::<LoopCtrl, matrix_sdk::Error>(LoopCtrl::Continue)
@@ -19664,6 +19935,51 @@ pub(crate) const CONVERSATION_EVENT_TYPES: &[&str] = &[
     "org.matrix.msc3381.poll.start",
 ];
 
+/// Decrypted call signaling previews as started/ended; never raises activity.
+pub(crate) const CALL_PREVIEW_EVENT_TYPES: &[&str] = &[
+    "m.call.invite",
+    "m.call.hangup",
+    "m.call.reject",
+    "m.rtc.notification",
+    "org.matrix.msc4075.rtc.notification",
+    "m.rtc.decline",
+    "org.matrix.msc4310.rtc.decline",
+];
+
+const CALL_ENDED_EVENT_TYPES: &[&str] = &[
+    "m.call.hangup",
+    "m.call.reject",
+    "m.rtc.decline",
+    "org.matrix.msc4310.rtc.decline",
+];
+
+pub(crate) fn call_preview_line(
+    raw: &matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::AnySyncTimelineEvent>,
+) -> Option<String> {
+    if raw.get_field::<serde_json::Value>("state_key").ok().flatten().is_some() {
+        return None;
+    }
+    let kind = raw.get_field::<String>("type").ok().flatten()?;
+    if !CALL_PREVIEW_EVENT_TYPES.contains(&kind.as_str()) {
+        return None;
+    }
+    let state = if CALL_ENDED_EVENT_TYPES.contains(&kind.as_str()) { "ended" } else { "started" };
+    Some(kind_preview("call", state))
+}
+
+pub(crate) fn call_preview_stamp_ms(
+    event: &matrix_sdk::deserialized_responses::TimelineEvent,
+) -> Option<u64> {
+    let raw = event.raw();
+    call_preview_line(raw)?;
+    let ts = u64::from(raw.get_field::<UInt>("origin_server_ts").ok().flatten()?);
+    if ts == 0 {
+        return None;
+    }
+    let own = event.timestamp_raw().map(|t| u64::from(t.get())).filter(|t| *t != 0);
+    Some(own.map_or(ts, |t| t.min(ts)))
+}
+
 pub(crate) fn conversation_timestamp_ms(
     raw: &matrix_sdk::ruma::serde::Raw<
         matrix_sdk::ruma::events::AnySyncTimelineEvent,
@@ -20303,6 +20619,7 @@ pub(crate) fn preview_english(line: &str) -> String {
         "audio" => "Audio".to_owned(),
         "voice" => "Voice message".to_owned(),
         "sticker" => "Sticker".to_owned(),
+        "call" => if arg == "ended" { "Call ended".to_owned() } else { "Call started".to_owned() },
         "poll" | "poll_question" => format!("Poll: {arg}"),
         "images" => format!("{arg} images"),
         "attachments" => format!("{arg} attachments"),
@@ -20336,6 +20653,9 @@ pub(crate) fn raw_event_preview_line(
             .join(" ")
     }
 
+    if let Some(line) = call_preview_line(raw) {
+        return line;
+    }
     let Ok(deserialized) = raw.deserialize() else {
         return String::new();
     };
@@ -23644,6 +23964,7 @@ mod tests {
         );
         assert_eq!(image["body"], "");
         assert_eq!(image["new_body"], "");
+        assert_eq!(image["media_spoiler"], true);
     }
 
     #[test]
@@ -24267,20 +24588,59 @@ mod tests {
     mod flow_slots {
         use std::sync::{Arc, Mutex};
 
-        use crate::{FlowIdentity, FlowLiveness, FlowSlotGuard};
+        use crate::{
+            FlowIdentity, FlowLiveness, FlowSlotGuard, IncomingAdmission, PendingRequest,
+            PendingRequestView,
+        };
 
         #[derive(Debug)]
         struct FakeFlow {
             flow_id: String,
+            peer: String,
             finished: bool,
+            started: bool,
+            answered: bool,
         }
 
         impl FakeFlow {
             fn live(flow_id: &str) -> Self {
-                Self { flow_id: flow_id.to_owned(), finished: false }
+                Self::live_from(flow_id, "@peer:example.org")
+            }
+            fn live_from(flow_id: &str, peer: &str) -> Self {
+                Self {
+                    flow_id: flow_id.to_owned(),
+                    peer: peer.to_owned(),
+                    finished: false,
+                    started: false,
+                    answered: false,
+                }
+            }
+            fn live_outgoing(flow_id: &str) -> Self {
+                Self {
+                    flow_id: flow_id.to_owned(),
+                    peer: "@peer:example.org".to_owned(),
+                    finished: false,
+                    started: true,
+                    answered: false,
+                }
+            }
+            fn answered(flow_id: &str) -> Self {
+                Self {
+                    flow_id: flow_id.to_owned(),
+                    peer: "@peer:example.org".to_owned(),
+                    finished: false,
+                    started: false,
+                    answered: true,
+                }
             }
             fn finished(flow_id: &str) -> Self {
-                Self { flow_id: flow_id.to_owned(), finished: true }
+                Self {
+                    flow_id: flow_id.to_owned(),
+                    peer: "@peer:example.org".to_owned(),
+                    finished: true,
+                    started: false,
+                    answered: false,
+                }
             }
         }
 
@@ -24293,6 +24653,26 @@ mod tests {
         impl FlowIdentity for FakeFlow {
             fn flow_key(&self) -> &str {
                 &self.flow_id
+            }
+        }
+
+        impl PendingRequestView for FakeFlow {
+            fn peer_key(&self) -> &str {
+                &self.peer
+            }
+
+            fn pending(&self) -> PendingRequest {
+                if self.finished {
+                    PendingRequest::Cancelled(crate::VerificationFailureCategory::Unknown)
+                } else if self.answered {
+                    PendingRequest::Answered
+                } else {
+                    PendingRequest::Waiting
+                }
+            }
+
+            fn we_started(&self) -> bool {
+                self.started
             }
         }
 
@@ -24346,7 +24726,7 @@ mod tests {
         }
 
         #[test]
-        fn incoming_admission_cannot_overwrite_a_concurrent_outgoing_request() {
+        fn verification_incoming_admission_cannot_overwrite_a_concurrent_outgoing_request() {
             let (request, sas, qr) = slots();
             let gate = crate::VerificationStartGate::default();
             let events: crate::EventQueueRef = Arc::new(Mutex::new(Default::default()));
@@ -24355,28 +24735,111 @@ mod tests {
             assert_eq!(
                 gate.claim(
                     attempt, &request, |slot| slot.is_none(),
-                    FakeFlow::live("outgoing"),
+                    FakeFlow::live_outgoing("outgoing"),
                 ),
                 crate::VerificationClaim::Claimed,
             );
             assert!(crate::flow_slots_are_live(&request, &sas, &qr));
-            assert!(!gate.claim_incoming(&request, FakeFlow::live("incoming")));
+            assert!(matches!(
+                gate.admit_incoming(&request, FakeFlow::live("incoming"), false),
+                IncomingAdmission::Busy
+            ));
             assert_eq!(request_flow(&request).as_deref(), Some("outgoing"));
         }
 
         #[test]
-        fn incoming_admission_reserves_the_slot_before_delivery() {
+        fn verification_incoming_admission_reserves_the_slot_before_delivery() {
             let (request, sas, qr) = slots();
             let gate = crate::VerificationStartGate::default();
             let events: crate::EventQueueRef = Arc::new(Mutex::new(Default::default()));
             *request.lock().unwrap() = Some(FakeFlow::finished("old"));
             assert!(!crate::flow_slots_are_live(&request, &sas, &qr));
-            assert!(gate.claim_incoming(&request, FakeFlow::live("incoming")));
+            assert!(matches!(
+                gate.admit_incoming(&request, FakeFlow::live("incoming"), false),
+                IncomingAdmission::Claimed
+            ));
             assert!(gate
                 .begin(&events, || crate::flow_slots_are_live(&request, &sas, &qr))
                 .is_none());
-            assert!(!gate.claim_incoming(&request, FakeFlow::live("second-incoming")));
             assert_eq!(request_flow(&request).as_deref(), Some("incoming"));
+        }
+
+        #[test]
+        fn verification_newer_incoming_supersedes_an_unanswered_one() {
+            let (request, _, _) = slots();
+            let gate = crate::VerificationStartGate::default();
+            *request.lock().unwrap() = Some(FakeFlow::live("first-incoming"));
+            let superseded =
+                gate.admit_incoming(&request, FakeFlow::live("second-incoming"), false);
+            match superseded {
+                IncomingAdmission::Superseded(old) => {
+                    assert_eq!(old.flow_id, "first-incoming");
+                }
+                _ => panic!("expected superseded"),
+            }
+            assert_eq!(request_flow(&request).as_deref(), Some("second-incoming"));
+        }
+
+        #[test]
+        fn verification_redelivered_incoming_is_already_claimed() {
+            let (request, _, _) = slots();
+            let gate = crate::VerificationStartGate::default();
+            *request.lock().unwrap() = Some(FakeFlow::live("incoming"));
+            assert!(matches!(
+                gate.admit_incoming(&request, FakeFlow::live("incoming"), false),
+                IncomingAdmission::AlreadyClaimed
+            ));
+            assert_eq!(request_flow(&request).as_deref(), Some("incoming"));
+        }
+
+        #[test]
+        fn verification_live_method_flow_blocks_incoming_admission() {
+            let (request, _, _) = slots();
+            let gate = crate::VerificationStartGate::default();
+            assert!(matches!(
+                gate.admit_incoming(&request, FakeFlow::live("incoming"), true),
+                IncomingAdmission::Busy
+            ));
+            assert_eq!(request_flow(&request), None);
+        }
+
+        #[test]
+        fn verification_answered_incoming_is_not_superseded() {
+            let (request, _, _) = slots();
+            let gate = crate::VerificationStartGate::default();
+            *request.lock().unwrap() = Some(FakeFlow::answered("answered-incoming"));
+            assert!(matches!(
+                gate.admit_incoming(&request, FakeFlow::live("second-incoming"), false),
+                IncomingAdmission::Busy
+            ));
+            assert_eq!(request_flow(&request).as_deref(), Some("answered-incoming"));
+        }
+
+        #[test]
+        fn verification_incoming_from_another_peer_does_not_supersede_a_waiting_one() {
+            let (request, _, _) = slots();
+            let gate = crate::VerificationStartGate::default();
+            *request.lock().unwrap() = Some(FakeFlow::live("first-incoming"));
+            assert!(matches!(
+                gate.admit_incoming(
+                    &request,
+                    FakeFlow::live_from("second-incoming", "@other:example.org"),
+                    false
+                ),
+                IncomingAdmission::Busy
+            ));
+            assert_eq!(request_flow(&request).as_deref(), Some("first-incoming"));
+        }
+
+        #[test]
+        fn verification_finished_incoming_is_not_claimed() {
+            let (request, _, _) = slots();
+            let gate = crate::VerificationStartGate::default();
+            assert!(matches!(
+                gate.admit_incoming(&request, FakeFlow::finished("dead-incoming"), false),
+                IncomingAdmission::Finished
+            ));
+            assert_eq!(request_flow(&request), None);
         }
 
         #[test]
@@ -24935,6 +25398,33 @@ mod latest_event_preview_tests {
                 "m.room.message",
             );
             assert_eq!(latest_event_preview_text(&value), "a caption", "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_captioned_media_previews_its_caption_not_its_filename() {
+        for (msgtype, filename) in [
+            ("m.image", "photo.png"),
+            ("m.video", "clip.mp4"),
+            ("m.audio", "song.ogg"),
+            ("m.file", "report.pdf"),
+        ] {
+            let captioned = remote(
+                json!({
+                    "msgtype": msgtype, "body": "a caption", "filename": filename,
+                    "url": "mxc://example.org/i",
+                }),
+                "m.room.message",
+            );
+            assert_eq!(latest_event_preview_text(&captioned), "a caption", "{msgtype}");
+            let uncaptioned = remote(
+                json!({
+                    "msgtype": msgtype, "body": filename,
+                    "url": "mxc://example.org/i",
+                }),
+                "m.room.message",
+            );
+            assert_eq!(latest_event_preview_text(&uncaptioned), filename, "{msgtype}");
         }
     }
 
@@ -32640,7 +33130,7 @@ mod conversation_recency_tests {
     use matrix_sdk::ruma::OwnedEventId;
     use serde_json::json;
 
-    use super::conversation_timestamp_ms;
+    use super::{conversation_timestamp_ms, preview_english, raw_event_preview_line};
 
     fn raw(value: serde_json::Value) -> Raw<AnySyncTimelineEvent> {
         Raw::from_json_string(value.to_string()).expect("valid raw event")
@@ -32781,6 +33271,30 @@ mod conversation_recency_tests {
             }));
             assert_eq!(conversation_timestamp_ms(&event), None, "{kind}");
         }
+    }
+
+    #[test]
+    fn a_decrypted_call_event_previews_as_a_call() {
+        let call = |kind: &str, content: serde_json::Value| {
+            let event = raw(json!({
+                "type": kind,
+                "event_id": "$call",
+                "sender": "@a:example.org",
+                "origin_server_ts": 1_700_000_000_007u64,
+                "content": content,
+            }));
+            preview_english(&raw_event_preview_line(&event))
+        };
+        assert_eq!(call("m.call.invite", json!({})), "Call started");
+        assert_eq!(call("m.rtc.notification", json!({ "notification_type": "ring" })), "Call started");
+        assert_eq!(
+            call("org.matrix.msc4075.rtc.notification", json!({ "notification_type": "ring" })),
+            "Call started"
+        );
+        assert_eq!(call("m.call.hangup", json!({})), "Call ended");
+        assert_eq!(call("m.call.reject", json!({})), "Call ended");
+        assert_eq!(call("m.rtc.decline", json!({})), "Call ended");
+        assert_eq!(call("org.matrix.msc4310.rtc.decline", json!({})), "Call ended");
     }
 
     #[test]
@@ -34411,6 +34925,7 @@ mod modern_sync_auth_tests {
                     Arc::new(Mutex::new(None)),
                     Arc::new(Mutex::new(None)),
                     Arc::new(Mutex::new(Default::default())),
+                    Arc::new(crate::timeline::TimelineRegistry::new(Arc::clone(&events))),
                     Default::default(),
                     cancel_rx,
                 ),
@@ -34560,6 +35075,7 @@ mod modern_sync_auth_tests {
                         Arc::new(Mutex::new(None)),
                         Arc::new(Mutex::new(None)),
                         Arc::new(Mutex::new(Default::default())),
+                        Arc::new(crate::timeline::TimelineRegistry::new(Arc::clone(&events))),
                         Default::default(),
                         cancel_rx,
                     )),
@@ -34856,7 +35372,7 @@ mod sync_probe_selection_tests {
                 let _ = cancel_tx.send(());
             };
             let verification_live: VerificationLive = Arc::new(|| false);
-            let timelines = Arc::new(timeline::TimelineRegistry::new(Arc::clone(&events)));
+            let timelines = Arc::new(crate::timeline::TimelineRegistry::new(Arc::clone(&events)));
             tokio::join!(
                 run_authoritative_sync(
                     client,
@@ -34992,7 +35508,7 @@ mod sync_probe_selection_tests {
                 let _ = cancel_tx.send(());
             };
             let verification_live: VerificationLive = Arc::new(|| false);
-            let timelines = Arc::new(timeline::TimelineRegistry::new(Arc::clone(&events)));
+            let timelines = Arc::new(crate::timeline::TimelineRegistry::new(Arc::clone(&events)));
             tokio::join!(
                 run_authoritative_sync(
                     client,
@@ -35185,6 +35701,7 @@ mod warm_room_expiry_tests {
                     Arc::new(Mutex::new(None)),
                     Arc::new(Mutex::new(None)),
                     Arc::clone(&set),
+                    Arc::new(crate::timeline::TimelineRegistry::new(Arc::clone(&events))),
                     Default::default(),
                     cancel_rx,
                 ),
@@ -39569,9 +40086,9 @@ mod verification_failure_categories {
     use serde_json::{json, Value};
 
     use super::{
-        classify_verification_cancel, classify_verification_error, verification_cancelled_event,
-        verification_failure_event, VerificationClaim, VerificationFailureCategory,
-        VerificationStartGate,
+        classify_verification_cancel, classify_verification_error, peer_wait_terminal_event,
+        verification_cancelled_event, verification_failure_event, VerificationClaim,
+        VerificationFailureCategory, VerificationStartGate,
     };
     use matrix_sdk::ruma::api::error::ErrorKind;
     use matrix_sdk::ruma::events::key::verification::cancel::CancelCode;
@@ -39665,6 +40182,42 @@ mod verification_failure_categories {
                 "code={code:?} by_us={by_us}"
             );
         }
+    }
+
+    #[test]
+    fn a_peer_wait_local_cancel_is_a_failed_terminal_not_a_user_cancel() {
+        let local = peer_wait_terminal_event(
+            "flow-a",
+            3,
+            VerificationFailureCategory::CancelledLocal,
+            9,
+            true,
+        );
+        assert_eq!(local["type"], "verification_failed");
+        assert_eq!(local["category"], "unknown");
+        assert_eq!(local["flow_id"], "flow-a");
+        assert_eq!(local["attempt"], 9);
+        assert_eq!(local["we_started"], true);
+
+        let remote = peer_wait_terminal_event(
+            "flow-a",
+            3,
+            VerificationFailureCategory::CancelledRemote,
+            9,
+            true,
+        );
+        assert_eq!(remote["type"], "verification_cancelled");
+        assert_eq!(remote["category"], "cancelled_remote");
+
+        let timeout = peer_wait_terminal_event(
+            "flow-a",
+            3,
+            VerificationFailureCategory::Timeout,
+            0,
+            false,
+        );
+        assert_eq!(timeout["type"], "verification_cancelled");
+        assert_eq!(timeout["category"], "timeout");
     }
 
     #[test]
@@ -39951,6 +40504,170 @@ mod verification_failure_categories {
             .filter(|event| event["type"] == "verification_cancelled")
             .count();
         assert_eq!(cancellations, 0, "cancel reported two terminal results");
+    }
+
+    #[test]
+    fn a_start_survives_a_stale_sdk_verification_request() {
+        use matrix_sdk::ruma::{device_id, user_id};
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let (server, client) = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            server.mock_crypto_endpoints_preset().await;
+            server.mock_versions().ok().mount().await;
+            server
+                .mock_send_to_device()
+                .expect_any_access_token()
+                .ok()
+                .mount()
+                .await;
+            let client = server
+                .client_builder_for_crypto_end_to_end(
+                    user_id!("@alice:example.org"),
+                    device_id!("OWNER"),
+                )
+                .build()
+                .await;
+            client
+                .encryption()
+                .bootstrap_cross_signing(None)
+                .await
+                .expect("own identity");
+            (server, client)
+        });
+        let _server = server;
+
+        let seed_flow = runtime.block_on(async {
+            let own = client.user_id().expect("user").to_owned();
+            let identity = client
+                .encryption()
+                .get_user_identity(&own)
+                .await
+                .expect("own identity lookup")
+                .expect("own identity present");
+            let seeded = identity
+                .request_verification_with_methods(super::advertised_verification_methods())
+                .await
+                .expect("seeded request");
+            assert!(!seeded.is_cancelled(), "seeded request started cancelled");
+            seeded.flow_id().to_owned()
+        });
+
+        let bridge = super::RustClient::new(std::path::PathBuf::new()).expect("bridge");
+        *bridge.client.lock().expect("client slot") = Some(client);
+        let ptr = ptr_of(&bridge);
+        let reply = unsafe { take(super::mx_rust_start_own_verification(ptr)) };
+        assert!(reply.is_empty(), "start dispatch: {reply}");
+
+        let started = wait_for_event(
+            &bridge,
+            |event| event["type"] == "verification_request_started",
+            Duration::from_secs(20),
+        );
+        let flow_id = started["flow_id"].as_str().expect("flow id").to_owned();
+        assert_ne!(flow_id, seed_flow, "the stale seed flow was reused");
+        {
+            let slot = bridge.active_request.lock().expect("request slot");
+            let request = slot.as_ref().expect("claimed request");
+            assert_eq!(request.flow_id(), flow_id.as_str());
+            assert!(
+                !request.is_cancelled(),
+                "the claimed request was cancelled by the SDK at creation"
+            );
+        }
+
+        // The peer must see the doomed flow's cancel before the retry request.
+        let sends: Vec<(String, String)> = {
+            fn transaction_id(value: &Value) -> Option<String> {
+                match value {
+                    Value::Object(map) => {
+                        if let Some(txn) = map.get("transaction_id").and_then(Value::as_str) {
+                            return Some(txn.to_owned());
+                        }
+                        map.values().find_map(transaction_id)
+                    }
+                    Value::Array(items) => items.iter().find_map(transaction_id),
+                    _ => None,
+                }
+            }
+            let requests = runtime
+                .block_on(_server.server().received_requests())
+                .expect("recorded requests");
+            let mut sends = Vec::new();
+            for request in &requests {
+                let path = request.url.path();
+                let Some(kind) = path
+                    .split("/sendToDevice/")
+                    .nth(1)
+                    .and_then(|rest| rest.split('/').next())
+                else {
+                    continue;
+                };
+                if kind != "m.key.verification.request" && kind != "m.key.verification.cancel" {
+                    continue;
+                }
+                let Ok(body) = serde_json::from_slice::<Value>(&request.body) else {
+                    continue;
+                };
+                let Some(txn) = transaction_id(&body) else { continue };
+                sends.push((kind.rsplit('.').next().expect("kind").to_owned(), txn));
+            }
+            sends
+        };
+        assert_eq!(sends.len(), 4, "verification sends so far: {sends:?}");
+        assert_eq!(sends[0], ("request".to_owned(), seed_flow.clone()));
+        assert_eq!(sends[1].0, "request");
+        assert_ne!(sends[1].1, seed_flow);
+        assert_ne!(sends[1].1, flow_id);
+        assert_eq!(sends[2], ("cancel".to_owned(), sends[1].1.clone()));
+        assert_eq!(sends[3], ("request".to_owned(), flow_id.clone()));
+
+        // An SDK-internal cancel (no cancel FFI, so the gate stays current) must still terminate the poll loop visibly.
+        let direct = {
+            let slot = bridge.active_request.lock().expect("request slot");
+            slot.as_ref().expect("claimed request").clone()
+        };
+        runtime
+            .block_on(async { direct.cancel().await })
+            .expect("direct SDK cancel");
+        let mut drained: Vec<Value> = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let failure = loop {
+            let raw = unsafe { take(super::mx_rust_poll_event(ptr)) };
+            if raw.is_empty() {
+                assert!(Instant::now() < deadline, "no failed terminal; drained {drained:?}");
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+            let event: Value = serde_json::from_str(&raw).expect("json");
+            if event["type"] == "verification_failed"
+                && event["flow_id"].as_str() == Some(flow_id.as_str())
+            {
+                break event;
+            }
+            drained.push(event);
+        };
+        let mut all = drained;
+        all.push(failure);
+        all.extend(queued_events(&bridge));
+        let terminals: Vec<&Value> = all
+            .iter()
+            .filter(|event| {
+                event["flow_id"].as_str() == Some(flow_id.as_str())
+                    && matches!(
+                        event["type"].as_str(),
+                        Some("verification_failed" | "verification_cancelled")
+                    )
+            })
+            .collect();
+        assert_eq!(terminals.len(), 1, "terminals for the flow: {terminals:?}");
+        assert_eq!(terminals[0]["type"], "verification_failed");
+        assert_eq!(terminals[0]["category"], "unknown");
+        assert_eq!(terminals[0]["we_started"], true);
     }
 }
 

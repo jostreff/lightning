@@ -431,6 +431,8 @@ private slots:
         const QImage img = grabAndSave(QStringLiteral("design-settings"));
         QVERIFY(!img.isNull());
 
+        m_controller->showSettingsSection(QStringLiteral("appearance"));
+        QCoreApplication::processEvents();
         m_controller->settings()->setTextScale(140);
         QCoreApplication::processEvents();
         const QImage scaled = grabAndSave(

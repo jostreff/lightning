@@ -92,6 +92,10 @@ void RtcController::clearForNewSession()
 {
     m_sessions.clear();
     m_unresolvedIdentitiesLogged.clear();
+    m_resolvedIdentities.clear();
+    m_unresolvedEpisodes.clear();
+    m_membershipGenerations.clear();
+    m_serverSnapshotCounts.clear();
     // Outstanding reads belonged to the previous account. An account switch
     // reuses the client and emits loggedOut, which lands here.
     m_pendingReads.clear();
@@ -568,6 +572,10 @@ void RtcController::onSessionReceived(quint64 opId,
     const RtcSessionData previous = m_sessions.value(session.roomId);
     m_sessions.insert(session.roomId, session);
     m_sessionReadAtMs.insert(session.roomId, read.dispatchedAtMs);
+    if (session.source == QLatin1String("server")
+        || session.source == QLatin1String("server-none")) {
+        ++m_serverSnapshotCounts[session.roomId];
+    }
     const auto logRead = [&session](QDebug log) {
         log << "session read room participants=" << session.participants.size()
             << "source=" << session.source
@@ -612,6 +620,7 @@ void RtcController::onSessionReceived(quint64 opId,
                        });
     if (changed) {
         m_serverReadStreak.remove(session.roomId);
+        ++m_membershipGenerations[session.roomId];
         Q_EMIT sessionChanged(session.roomId);
     }
     scheduleExpiryReread();
@@ -926,7 +935,8 @@ QVariantMap RtcController::participantForIdentity(
         return out;
     const auto it = m_sessions.constFind(roomId);
     if (it == m_sessions.cend() || it->slotClosed) {
-        noteUnresolvedIdentity(identity, QStringLiteral("no live session"));
+        noteUnresolvedIdentity(roomId, identity,
+                               QStringLiteral("no live session"));
         return out;
     }
     int plainTried = 0;
@@ -964,7 +974,7 @@ QVariantMap RtcController::participantForIdentity(
             && matched->deviceId == candidate.deviceId;
     };
     const auto ambiguous = [&]() {
-        noteUnresolvedIdentity(identity,
+        noteUnresolvedIdentity(roomId, identity,
                                QStringLiteral("ambiguous membership match"));
         return QVariantMap{};
     };
@@ -987,6 +997,9 @@ QVariantMap RtcController::participantForIdentity(
         }
     }
     if (matched) {
+        if (m_resolvedIdentities.size() < 256)
+            m_resolvedIdentities.insert(identity);
+        m_unresolvedEpisodes.remove(identity);
         out.insert(QStringLiteral("userId"), matched->userId);
         out.insert(QStringLiteral("deviceId"), matched->deviceId);
         out.insert(QStringLiteral("displayName"), matched->displayName);
@@ -1003,7 +1016,7 @@ QVariantMap RtcController::participantForIdentity(
                    matched->hashedRtcIdentity);
         return out;
     }
-    noteUnresolvedIdentity(identity,
+    noteUnresolvedIdentity(roomId, identity,
                            QStringLiteral("no membership matched it; tried plain=%1 sessionHash=%2 stickyHash=%3")
                                .arg(plainTried).arg(sessionHashTried).arg(stickyHashTried));
     return out;
@@ -1016,24 +1029,39 @@ QVariantMap RtcController::participantForIdentity(
 /// recorded in docs/privacy.md, needed to correlate diagnostics. No key
 /// material, tokens or room content; the support-diagnostics export is held
 /// to a stricter bar.
-void RtcController::noteUnresolvedIdentity(const QString &identity,
+void RtcController::noteUnresolvedIdentity(const QString &roomId,
+                                           const QString &identity,
                                            const QString &reason) const
 {
-    const QString subject = identity + QChar(0x1f) + reason;
-    if (m_unresolvedIdentitiesLogged.size() >= 256
-        || m_unresolvedIdentitiesLogged.contains(subject)) {
+    // Keyed on the identity alone: the reason's participant counts change at
+    // every join and leave, and must not spawn a fresh episode each time.
+    if (m_resolvedIdentities.contains(identity)
+        || m_unresolvedIdentitiesLogged.contains(identity)
+        || m_unresolvedIdentitiesLogged.size() >= 256) {
         return;
     }
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    const auto firstSeen = m_unresolvedIdentityFirstSeenMs.constFind(subject);
-    if (firstSeen == m_unresolvedIdentityFirstSeenMs.cend()) {
-        if (m_unresolvedIdentityFirstSeenMs.size() < 256)
-            m_unresolvedIdentityFirstSeenMs.insert(subject, now);
+    const quint64 generation = m_membershipGenerations.value(roomId, 0);
+    const quint64 serverSnapshots = m_serverSnapshotCounts.value(roomId, 0);
+    const auto episode = m_unresolvedEpisodes.find(identity);
+    if (episode == m_unresolvedEpisodes.end()) {
+        if (m_unresolvedEpisodes.size() < 256)
+            m_unresolvedEpisodes.insert(identity,
+                                        {now, generation, serverSnapshots});
         return;
     }
-    if (now - *firstSeen < m_unresolvedIdentityGraceMs)
+    if (now - episode->firstSeenMs < m_unresolvedIdentityGraceMs)
         return;
-    m_unresolvedIdentitiesLogged.insert(subject);
+    // Membership churn settles on a changed snapshot or a fresh server read,
+    // which the key lane requests on exactly this gap; the snapshot this
+    // episode started against alone cannot prove the identity is absent.
+    const auto session = m_sessions.constFind(roomId);
+    const bool settled = session == m_sessions.cend() || session->slotClosed
+        || generation != episode->membershipGeneration
+        || serverSnapshots != episode->serverSnapshots;
+    if (!settled)
+        return;
+    m_unresolvedIdentitiesLogged.insert(identity);
     qCWarning(lcRtc) << "call diagnosis: the SFU participant" << identity
                      << "could NOT be resolved to a Matrix user and device ("
                      << reason
@@ -1044,7 +1072,8 @@ void RtcController::noteUnresolvedIdentity(const QString &identity,
 void RtcController::forgetUnresolvedIdentityDiagnostics()
 {
     m_unresolvedIdentitiesLogged.clear();
-    m_unresolvedIdentityFirstSeenMs.clear();
+    m_resolvedIdentities.clear();
+    m_unresolvedEpisodes.clear();
 }
 
 QString RtcController::mediaKeyTargetsJson(const QString &roomId) const
