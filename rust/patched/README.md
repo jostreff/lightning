@@ -14,7 +14,16 @@ dropping its HTTP future and removing it from the store — instead of
 scheduling a dependent redaction, and reports whether it removed a queued
 request or aborted an in-flight one; the sending task emits
 `CancelledLocalEvent` once the dropped future settles, or `SentEvent` if
-the response arrived first.
+the response arrived first. Fourth: `LoginBuilder::send` takes an optional
+`request_config` override (`LoginBuilder::request_config`), so the host can
+disable the SDK's silent retry for password login and retry itself after
+reporting the server's rate-limit wait. Fifth: the OAuth HTTP client
+(`OAuthHttpClient`) gained an optional rate-limit listener
+(`OAuth::set_rate_limit_listener`): with one set, a 429 response is reported
+(`RateLimitNotice::Waiting` with the wait, `Exhausted` after the last
+attempt), waited out (`Retry-After` or `retry_after_ms`), and retried —
+three attempts in all — and `OAuth::cancel_rate_limit_retry` stops the wait
+and returns the 429 instead. Without a listener nothing changes.
 
 The 0.18 package also carried upstream commit 83e14bf13 ("The EventCache
 receives RoomUpdates from the sync flow"); 0.19 and later include it, so it is
@@ -38,7 +47,8 @@ trust check, and `src/machine/mod.rs` line 1734 scopes the receipt and lines
 
 Remove the local changes and the `[patch.crates-io]` entries in
 `rust/Cargo.toml` when a matrix-sdk release includes the pagination change,
-the event-send abort and the call-key receipt hook.
+the event-send abort, the login `request_config` override, the OAuth
+rate-limit listener/retry, and the call-key receipt hook.
 
 `matrix-sdk-sqlite-0.20.0-lightning/` is the crates.io `matrix-sdk-sqlite`
 0.20.0 package with local changes, ported from the 0.18 patch (see its

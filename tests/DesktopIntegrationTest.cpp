@@ -243,9 +243,7 @@ private Q_SLOTS:
                  "AppImage or source run would lose its app id entirely");
 
         const int sites = main.count(QStringLiteral("setDesktopFileName("));
-        QVERIFY2(sites >= 2,
-                 "the app-id call sites vanished, so this case would pass on "
-                 "a build that never sets a desktop file name at all");
+        QCOMPARE(sites, 1);
         QCOMPARE(main.count(QStringLiteral(
                      "setDesktopFileName(resolvedAppId())")), sites);
 
@@ -262,6 +260,30 @@ private Q_SLOTS:
             "kept.append(QStringLiteral(\"Icon=\") + kAppId);")));
         QVERIFY(main.contains(QStringLiteral(
             "kept.append(QStringLiteral(\"StartupWMClass=\") + kWmClass);")));
+    }
+
+    void theDesktopFileNameIsSetBeforeAnyApplicationIsConstructed()
+    {
+        const QString main =
+            readAll(QStringLiteral(SOURCE_DIR "/src/main.cpp"));
+        QVERIFY(!main.isEmpty());
+        const int mainAt = main.indexOf(
+            QStringLiteral("int main(int argc, char *argv[])"));
+        QVERIFY2(mainAt > 0, "main() not found");
+        const int setAt = main.indexOf(
+            QStringLiteral("setDesktopFileName(resolvedAppId())"), mainAt);
+        QVERIFY2(setAt > mainAt, "main() never sets the desktop file name");
+        static const QRegularExpression appCtor(QStringLiteral(
+            "(QGuiApplication|QCoreApplication|QApplication) \\w+\\(argc, argv\\)"
+            "|make_unique<QGuiApplication>\\(argc, argv\\)"));
+        const auto match = appCtor.match(main, mainAt + 1);
+        QVERIFY2(match.hasMatch(),
+                 "the scan found no application construction in main()");
+        QVERIFY2(setAt < match.capturedStart(),
+                 "the desktop file name is set after an application object "
+                 "exists: Qt's host-portal registration is then queued "
+                 "behind the platform theme's portal call, which fixes an "
+                 "empty app id for the connection and gets Register refused");
     }
 
     void anAppImageRunPublishesItsOwnLauncherEntry()

@@ -8,6 +8,7 @@
 #include "storage/AppDataPaths.h"
 #include "storage/InMemorySecretStore.h"
 
+#include <QDesktopServices>
 #include <QDir>
 #include <QHash>
 #include <QJsonArray>
@@ -34,6 +35,8 @@ public:
     bool offerSso = false;
     bool offerOAuthMetadata = false;
     bool oauthRegistrationRedirects = false;
+    bool oauthHttpLoopback = false;
+    int registrations = 0;
     bool refuseTokenLogin = false;
     int loginDelayMs = 0;
     int logouts = 0;
@@ -43,7 +46,7 @@ public:
     QString loginUserId = QStringLiteral("@sso:example.org");
     QString loginDeviceId = QStringLiteral("SSODEVICE");
 
-    quint16 listen()
+    quint16 listen(const QHostAddress &address = QHostAddress::LocalHost)
     {
         connect(&m_server, &QTcpServer::newConnection, this, [this] {
             while (QTcpSocket *socket = m_server.nextPendingConnection()) {
@@ -53,7 +56,7 @@ public:
                         &QObject::deleteLater);
             }
         });
-        return m_server.listen(QHostAddress::LocalHost, 0) ? m_server.serverPort() : 0;
+        return m_server.listen(address, 0) ? m_server.serverPort() : 0;
     }
 
 private:
@@ -91,21 +94,66 @@ private:
                               "Location: https://127.0.0.1:1/\r\n"
                               "Content-Length: 0\r\n"
                               "Connection: close\r\n\r\n");
+            } else if (path == "/register" && oauthHttpLoopback) {
+                ++registrations;
+                const QJsonObject request =
+                    QJsonDocument::fromJson(body).object();
+                const QJsonValue redirectUris =
+                    request.value(QStringLiteral("redirect_uris"));
+                const QJsonObject response{
+                    { QStringLiteral("client_id"),
+                      QStringLiteral("lightning-test-client") },
+                    { QStringLiteral("client_secret"),
+                      QStringLiteral("lightning-test-secret") },
+                    { QStringLiteral("client_id_issued_at"), 1700000000 },
+                    { QStringLiteral("registration_access_token"),
+                      QStringLiteral("lightning-test-reg-token") },
+                    { QStringLiteral("client_name"),
+                      request.value(QStringLiteral("client_name")).toString(
+                          QStringLiteral("Lightning")) },
+                    { QStringLiteral("client_uri"),
+                      QStringLiteral("https://www.lightning-matrix.org") },
+                    { QStringLiteral("redirect_uris"),
+                      redirectUris.isArray() ? redirectUris
+                                             : QJsonValue(QJsonArray{}) },
+                    { QStringLiteral("token_endpoint_auth_method"),
+                      request.value(QStringLiteral("token_endpoint_auth_method"))
+                          .toString(QStringLiteral("none")) },
+                    { QStringLiteral("grant_types"),
+                      request.contains(QStringLiteral("grant_types"))
+                          ? request.value(QStringLiteral("grant_types"))
+                          : QJsonValue(QJsonArray{
+                                QStringLiteral("authorization_code"),
+                                QStringLiteral("refresh_token") }) },
+                    { QStringLiteral("response_types"),
+                      request.contains(QStringLiteral("response_types"))
+                          ? request.value(QStringLiteral("response_types"))
+                          : QJsonValue(QJsonArray{ QStringLiteral("code") }) },
+                };
+                reply(socket, 201,
+                      QJsonDocument(response).toJson(QJsonDocument::Compact));
             } else if (path.endsWith("/auth_metadata") && offerOAuthMetadata) {
-                const QString registrationEndpoint =
-                    oauthRegistrationRedirects
-                        ? QStringLiteral("http://127.0.0.1:%1/register")
+                const QString base =
+                    oauthHttpLoopback
+                        ? QStringLiteral("http://127.0.0.1:%1")
                               .arg(m_server.serverPort())
-                        : QStringLiteral("https://127.0.0.1:1/register");
+                        : QStringLiteral("https://127.0.0.1:1");
+                const QString registrationEndpoint =
+                    oauthHttpLoopback
+                        ? base + QStringLiteral("/register")
+                        : oauthRegistrationRedirects
+                              ? QStringLiteral("http://127.0.0.1:%1/register")
+                                    .arg(m_server.serverPort())
+                              : QStringLiteral("https://127.0.0.1:1/register");
                 const QJsonObject metadata{
-                    { QStringLiteral("issuer"), QStringLiteral("https://127.0.0.1:1/") },
+                    { QStringLiteral("issuer"), base + QLatin1Char('/') },
                     { QStringLiteral("authorization_endpoint"),
-                      QStringLiteral("https://127.0.0.1:1/authorize") },
+                      base + QStringLiteral("/authorize") },
                     { QStringLiteral("token_endpoint"),
-                      QStringLiteral("https://127.0.0.1:1/token") },
+                      base + QStringLiteral("/token") },
                     { QStringLiteral("registration_endpoint"), registrationEndpoint },
                     { QStringLiteral("revocation_endpoint"),
-                      QStringLiteral("https://127.0.0.1:1/revoke") },
+                      base + QStringLiteral("/revoke") },
                     { QStringLiteral("response_types_supported"), QJsonArray{ QStringLiteral("code") } },
                     { QStringLiteral("response_modes_supported"),
                       QJsonArray{ QStringLiteral("query"), QStringLiteral("fragment") } },
@@ -204,6 +252,16 @@ public:
     }
     int writes = 0;
 };
+
+class UrlCapture : public QObject
+{
+    Q_OBJECT
+public:
+    QList<QUrl> urls;
+
+public Q_SLOTS:
+    void open(const QUrl &url) { urls.append(url); }
+};
 }
 
 class BrowserSignInEdgeTest : public QObject
@@ -218,6 +276,12 @@ private Q_SLOTS:
         qputenv("XDG_DATA_HOME", (m_home.path() + QStringLiteral("/data")).toUtf8());
         QCoreApplication::setOrganizationName(QStringLiteral("MatrixClientTests"));
         QCoreApplication::setApplicationName(QStringLiteral("browser-sign-in-edge-test"));
+    }
+
+    void cleanup()
+    {
+        QDesktopServices::unsetUrlHandler(QStringLiteral("http"));
+        QDesktopServices::unsetUrlHandler(QStringLiteral("https"));
     }
 
     void aStoppedAttemptsDeadlineNeverCountsInTheNextOne()
@@ -428,9 +492,10 @@ private Q_SLOTS:
     {
         DiscoveryHomeserver homeserver;
         homeserver.offerSso = true;
-        const quint16 port = homeserver.listen();
+        // 127.0.0.2 is outside the loopback exception (127.0.0.1/::1/localhost).
+        const quint16 port = homeserver.listen(QHostAddress::AnyIPv4);
         QVERIFY(port != 0);
-        const QString hs = QStringLiteral("http://127.0.0.1:%1").arg(port);
+        const QString hs = QStringLiteral("http://127.0.0.2:%1").arg(port);
 
         InMemorySecretStore secrets;
         SettingsManager settings;
@@ -456,6 +521,92 @@ private Q_SLOTS:
         QVERIFY2(auth.lastError().contains(QStringLiteral("sign-in page")),
                  qPrintable(auth.lastError()));
         QVERIFY(auth.browserLoginUnavailable());
+    }
+
+    void anHttpLoopbackOAuthIssuerReachesTheBrowser()
+    {
+        DiscoveryHomeserver homeserver;
+        homeserver.offerOAuthMetadata = true;
+        homeserver.oauthHttpLoopback = true;
+        const quint16 port = homeserver.listen();
+        QVERIFY(port != 0);
+        const QString hs = QStringLiteral("http://127.0.0.1:%1").arg(port);
+
+        UrlCapture browser;
+        QDesktopServices::setUrlHandler(QStringLiteral("http"), &browser, "open");
+        QDesktopServices::setUrlHandler(QStringLiteral("https"), &browser, "open");
+
+        InMemorySecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        RustSdkMatrixClient client(&settings);
+        AuthManager auth(&client);
+        QSignalSpy launchFailed(&client, &MatrixClient::browserLaunchFailed);
+
+        auth.beginBrowserLogin(hs);
+        QVERIFY(auth.browserLoginInProgress());
+        QTRY_VERIFY2_WITH_TIMEOUT(!browser.urls.isEmpty(),
+                                  "the http loopback authorization page never reached "
+                                  "the browser", 30000);
+        QTRY_VERIFY_WITH_TIMEOUT(auth.loginStage() == QLatin1String("waiting_for_browser"),
+                                 30000);
+        QVERIFY(auth.browserLoginInProgress());
+        QCOMPARE(launchFailed.count(), 0);
+        QVERIFY(homeserver.registrations >= 1);
+        const QUrl launched = browser.urls.first();
+        QCOMPARE(launched.scheme(), QStringLiteral("http"));
+        QCOMPARE(launched.host(), QStringLiteral("127.0.0.1"));
+        QCOMPARE(quint16(launched.port()), port);
+        QCOMPARE(launched.path(), QStringLiteral("/authorize"));
+        const QUrlQuery query(launched);
+        QCOMPARE(query.queryItemValue(QStringLiteral("client_id")),
+                 QStringLiteral("lightning-test-client"));
+        QVERIFY2(query.hasQueryItem(QStringLiteral("redirect_uri")),
+                 qPrintable(launched.toString()));
+
+        auth.cancelBrowserLogin();
+        QDesktopServices::unsetUrlHandler(QStringLiteral("http"));
+        QDesktopServices::unsetUrlHandler(QStringLiteral("https"));
+    }
+
+    void anHttpLoopbackSsoPageReachesTheBrowser()
+    {
+        DiscoveryHomeserver homeserver;
+        homeserver.offerSso = true;
+        const quint16 port = homeserver.listen();
+        QVERIFY(port != 0);
+        const QString hs = QStringLiteral("http://127.0.0.1:%1").arg(port);
+
+        UrlCapture browser;
+        QDesktopServices::setUrlHandler(QStringLiteral("http"), &browser, "open");
+        QDesktopServices::setUrlHandler(QStringLiteral("https"), &browser, "open");
+
+        InMemorySecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        RustSdkMatrixClient client(&settings);
+        AuthManager auth(&client);
+        QSignalSpy launchFailed(&client, &MatrixClient::browserLaunchFailed);
+
+        auth.beginSsoLogin(hs, QString());
+        QVERIFY(auth.browserLoginInProgress());
+        QTRY_VERIFY2_WITH_TIMEOUT(!browser.urls.isEmpty(),
+                                  "the http loopback SSO page never reached the "
+                                  "browser", 30000);
+        QTRY_VERIFY_WITH_TIMEOUT(auth.loginStage() == QLatin1String("waiting_for_browser"),
+                                 30000);
+        QVERIFY(auth.browserLoginInProgress());
+        QCOMPARE(launchFailed.count(), 0);
+        const QUrl launched = browser.urls.first();
+        QCOMPARE(launched.scheme(), QStringLiteral("http"));
+        QCOMPARE(launched.host(), QStringLiteral("127.0.0.1"));
+        QCOMPARE(quint16(launched.port()), port);
+        QVERIFY2(launched.path().contains(QStringLiteral("/login/sso/redirect")),
+                 qPrintable(launched.toString()));
+
+        auth.cancelBrowserLogin();
+        QDesktopServices::unsetUrlHandler(QStringLiteral("http"));
+        QDesktopServices::unsetUrlHandler(QStringLiteral("https"));
     }
 
     void anSsoLoginTokenReachesTheServerDecodedAndTheSessionIsSaved()
