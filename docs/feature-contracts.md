@@ -1817,11 +1817,15 @@ per-SHA evidence is at the top of `docs/matrixrtc.md`.
   room only when every balloon raised since the last click is for that
   room; otherwise it raises the window without choosing a room. Each shown
   balloon carries a tag/group record (bounded, keyed by account and
-  routable room/event/thread) in `NotificationManager`: withdrawing it
-  emits one history-remove through `TrayIcon::hideMessage(tag, group)` and
-  forgets its click payload, so a click on the stale toast afterwards
-  opens no room; records survive the balloon hold expiring, because the
-  history entry does. The serialised one-balloon hold, pending summary,
+  routable room/event/thread/group) in `NotificationManager`: withdrawing
+  it emits one history-remove through `TrayIcon::hideMessage(tag, group)`
+  and forgets its click payload. In the serialised mode a click on the
+  stale toast afterwards therefore opens no room; while the gate is false
+  such a click still resolves only by the multi-balloon rule above (the
+  latest room when every balloon since the last click is that room,
+  otherwise the window without a room), and a withdrawn non-latest
+  toast's click cannot be attributed to its room at all. Records survive
+  the balloon hold expiring, because the history entry does. The serialised one-balloon hold, pending summary,
   mention displacement and call-balloon protection in `NotificationManager`
   activate only where `canWithdrawBalloon` is true. Read-withdrawal of the
   on-screen toast itself is NOT available until Windows delivery becomes a

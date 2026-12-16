@@ -296,6 +296,8 @@ public:
     int shownBalloonCountForTest() const { return m_shownBalloons.size(); }
     QString shownBalloonTagForTest(const QString &eventId) const;
     QString shownBalloonGroupForTest(const QString &eventId) const;
+    QString shownBalloonTagForGroupForTest(const QString &payloadGroup) const;
+    QString shownBalloonGroupForGroupForTest(const QString &payloadGroup) const;
     int pendingBalloonEntriesForTest() const
     { return int(m_balloonQueue.size()); }
     int pendingBalloonMessagesForTest() const;

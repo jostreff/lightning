@@ -2768,14 +2768,18 @@ bool NotificationManager::deliverThroughTray(const QString &title,
     m_lastTrayTitle = title;
     m_lastTrayBody = body;
     m_lastTrayPayload = payload;
-    if (m_balloonMayBeVisible && balloonGate())
-        retireBalloonOnScreen();
+    const QString displacedKey = m_balloonMayBeVisible && balloonGate()
+        && !m_lastFallbackPayload.isEmpty()
+        ? shownBalloonKey(m_lastFallbackAccountKey, m_lastFallbackPayload)
+        : QString();
     if (m_fallbackTray) {
         if (!m_fallbackTray->showMessage(title, body, avatar, platformSound))
             return false;
     } else if (!m_trayShowsForTest) {
         return false;
     }
+    if (!displacedKey.isEmpty())
+        emitBalloonHistoryRemove(displacedKey);
     const QString groupRaw = payload.value(QStringLiteral("group")).toString();
     const QString groupSeed = groupRaw.isEmpty()
         ? accountKey + kKeySeparator
@@ -2838,6 +2842,8 @@ QString NotificationManager::shownBalloonKey(const QString &accountKey,
     return accountKey + kKeySeparator
         + routableRoomId(payload.value(QStringLiteral("roomId")).toString())
         + kKeySeparator
+        + payload.value(QStringLiteral("group")).toString()
+        + kKeySeparator
         + payload.value(QStringLiteral("eventId")).toString()
         + kKeySeparator
         + payload.value(QStringLiteral("threadRootId")).toString();
@@ -2855,6 +2861,26 @@ QString NotificationManager::shownBalloonGroupForTest(const QString &eventId) co
 {
     for (const ShownBalloon &shown : m_shownBalloons)
         if (shown.payload.value(QStringLiteral("eventId")).toString() == eventId)
+            return shown.group;
+    return {};
+}
+
+QString NotificationManager::shownBalloonTagForGroupForTest(
+    const QString &payloadGroup) const
+{
+    for (const ShownBalloon &shown : m_shownBalloons)
+        if (shown.payload.value(QStringLiteral("group")).toString()
+            == payloadGroup)
+            return shown.tag;
+    return {};
+}
+
+QString NotificationManager::shownBalloonGroupForGroupForTest(
+    const QString &payloadGroup) const
+{
+    for (const ShownBalloon &shown : m_shownBalloons)
+        if (shown.payload.value(QStringLiteral("group")).toString()
+            == payloadGroup)
             return shown.group;
     return {};
 }
