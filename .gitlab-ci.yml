@@ -421,7 +421,7 @@ build-rpm:
       gstreamer1-devel gstreamer1-plugins-base-devel
       gstreamer1-plugins-bad-free-devel
     # OpenSSL's Configure, run by openssl-src for the SQLCipher feature.
-    - dnf install -y perl-FindBin perl-IPC-Cmd perl-File-Compare perl-File-Copy perl-Getopt-Std perl-File-Path perl-Pod-Usage perl-POSIX perl-lib
+    - dnf install -y perl-Carp perl-Exporter perl-Fcntl perl-File-Basename perl-File-Compare perl-File-Copy perl-File-Path perl-FindBin perl-Getopt-Long perl-Getopt-Std perl-IO perl-IPC-Cmd perl-POSIX perl-PathTools perl-Pod-Usage perl-Scalar-List-Utils perl-Time-Piece perl-constant perl-lib
     # Fedora's system rust OOMs compiling matrix-sdk under the 6 GiB runner cap;
     # use the same pinned rustup toolchain as the other Linux builds.
     - >-

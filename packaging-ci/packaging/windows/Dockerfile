@@ -61,14 +61,24 @@ RUN dnf install -y --setopt=install_weak_deps=False \
         msitools-0.106.58-1.fc44 \
         nasm-3.02-1.fc44 \
         ninja-build-1.13.2-2.fc44 \
+        perl-Carp-1.54-521.fc44 \
+        perl-Exporter-5.79-521.fc44 \
+        perl-Fcntl-1.20-523.fc44 \
+        perl-File-Basename-2.86-523.fc44 \
         perl-File-Compare-1.100.800-523.fc44 \
         perl-File-Copy-2.41-523.fc44 \
         perl-File-Path-2.18-522.fc44 \
         perl-FindBin-1.54-523.fc44 \
+        perl-Getopt-Long-2.58-521.fc44 \
         perl-Getopt-Std-1.14-523.fc44 \
+        perl-IO-1.55-523.fc44 \
         perl-IPC-Cmd-1.04-522.fc44 \
         perl-POSIX-2.23-523.fc44 \
+        perl-PathTools-3.94-521.fc44 \
         perl-Pod-Usage-2.05-521.fc44 \
+        perl-Scalar-List-Utils-1.70-2.fc44 \
+        perl-Time-Piece-1.3600-523.fc44 \
+        perl-constant-1.33-522.fc44 \
         perl-lib-0.65-523.fc44 \
         python3-3.14.10-2.fc44 \
         python3-pyyaml-6.0.3-3.fc44 \
