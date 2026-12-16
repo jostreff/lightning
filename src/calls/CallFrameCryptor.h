@@ -113,6 +113,11 @@ public:
 
     static bool startsWithOpusSilenceFrame(const char *wire, qsizetype size);
 
+    static bool isVp8ServerBlankFrame(const char *wire, qsizetype size,
+                                      const QByteArray &trailer);
+    static bool isH264ServerBlankFrame(const char *wire, qsizetype size,
+                                       const QByteArray &trailer);
+
     void setSendCounterForTest(quint32 ssrc, quint32 value);
     static QByteArray makeIvForTest(quint32 ssrc, quint32 rtpTimestamp,
                                     quint32 sendCount);
