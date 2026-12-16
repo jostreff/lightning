@@ -67,6 +67,15 @@ void captureCaptionAnnouncement(QAccessibleEvent *event)
             static_cast<QAccessibleAnnouncementEvent *>(event)->message());
     }
 }
+
+QStringList *s_capturedLogMessages = nullptr;
+
+void captureLogMessage(QtMsgType, const QMessageLogContext &,
+                       const QString &message)
+{
+    if (s_capturedLogMessages)
+        s_capturedLogMessages->append(message);
+}
 }
 
 class StubRtc : public QObject
@@ -4520,6 +4529,95 @@ ApplicationWindow {
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_COMPARE_WITH_TIMEOUT(controller.calls()->state(),
                                   CallController::State::Connecting, 3000);
+    }
+
+    void theRingPromptActivationRetryLogsNoQmlWindowWarning()
+    {
+        OfferMediaBackend media;
+        OutboundCallClient client;
+        AppController controller(AppController::MockBackend);
+        QVERIFY(logInMock(controller));
+        controller.calls()->setMediaBackend(&media);
+        controller.calls()->setClient(&client);
+        controller.calls()->setOwnUserId(QStringLiteral("@alice:mock.local"));
+
+        QStringList messages;
+        s_capturedLogMessages = &messages;
+        const QtMessageHandler previousHandler =
+            qInstallMessageHandler(captureLogMessage);
+        const auto restoreHandler = qScopeGuard([&] {
+            qInstallMessageHandler(previousHandler);
+            s_capturedLogMessages = nullptr;
+        });
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QQmlComponent component(&engine);
+        component.setData(QByteArray(R"QML(
+import QtQuick
+import QtQuick.Controls
+import MatrixClient
+ApplicationWindow {
+    width: 800; height: 600
+    TextInput { objectName: "composer"; activeFocusOnTab: true; width: 200; height: 30 }
+    Column {
+        parent: Overlay.overlay
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        IncomingCallPrompt { objectName: "prompt" }
+    }
+}
+)QML"),
+                            QUrl(QStringLiteral("qrc:/ring-warning-scene.qml")));
+        std::unique_ptr<QObject> sceneObject(component.create());
+        QVERIFY2(sceneObject, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(sceneObject.get());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto *prompt = sceneObject->findChild<QQuickItem *>(
+            QStringLiteral("prompt"));
+        auto *accept = sceneObject->findChild<QQuickItem *>(
+            QStringLiteral("incomingCallPromptAccept"));
+        QVERIFY(prompt && accept);
+
+        MemberInfo self;
+        self.userId = QStringLiteral("@alice:mock.local");
+        client.setRoomMemberForTest(kLegacyCallRoom, self);
+        CallSignal invite;
+        invite.kind = CallSignal::Kind::Invite;
+        invite.roomId = kLegacyCallRoom;
+        invite.eventId = QStringLiteral("$invite-warning");
+        invite.sender = QStringLiteral("@bob:mock.local");
+        invite.callId = QStringLiteral("warning-call");
+        invite.partyId = QStringLiteral("peer-party");
+        invite.lifetimeMs = 60000;
+        invite.originServerTs = QDateTime::currentMSecsSinceEpoch();
+        client.emitCallSignalForTest(invite);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.calls()->state(),
+                                  CallController::State::Ringing, 3000);
+        settle(10);
+
+        // Arm the activation retry the way an inactive-window ring leaves it.
+        prompt->setProperty("focusGrabPending", true);
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            accept->hasActiveFocus(),
+            "activating the window must land focus on Accept", 3000);
+
+        QVERIFY(controller.calls()->rejectIncoming());
+        settle(10);
+
+        QStringList attachedWarnings;
+        for (const QString &message : messages) {
+            if (message.contains(
+                    QStringLiteral("only supports types derived from Item")))
+                attachedWarnings.append(message);
+        }
+        QVERIFY2(attachedWarnings.isEmpty(),
+                 qPrintable(attachedWarnings.join(QLatin1Char('\n'))));
     }
 
     void anRtcRingOffersJoinInsteadOfAnAnswerThatCannotWork()
