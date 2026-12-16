@@ -394,7 +394,18 @@ pub unsafe extern "C" fn mx_rust_oauth_discover(
         crate::spawn_session_thread(None, move || {
             let runtime_events = Arc::clone(&events);
             run_async_on(shared_runtime, runtime_events, "oauth_discover", async move {
-                let client = match crate::build_memory_client(&homeserver, &route_of).await {
+                let hook = crate::rate_limit_retry_hook(
+                    Arc::clone(&events),
+                    "auth_discovery_rate_limited",
+                    Some(homeserver.clone()),
+                );
+                let client = match crate::build_memory_client_with_retry_hook(
+                    &homeserver,
+                    &route_of,
+                    hook,
+                )
+                .await
+                {
                     Ok(client) => client,
                     Err(err) => {
                         let route_failure = crate::route::failure_kind(&route_of, &err);
