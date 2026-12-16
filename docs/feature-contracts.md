@@ -931,16 +931,16 @@ NOT TESTED**. Automated tests named in commits do not establish live behavior.
   timeline does not move; a text row in its place would jump every message
   above it. State is keyed by media identity in the STORE, never in the
   delegate (a timeline row is destroyed the moment it leaves the cache
-  buffer). **Persisted locally, per account**: `SettingsManager` stores the
-  hidden set under the active account's saved slug, with no global fallback,
-  so one account never inherits another's. It reloads at process start for
-  the saved active account, on account switch or saved-account sign-in, and
-  on credential sign-in — the login path sets the active account to the
-  signed-in user before reloading, including when it replaces a live
-  session. Sign-out drops the in-memory set and removes the saved account
-  record, hidden list included, so signing back in starts empty. No Matrix
-  standard exists, so nothing goes to account data — a local preference,
-  like a collapsed rail folder. The forgotten-image risk is answered in
+  buffer). **Session-only, per account within the process**: `SettingsManager`
+  stores the hidden set under the active account's saved slug, with no global
+  fallback, so one account never inherits another's on an account switch or
+  sign-in in the same process — the login path sets the active account to the
+  signed-in user before reloading, including when it replaces a live session.
+  The first load for an account in a new process discards its stored list, so
+  a restart clears every hide. Sign-out drops the in-memory set and removes the
+  saved account record, hidden list included, so signing back in starts empty.
+  No Matrix standard exists, so nothing goes to account data — a local
+  preference, like a collapsed rail folder. This session's hides are listed in
   Settings (Privacy & security: this account's hidden count, the per-key
   list with an individual Show per key, and Show all). Bounded at 4096
   keys; at the cap a new hide is refused until one is shown. Hiding starts NO fetch

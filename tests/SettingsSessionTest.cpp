@@ -206,7 +206,7 @@ private Q_SLOTS:
     void uiFontPersistsPerAccountAndValidates();
     void forwardingPreferencesPersistWithoutChangingAnotherAccountsDefaults();
     void loginHomeserverPrefillIsAccountIndependent();
-    void hiddenImagesPersistPerAccountAndSurviveSigningOut();
+    void hiddenImagesAreSessionOnlyPerAccount();
     void hidingPastTheCapacityKeepsEarlierPreferences();
     void selectiveUnhideAtCapacityKeepsNeighboursAndStaysInItsAccount();
     void pickerSizeIsWhitelistedBoundedAndForgettable();
@@ -2224,7 +2224,7 @@ void SettingsSessionTest::windowGeometryRoundTripsAndRefusesAnUnrestorableSize()
     }
 }
 
-void SettingsSessionTest::hiddenImagesPersistPerAccountAndSurviveSigningOut()
+void SettingsSessionTest::hiddenImagesAreSessionOnlyPerAccount()
 {
     const QString key = QStringLiteral("$evt-persist:example.org");
 
@@ -2256,20 +2256,27 @@ void SettingsSessionTest::hiddenImagesPersistPerAccountAndSurviveSigningOut()
         store.setSettings(&settings);
         store.hide(key);
         QVERIFY2(settings.hiddenMediaKeys().contains(key),
-                 "hiding did not persist");
+                 "hiding did not persist within the session");
 
         store.resetForSession();
         QVERIFY(!store.isHidden(key));
         QVERIFY2(settings.hiddenMediaKeys().contains(key),
-                 "signing out ERASED the account's hidden images");
+                 "resetForSession erased this session's stored list");
+
+        MediaVisibilityStore restarted;
+        restarted.setSettings(&settings);
+        QVERIFY2(!restarted.isHidden(key),
+                 "the image stayed hidden across a restart");
+        QVERIFY2(settings.hiddenMediaKeys().isEmpty(),
+                 "a restart left the stored hidden list behind");
     }
 
     {
         SettingsManager settings;
         MediaVisibilityStore store;
         store.setSettings(&settings);
-        QVERIFY2(store.isHidden(key),
-                 "the image did not stay hidden across a restart");
+        QVERIFY2(!store.isHidden(key),
+                 "the image stayed hidden across a restart");
 
         store.clear();
         QVERIFY(!store.isHidden(key));
@@ -2318,13 +2325,10 @@ void SettingsSessionTest::selectiveUnhideAtCapacityKeepsNeighboursAndStaysInItsA
 
     SettingsManager settings;
     QCOMPARE(settings.activeAccountUserId(), QStringLiteral("@alice:example.org"));
-    QStringList seeded;
-    seeded.reserve(MediaVisibilityStore::kMaxHidden);
-    for (int i = 0; i < MediaVisibilityStore::kMaxHidden; ++i)
-        seeded << QStringLiteral("$evt-%1:example.org").arg(i);
-    settings.setHiddenMediaKeys(seeded);
     MediaVisibilityStore store;
     store.setSettings(&settings);
+    for (int i = 0; i < MediaVisibilityStore::kMaxHidden; ++i)
+        store.hide(QStringLiteral("$evt-%1:example.org").arg(i));
     QCOMPARE(store.hiddenCount(), MediaVisibilityStore::kMaxHidden);
     QCOMPARE(settings.hiddenMediaKeys().size(), MediaVisibilityStore::kMaxHidden);
 
