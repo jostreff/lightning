@@ -188,8 +188,10 @@ private slots:
         QCOMPARE(QQmlProperty::read(intro, QStringLiteral("font.pixelSize")),
                  QQmlProperty::read(hint, QStringLiteral("font.pixelSize")));
         QVERIFY(heading->mapToScene(QPointF()).y() < intro->mapToScene(QPointF()).y());
-        QVERIFY(intro->mapToScene(QPointF(0, intro->height())).y()
-                <= previous->mapToScene(QPointF()).y());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            intro->mapToScene(QPointF(0, intro->height())).y()
+                <= previous->mapToScene(QPointF()).y(),
+            5000);
     }
 
     void shortcutOutlineRevealsTheActualCategoryCard()

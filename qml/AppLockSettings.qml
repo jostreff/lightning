@@ -33,17 +33,21 @@ ColumnLayout {
         newField.text = ""
         confirmField.text = ""
     }
-    // Local visible misses ancestor hides (closed Settings, switched section).
-    readonly property bool effectivelyVisible: {
-        var node = section
+    // Only the section Loader and the Settings screen gate this.
+    readonly property bool shown: {
+        if (!section.visible)
+            return false
+        var node = section.parent
         while (node) {
-            if (!node.visible)
+            if (node.objectName === "settingsScreenRoot")
+                return node.visible && (!Window.window || Window.window.visible)
+            if (typeof node.setSource === "function" && !node.visible)
                 return false
             node = node.parent
         }
         return !Window.window || Window.window.visible
     }
-    onEffectivelyVisibleChanged: if (!effectivelyVisible) section.end()
+    onShownChanged: if (!shown) section.end()
     function errorFor(error) {
         if (error === "wrong")
             return qsTr("That passcode is not correct.")

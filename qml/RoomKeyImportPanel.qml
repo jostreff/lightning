@@ -20,21 +20,22 @@ ColumnLayout {
         selectedFileName = ""
         importPassphraseField.text = ""
     }
-    // Local visible misses ancestor hides (closed Settings, switched section).
-    readonly property bool effectivelyVisible: {
-        var node = root
+    // Only the section Loader and the Settings screen gate this.
+    readonly property bool shown: {
+        if (!root.visible)
+            return false
+        var node = root.parent
         while (node) {
-            if (!node.visible)
+            if (node.objectName === "settingsScreenRoot")
+                return node.visible && (!Window.window || Window.window.visible)
+            if (typeof node.setSource === "function" && !node.visible)
                 return false
             node = node.parent
         }
         return !Window.window || Window.window.visible
     }
-    onEffectivelyVisibleChanged: if (!effectivelyVisible && !root.running)
-        Qt.callLater(function() {
-            if (!root.effectivelyVisible && !root.running)
-                root.clearSelection()
-        })
+    onShownChanged: if (!shown && !root.running)
+        root.clearSelection()
 
     Label {
         font.pixelSize: AppTheme.textBody
