@@ -281,6 +281,8 @@ def main() -> None:
         copy_tree(license_dir, licenses / license_dir.name)
     source_licenses = pathlib.Path("/usr/share/licenses/lightning-qtmultimedia-qml-source")
     copy_tree(source_licenses, licenses / source_licenses.name)
+    ffmpeg_licenses = pathlib.Path("/usr/share/licenses/lightning-ffmpeg")
+    copy_tree(ffmpeg_licenses, licenses / ffmpeg_licenses.name)
     # Licence texts for GStreamer and the libraries in its plugins.
     gstreamer_licenses = pathlib.Path("/usr/share/licenses/lightning-gstreamer")
     copy_tree(gstreamer_licenses, licenses / gstreamer_licenses.name)

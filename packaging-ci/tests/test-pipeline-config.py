@@ -913,6 +913,24 @@ for element in ("audiomixer", "jpegdec", "jpegenc", "level", "sctpenc",
                 "sctpdec"):
     check(element in (_win_elements or []),
           f"the Windows element probe covers {element}")
+# AAC on Windows goes through libgstlibav's avdec_aac: the MinGW SDK ships no
+# libgstfaad.dll, so faad must not be staged, required or probed there.
+check("avdec_aac" in (_win_elements or []),
+      "the Windows element probe covers avdec_aac (AAC via libgstlibav)")
+check("faad" not in (_win_elements or []),
+      "the Windows element probe does not ask for faad, which the SDK does not ship")
+check("libgstlibav.dll" in win_dockerfile and "libgstfaad" not in win_dockerfile,
+      "the Windows builder stages libgstlibav.dll and not libgstfaad.dll")
+check('"libgstlibav.dll"' in win_stage_src and '"libgstfaad.dll"' not in win_stage_src,
+      "the Windows runtime staging requires libgstlibav.dll and not libgstfaad.dll")
+with open(os.path.join(HERE, "..", "..", "src", "calls", "SoundRegistry.cpp"),
+          encoding="utf-8") as _f:
+    _sound_registry_src = _f.read()
+check("#ifdef Q_OS_WIN" in _sound_registry_src
+      and 'QStringLiteral("avdec_aac")' in _sound_registry_src,
+      "SoundRegistry probes avdec_aac on Windows")
+check('QStringLiteral("faad")' in _sound_registry_src,
+      "SoundRegistry still probes the real faad off Windows")
 
 # ---------------------------------------------------------------------------
 # The call media engine must be built into every Linux package.
