@@ -7,6 +7,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
+#include <QQuickLoader>
 #include <QQuickWindow>
 #include <QScopeGuard>
 #include <QSignalSpy>
@@ -176,7 +177,9 @@ private Q_SLOTS:
         QVERIFY(pageLoader != nullptr);
 
         int loadedCount = 0;
-        connect(pageLoader.data(), SIGNAL(loaded()), this,
+        auto *loader = qobject_cast<QQuickLoader *>(pageLoader.data());
+        QVERIFY(loader != nullptr);
+        connect(loader, &QQuickLoader::loaded, this,
                 [&loadedCount] { ++loadedCount; });
 
         QElapsedTimer switchTimer;
