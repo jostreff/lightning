@@ -2464,7 +2464,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location filename="../qml/LoginScreen.qml" line="+441"/>
+        <location filename="../qml/LoginScreen.qml" line="+443"/>
         <location filename="../src/app/AppController.cpp" line="-3207"/>
         <location line="+25"/>
         <location line="+843"/>
@@ -3986,7 +3986,7 @@ EXIF orientation: %4</source>
 <context>
     <name>AuthManager</name>
     <message>
-        <location filename="../src/auth/AuthManager.cpp" line="+459"/>
+        <location filename="../src/auth/AuthManager.cpp" line="+475"/>
         <source>This build cannot perform browser sign-in.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16116,12 +16116,12 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+1239"/>
+        <location line="+1243"/>
         <source>Open %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-1124"/>
+        <location line="-1128"/>
         <source>Fix this account</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16132,12 +16132,12 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+444"/>
+        <location line="+447"/>
         <source>Sign in</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-432"/>
+        <location line="-435"/>
         <source>Mock backend — any credentials work</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16147,7 +16147,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+342"/>
+        <location line="+345"/>
         <location line="+9"/>
         <source>Password</source>
         <translation type="unfinished"></translation>
@@ -16174,7 +16174,7 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+2"/>
+        <location line="+3"/>
         <location line="+3"/>
         <source>Signing in…</source>
         <translation type="unfinished"></translation>
@@ -16231,7 +16231,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-482"/>
+        <location line="-486"/>
         <location line="+25"/>
         <source>Server</source>
         <extracomment>Label above the field for the Matrix server the account is on, e.g. matrix.org.</extracomment>
@@ -16264,12 +16264,12 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+51"/>
+        <location line="+52"/>
         <source>Checking…</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+5"/>
         <source>Found</source>
         <extracomment>The server was found and answered.</extracomment>
         <translation type="unfinished"></translation>
@@ -16295,21 +16295,21 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-267"/>
-        <location line="+288"/>
-        <location line="+847"/>
+        <location line="-270"/>
+        <location line="+291"/>
+        <location line="+848"/>
         <location line="+9"/>
         <source>Try again</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-807"/>
-        <location line="+302"/>
+        <location line="-808"/>
+        <location line="+303"/>
         <source>Opens %1&apos;s sign-in page in your browser.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-272"/>
+        <location line="-273"/>
         <location line="+15"/>
         <source>Username</source>
         <translation type="unfinished"></translation>
@@ -16322,18 +16322,18 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="-55"/>
-        <location line="+273"/>
+        <location line="+274"/>
         <location line="+8"/>
         <source>Continue with %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-280"/>
+        <location line="-281"/>
         <source>Continue</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+460"/>
+        <location line="+461"/>
         <location line="+2"/>
         <location line="+2"/>
         <source>This local session doesn&apos;t match this account</source>
@@ -16396,7 +16396,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-870"/>
+        <location line="-874"/>
         <source>Open offline archive…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16416,7 +16416,13 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+301"/>
+        <location line="+292"/>
+        <location line="+241"/>
+        <source>Too many attempts. Retrying…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-229"/>
         <source>Can&apos;t reach the proxy. Check that the proxy is running and its address and port are right.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16452,7 +16458,7 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+111"/>
-        <location line="+253"/>
+        <location line="+254"/>
         <source>The server is limiting sign-ins; retrying in %1 s</source>
         <translation type="unfinished"></translation>
     </message>
@@ -30754,7 +30760,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="-247"/>
-        <location line="+1030"/>
+        <location line="+1040"/>
         <source>This account&apos;s local storage name collides with a different account already saved on this device. Remove that account first if you want to sign in with this one.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -30764,16 +30770,16 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-1125"/>
+        <location line="-1135"/>
         <location line="+149"/>
         <location line="+158"/>
-        <location line="+971"/>
+        <location line="+981"/>
         <location line="+84"/>
         <source>Rust SDK backend could not be initialized.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-1221"/>
+        <location line="-1231"/>
         <location line="+159"/>
         <source>A homeserver is required.</source>
         <translation type="unfinished"></translation>
@@ -30787,13 +30793,13 @@ These links remain in room state. Open the successor from the room&apos;s replac
     <message>
         <location line="-141"/>
         <location line="+160"/>
-        <location line="+167"/>
+        <location line="+177"/>
         <location line="+49"/>
         <source>The sign-in could not be completed.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-363"/>
+        <location line="-373"/>
         <location line="+44"/>
         <location line="+116"/>
         <location line="+41"/>
@@ -30923,7 +30929,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+1053"/>
+        <location line="+1063"/>
         <source>This sign-in belongs to another copy of Lightning on this computer. Sign in again.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -31004,7 +31010,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+199"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+6862"/>
+        <location line="+6863"/>
         <location line="+161"/>
         <location line="+48"/>
         <location line="+27"/>
@@ -31013,15 +31019,15 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7365"/>
+        <location line="-7366"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+7160"/>
+        <location line="+7161"/>
         <source>Unknown room: %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7367"/>
+        <location line="-7368"/>
         <location line="+59"/>
         <location line="+152"/>
         <source>Cannot send to encrypted rooms yet: Rust SDK encrypted send is not verified.</source>
@@ -31029,13 +31035,13 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+971"/>
-        <location line="+4218"/>
+        <location line="+4219"/>
         <location line="+98"/>
         <source>The sticker could not be sent.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-2555"/>
+        <location line="-2556"/>
         <source>Lightning cannot send that yet.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -31061,7 +31067,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+1164"/>
+        <location line="+1171"/>
         <source>%1 is already on this device, so this sign-in was not kept and the saved account was not changed. Switch to it from the account menu, or sign in with the full Matrix ID %1. The server now lists an unused session from this attempt; you can sign it out under Sessions.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -31076,7 +31082,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+47"/>
+        <location line="+41"/>
         <source>Rust SDK login failed.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -31138,7 +31144,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-8784"/>
+        <location line="-8795"/>
         <source>This account&apos;s data is still in use by a background session. Wait a moment and try again.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -31178,7 +31184,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+7565"/>
+        <location line="+7576"/>
         <source>Message could not be sent. You can retry from the message&apos;s Retry action.</source>
         <translation type="unfinished"></translation>
     </message>

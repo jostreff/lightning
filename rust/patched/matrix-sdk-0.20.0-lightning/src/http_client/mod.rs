@@ -15,10 +15,10 @@
 use std::{
     any::type_name,
     borrow::Cow,
-    fmt::Debug,
+    fmt::{self, Debug},
     num::NonZeroUsize,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -74,6 +74,43 @@ impl MaybeSemaphore {
     }
 }
 
+/// One automatic retry of a request, reported to a [`RetryHook`].
+#[derive(Clone, Debug)]
+pub struct RetryNotice {
+    /// The server rate-limited the request (429 or `M_LIMIT_EXCEEDED`).
+    pub rate_limited: bool,
+    /// The server's own wait hint, when it gave one.
+    pub retry_after: Option<Duration>,
+    /// How long the client will wait before the next attempt.
+    pub delay: Duration,
+}
+
+/// Called whenever a request is automatically retried after a delay.
+pub type RetryHook = Arc<dyn Fn(RetryNotice) + Send + Sync>;
+
+#[derive(Clone)]
+pub(crate) struct RetryHookSlot(Arc<Mutex<Option<RetryHook>>>);
+
+impl Debug for RetryHookSlot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RetryHookSlot(..)")
+    }
+}
+
+impl RetryHookSlot {
+    pub(crate) fn new(hook: Option<RetryHook>) -> Self {
+        Self(Arc::new(Mutex::new(hook)))
+    }
+
+    fn set(&self, hook: Option<RetryHook>) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+    }
+
+    fn get(&self) -> Option<RetryHook> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
 /// An HTTP client that sends requests with the retry and concurrency limits
 /// of a [`RequestConfig`].
 #[derive(Clone, Debug)]
@@ -82,6 +119,7 @@ pub struct HttpClient {
     pub(crate) request_config: RequestConfig,
     concurrent_request_semaphore: MaybeSemaphore,
     next_request_id: Arc<AtomicU64>,
+    pub(crate) retry_hook: RetryHookSlot,
 }
 
 impl HttpClient {
@@ -93,12 +131,22 @@ impl HttpClient {
                 request_config.max_concurrent_requests,
             ),
             next_request_id: AtomicU64::new(0).into(),
+            retry_hook: RetryHookSlot::new(None),
         }
     }
 
     /// The underlying [`reqwest::Client`].
     pub fn raw(&self) -> &reqwest::Client {
         &self.inner
+    }
+
+    /// Install (or clear) the hook called on every automatic retry.
+    pub fn set_retry_hook(&self, hook: Option<RetryHook>) {
+        self.retry_hook.set(hook);
+    }
+
+    pub(crate) fn retry_hook(&self) -> Option<RetryHook> {
+        self.retry_hook.get()
     }
 
     fn get_request_id(&self) -> String {

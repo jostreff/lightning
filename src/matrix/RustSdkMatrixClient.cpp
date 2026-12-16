@@ -2402,6 +2402,16 @@ void RustSdkMatrixClient::drainAuthEvents()
         const QJsonObject event = doc.object();
         const QString type = event.value(QStringLiteral("type")).toString();
 
+        if (type == QLatin1String("auth_discovery_rate_limited")) {
+            qCInfo(lcRust) << "discovery request rate-limited; retrying"
+                           << "retry_after_ms=" << event.value(QStringLiteral("retry_after_ms")).toInteger()
+                           << "delay_ms=" << event.value(QStringLiteral("delay_ms")).toInteger();
+            Q_EMIT authDiscoveryRateLimited(
+                event.value(QStringLiteral("homeserver")).toString(),
+                event.value(QStringLiteral("retry_after_ms")).toInteger());
+            continue;
+        }
+
         if (type == QLatin1String("auth_discovery")) {
             const QString homeserver = event.value(QStringLiteral("homeserver")).toString();
             const QJsonValue error = event.value(QStringLiteral("error"));
@@ -8041,6 +8051,13 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
             setState(Error);
         return;
     }
+    if (type == QLatin1String("login_rate_limited")) {
+        qCInfo(lcRust) << "sign-in request rate-limited; retrying"
+                       << "retry_after_ms=" << event.value(QStringLiteral("retry_after_ms")).toInteger()
+                       << "delay_ms=" << event.value(QStringLiteral("delay_ms")).toInteger();
+        Q_EMIT loginRateLimited(event.value(QStringLiteral("retry_after_ms")).toInteger());
+        return;
+    }
 
     if (type == QLatin1String("session_tokens_refreshed")) {
         // SENSITIVE: carries the rotated access and refresh tokens; never log
@@ -8407,12 +8424,6 @@ void RustSdkMatrixClient::handleRustEvent(const QJsonObject &event,
             Q_EMIT loginSucceeded(m_userId);
         else
             Q_EMIT loginFailed(tr("Rust SDK login response did not include a user id."));
-        return;
-    }
-
-    if (type == QLatin1String("login_rate_limited")) {
-        Q_EMIT loginRateLimited(static_cast<qint64>(
-            event.value(QStringLiteral("retry_after_ms")).toDouble(0)));
         return;
     }
 

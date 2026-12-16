@@ -1998,6 +1998,7 @@ Q_SIGNALS:
                                bool oauth,
                                bool sso);
     void authDiscoveryDetails(const QString &homeserver, const QVariantMap &details);
+    void authDiscoveryRateLimited(const QString &homeserver, qint64 retryAfterMs);
     void oauthBrowserUrlReady(const QString &url);
     void ssoBrowserUrlReady(const QString &url);
     void browserLaunchFailed();
