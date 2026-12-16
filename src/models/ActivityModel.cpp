@@ -1010,6 +1010,23 @@ void ActivityModel::refreshThreadFollowing()
 {
     if (!m_client)
         return;
+    if (!m_searchQuery.trimmed().isEmpty()) {
+        // The searched rows are the asked set, as before this optimisation.
+        int asked = 0;
+        for (const QVariant &v : threadActivity(QStringLiteral("all"))) {
+            const QVariantMap row = v.toMap();
+            const QString roomId = row.value(QStringLiteral("roomId")).toString();
+            const QString rootId = row.value(QStringLiteral("rootEventId")).toString();
+            const QString key = roomId + QChar(0x1f) + rootId;
+            if (m_threadFollowing.contains(key))
+                continue;
+            m_threadFollowing.insert(key, -1);
+            m_client->queryThreadSubscription(roomId, rootId);
+            if (++asked >= 50)
+                break;
+        }
+        return;
+    }
     // Asking needs only the (room, root) pairs: building thread rows for
     // this scanned every room timeline and previewed every loaded event.
     int asked = 0;

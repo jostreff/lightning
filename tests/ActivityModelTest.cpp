@@ -3114,6 +3114,31 @@ private Q_SLOTS:
         QCOMPARE(h.client.threadQueries.size(), 7);
     }
 
+    void refreshThreadFollowingHonoursTheActiveSearchQuery()
+    {
+        Harness h;
+        const auto entry = [](const QString &id, const QString &root, const QString &preview,
+                              qint64 ts) {
+            return QVariantMap{
+                { QStringLiteral("eventId"), id },
+                { QStringLiteral("roomId"), kRoom },
+                { QStringLiteral("threadRootId"), root },
+                { QStringLiteral("senderId"), QStringLiteral("@bob:mock.local") },
+                { QStringLiteral("kind"), QStringLiteral("mention") },
+                { QStringLiteral("preview"), preview },
+                { QStringLiteral("timestampMs"), ts } };
+        };
+        h.model.seed({ entry(QStringLiteral("$needle"), QStringLiteral("$rootNeedle"),
+                             QStringLiteral("a needle in here"), 300),
+                       entry(QStringLiteral("$other"), QStringLiteral("$rootOther"),
+                             QStringLiteral("something else entirely"), 200) });
+        h.model.setProperty("searchQuery", QStringLiteral("needle"));
+        h.client.threadQueries.clear();
+        h.model.refreshThreadFollowing();
+        QCOMPARE(h.client.threadQueries,
+                 QStringList{ kRoom + QLatin1Char('|') + QStringLiteral("$rootNeedle") });
+    }
+
     // Perf sweep: every read receipt used to reset the whole activity model
     // (countChanged + thread revision) even when no row enters or leaves.
     // With unseen-only off, marking rows seen is a data change, not a reset.
