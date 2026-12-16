@@ -98,12 +98,15 @@ Item {
         }
         _motionFailed = true
     }
-    on_WantsMotionChanged: Qt.callLater(root._askMotion)
+    // Deferred by Timer, not Qt.callLater: destruction cancels it.
+    Timer { id: askMotionLater; interval: 0; onTriggered: root._askMotion() }
+    Timer { id: motionErrorLater; interval: 0; onTriggered: root._motionError() }
+    on_WantsMotionChanged: askMotionLater.restart()
     onImageSourceChanged: {
         _motionSrc = ""
         _motionFailed = false
         _motionRetried = false
-        Qt.callLater(root._askMotion)
+        askMotionLater.restart()
     }
 
     readonly property var scrim: {
@@ -185,7 +188,7 @@ Item {
                 onPlayingChanged: {
                     if (!motionImage.playing
                         && motionImage.status === AnimatedImage.Ready)
-                        Qt.callLater(root._askMotion)
+                        askMotionLater.restart()
                 }
                 fillMode: picture.fillMode
                 horizontalAlignment: picture.horizontalAlignment
@@ -198,7 +201,7 @@ Item {
                 autoTransform: true
                 onStatusChanged: {
                     if (status === AnimatedImage.Error)
-                        Qt.callLater(root._motionError)
+                        motionErrorLater.restart()
                 }
             }
         }

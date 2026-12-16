@@ -872,10 +872,13 @@ private:
         bool retransmit = true;
         int latencyMs = -1; // -1 keeps webrtcbin's latency
         int retryTimeoutMs = -1; // -1 keeps rtpjitterbuffer's automatic one
+        int minDelayMs = -1;
+        int minRetryTimeoutMs = -1;
         int maxRetries = -1;
     };
     static constexpr int kVideoJitterbufferMs = 400;
-    static constexpr int kVideoRtxRetryTimeoutMs = 40;
+    static constexpr int kVideoRtxMinDelayMs = 100;
+    static constexpr int kVideoRtxMinRetryTimeoutMs = 100;
     static constexpr int kVideoRtxMaxRetries = 8;
     static QHash<quint32, QString> ssrcKindsFromSdp(const QString &sdp);
     static JitterbufferChoice receiveJitterbuffer(const QString &kind);

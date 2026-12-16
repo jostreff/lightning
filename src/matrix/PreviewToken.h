@@ -31,9 +31,10 @@ enum class Kind : quint8 {
     Images,
     Attachments,
     StateSentence,
+    Call,
 };
 
-inline constexpr int kKindCount = int(Kind::StateSentence) + 1;
+inline constexpr int kKindCount = int(Kind::Call) + 1;
 
 inline bool isKnownKind(int value)
 {
@@ -273,6 +274,10 @@ inline QString render(Kind kind, const QString &arg)
             QT_TRANSLATE_N_NOOP("EventPreview", "%n attachment(s)"),
             QStringLiteral("%1 attachment"), QStringLiteral("%1 attachments"),
             arg.toInt());
+    case Kind::Call:
+        return arg == QLatin1String("ended")
+            ? t(QT_TRANSLATE_NOOP("EventPreview", "Call ended"))
+            : t(QT_TRANSLATE_NOOP("EventPreview", "Call started"));
     case Kind::StateSentence: {
         const QStringList parts = arg.split(QChar(0x1f));
         const QString actor = parts.value(1);
@@ -300,6 +305,7 @@ inline Kind kindFromWire(QStringView name)
     if (name == QLatin1String("poll_question")) return Kind::PollQuestion;
     if (name == QLatin1String("images")) return Kind::Images;
     if (name == QLatin1String("attachments")) return Kind::Attachments;
+    if (name == QLatin1String("call")) return Kind::Call;
     return Kind::Text;
 }
 

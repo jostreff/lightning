@@ -199,7 +199,8 @@ public:
 
 private:
     int layoutShortcutKey(const QKeyEvent &event) const;
-    bool routeLayoutShortcut(QWindow *window, QKeyEvent *event, int layoutKey);
+    bool routeLayoutShortcut(QWindow *window, QKeyEvent *event, int layoutKey,
+                             bool preferMapped = false);
     QString actionForKeyIn(ActionContext context, int key, int modifiers) const;
     QString baseSequenceFor(int key, int modifiers) const;
     static QString literalSequence(int key, int modifiers);

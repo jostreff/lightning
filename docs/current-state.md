@@ -175,9 +175,12 @@ panel → Threads list → pinned toolbar.
 **Unread.** Thread roots carry the SDK ThreadSummary's conservative
 receipt-based unread hint (dot in the room-timeline summary row and in the
 Threads view). Reading a thread at its latest reply sends ONE deduplicated
-THREADED read receipt via the SDK's focus-aware `mark_as_read` — never a
-room-wide receipt, so opening a thread can never incorrectly mark the room
-read. Exact unread reply counts, mention indicators, and a panel
+THREADED read receipt via the SDK's Thread-focused `mark_as_read`
+(wire-verified: the request carries `thread_id` == root) — never a room-wide
+receipt, so opening a thread can never incorrectly mark the room read.
+Servers that collapse `thread_id` in sync presentation (continuwuity,
+probed via API for gt17) make a threaded receipt look unthreaded in other
+clients' sync; that is server presentation, not this client's send. Exact unread reply counts, mention indicators, and a panel
 first-unread divider are NOT invented: SDK 0.18's thread summary does not
 supply them reliably (documented limitation).
 

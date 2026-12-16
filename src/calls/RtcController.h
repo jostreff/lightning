@@ -234,7 +234,8 @@ private:
 
     QPointer<MatrixClient> m_client;
     QHash<QString, RtcSessionData> m_sessions;
-    void noteUnresolvedIdentity(const QString &identity,
+    void noteUnresolvedIdentity(const QString &roomId,
+                                const QString &identity,
                                 const QString &reason) const;
 public:
     void forgetUnresolvedIdentityDiagnostics();
@@ -249,7 +250,17 @@ public:
 
 private:
     mutable QSet<QString> m_unresolvedIdentitiesLogged;
-    mutable QHash<QString, qint64> m_unresolvedIdentityFirstSeenMs;
+    // Identities resolved at least once this call: they were addressed, so a
+    // later miss is a membership gap the key lane re-reads, not this fault.
+    mutable QSet<QString> m_resolvedIdentities;
+    struct UnresolvedEpisode {
+        qint64 firstSeenMs = 0;
+        quint64 membershipGeneration = 0;
+        quint64 serverSnapshots = 0;
+    };
+    mutable QHash<QString, UnresolvedEpisode> m_unresolvedEpisodes;
+    QHash<QString, quint64> m_membershipGenerations;
+    QHash<QString, quint64> m_serverSnapshotCounts;
     qint64 m_unresolvedIdentityGraceMs = 5000;
 
     struct PendingRead {
