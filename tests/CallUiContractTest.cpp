@@ -9,6 +9,7 @@
 #include <QQmlContext>
 #include <QQmlExpression>
 #include <QQmlProperty>
+#include <QColor>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegularExpression>
@@ -20,6 +21,7 @@
 #include <QWindow>
 #include <QtTest>
 
+#include <cmath>
 #include <functional>
 
 #include <utility>
@@ -4342,6 +4344,109 @@ ApplicationWindow {
         QTest::keyClick(window, Qt::Key_Backtab);
         QVERIFY2(accept->hasActiveFocus(),
                  "Shift+Tab from Decline must return to Accept");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.calls()->state(),
+                                  CallController::State::Connecting, 3000);
+    }
+
+    void theAcceptRingStandsOutFromTheCardAndItsFill()
+    {
+        OfferMediaBackend media;
+        OutboundCallClient client;
+        AppController controller(AppController::MockBackend);
+        QVERIFY(logInMock(controller));
+        controller.calls()->setMediaBackend(&media);
+        controller.calls()->setClient(&client);
+        controller.calls()->setOwnUserId(QStringLiteral("@alice:mock.local"));
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QQmlComponent component(&engine);
+        component.setData(QByteArray(R"QML(
+import QtQuick
+import QtQuick.Controls
+import MatrixClient
+ApplicationWindow {
+    width: 800; height: 600
+    TextInput { objectName: "composer"; activeFocusOnTab: true; width: 200; height: 30 }
+    Item { objectName: "fillProbe"; property color fill: AppTheme.buttonPrimaryFill }
+    Column {
+        parent: Overlay.overlay
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        IncomingCallPrompt { objectName: "prompt" }
+    }
+}
+)QML"),
+                            QUrl(QStringLiteral("qrc:/ring-visibility-scene.qml")));
+        std::unique_ptr<QObject> sceneObject(component.create());
+        QVERIFY2(sceneObject, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(sceneObject.get());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+
+        auto *composer = sceneObject->findChild<QQuickItem *>(
+            QStringLiteral("composer"));
+        auto *accept = sceneObject->findChild<QQuickItem *>(
+            QStringLiteral("incomingCallPromptAccept"));
+        auto *prompt = sceneObject->findChild<QQuickItem *>(
+            QStringLiteral("prompt"));
+        QVERIFY(composer && accept && prompt);
+        composer->forceActiveFocus();
+        QVERIFY(composer->hasActiveFocus());
+
+        MemberInfo self;
+        self.userId = QStringLiteral("@alice:mock.local");
+        client.setRoomMemberForTest(kLegacyCallRoom, self);
+        CallSignal invite;
+        invite.kind = CallSignal::Kind::Invite;
+        invite.roomId = kLegacyCallRoom;
+        invite.eventId = QStringLiteral("$invite-ring-visibility");
+        invite.sender = QStringLiteral("@bob:mock.local");
+        invite.callId = QStringLiteral("ring-visibility-call");
+        invite.partyId = QStringLiteral("peer-party");
+        invite.lifetimeMs = 60000;
+        invite.originServerTs = QDateTime::currentMSecsSinceEpoch();
+        client.emitCallSignalForTest(invite);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.calls()->state(),
+                                  CallController::State::Ringing, 3000);
+        QTRY_VERIFY2_WITH_TIMEOUT(
+            accept->hasActiveFocus(),
+            "the ring must put keyboard focus on Accept", 3000);
+
+        auto *ring = accept->findChild<QQuickItem *>(
+            QStringLiteral("focusRing"));
+        QVERIFY2(ring && ring->property("visible").toBool(),
+                 "Accept must show its focus ring");
+        const QColor ringInk =
+            ring->property("border.color").value<QColor>();
+        const QColor card = prompt->property("color").value<QColor>();
+        auto *probe = sceneObject->findChild<QQuickItem *>(
+            QStringLiteral("fillProbe"));
+        QVERIFY(probe);
+        const QColor fill = probe->property("fill").value<QColor>();
+        const auto luminance = [](const QColor &c) {
+            const auto lin = [](double v) {
+                return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * lin(c.redF()) + 0.7152 * lin(c.greenF())
+                + 0.0722 * lin(c.blueF());
+        };
+        const auto contrast = [&luminance](const QColor &a, const QColor &b) {
+            const double la = luminance(a);
+            const double lb = luminance(b);
+            return (qMax(la, lb) + 0.05) / (qMin(la, lb) + 0.05);
+        };
+        QVERIFY2(contrast(ringInk, card) >= 3.0,
+                 qPrintable(QStringLiteral(
+                                "Accept ring %1 must stand out from the card %2")
+                                .arg(ringInk.name(), card.name())));
+        QVERIFY2(contrast(ringInk, fill) >= 1.5,
+                 qPrintable(QStringLiteral(
+                                "Accept ring %1 must stand out from its fill %2")
+                                .arg(ringInk.name(), fill.name())));
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_COMPARE_WITH_TIMEOUT(controller.calls()->state(),
                                   CallController::State::Connecting, 3000);
