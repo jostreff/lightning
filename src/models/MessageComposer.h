@@ -415,6 +415,25 @@ private:
     // asked for their rows: a finished row is marked sendRequested then.
     int m_pasteEncodePending = 0;
     bool m_pasteSendPending = false;
+    // Send target captured when send-pending was recorded: the send itself
+    // may clear the live reply/thread targets before the encode lands.
+    QString m_pasteReplyToEventId;
+    QString m_pasteThreadRootId;
+    void clearPasteSendPending()
+    {
+        m_pasteSendPending = false;
+        m_pasteReplyToEventId.clear();
+        m_pasteThreadRootId.clear();
+    }
+    void recordPasteSendPending()
+    {
+        if (m_pasteEncodePending <= 0)
+            return;
+        m_pasteSendPending = true;
+        const auto target = sendTarget();
+        m_pasteThreadRootId = target.first;
+        m_pasteReplyToEventId = target.second;
+    }
     QString m_replyingToEventId;
     QString m_replyingToSender;
     QString m_replyingToPreview;

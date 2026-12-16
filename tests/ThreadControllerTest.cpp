@@ -309,6 +309,25 @@ private Q_SLOTS:
         QTRY_COMPARE_WITH_TIMEOUT(controller.attachments()->rowCount(), 1,
                                   15000);
         controller.attachments()->removeAt(0);
+
+        // Send pressed while a second paste encodes: the text send cancels
+        // the live reply, so the landed image must carry the snapshot.
+        QTRY_COMPARE_WITH_TIMEOUT(controller.state(),
+                                  ThreadController::Ready, kSignalTimeoutMs);
+        auto *model = controller.model();
+        QVERIFY(model->rowCount(QModelIndex()) > 1);
+        const QString replyId = model
+            ->data(model->index(1, 0), TimelineModel::EventIdRole).toString();
+        QVERIFY(!replyId.isEmpty());
+        controller.beginReply(replyId);
+        QVERIFY(controller.inReply());
+        QVERIFY(controller.pasteFromClipboard());
+        QCOMPARE(controller.attachments()->rowCount(), 0);
+        controller.sendText(QStringLiteral("thread caption"));
+        QTRY_COMPARE_WITH_TIMEOUT(client.lastAttachmentReplyToForTest(),
+                                  replyId, 15000);
+        QTRY_COMPARE_WITH_TIMEOUT(controller.attachments()->rowCount(), 0,
+                                  15000);
         QGuiApplication::clipboard()->setText(QStringLiteral(""));
     }
 

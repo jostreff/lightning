@@ -511,8 +511,10 @@ bool MessageComposer::pasteFromClipboard()
                         --m_pasteEncodePending;
                         const bool drained = m_pasteEncodePending == 0;
                         const bool sendPending = m_pasteSendPending;
+                        const QString replyTo = m_pasteReplyToEventId;
+                        const QString threadRoot = m_pasteThreadRootId;
                         if (drained)
-                            m_pasteSendPending = false;
+                            clearPasteSendPending();
                         if (m_roomId != roomId
                             || m_dropGeneration != generation
                             || m_client != client || !m_client
@@ -530,12 +532,16 @@ bool MessageComposer::pasteFromClipboard()
                             Q_EMIT attachmentRejected(reason);
                             return;
                         }
-                        // A Send pressed while this encode ran owns the row.
+                        // A Send pressed while this encode ran owns the row,
+                        // with the target that send captured.
                         if (sendPending) {
                             auto &entries = m_attachments->entries();
                             if (!entries.isEmpty()) {
                                 entries.last().sendRequested = true;
-                                captureSendTarget(entries.last());
+                                if (!threadRoot.isEmpty())
+                                    entries.last().threadRootId = threadRoot;
+                                if (!replyTo.isEmpty())
+                                    entries.last().replyToEventId = replyTo;
                                 m_attachments->prioritizeSendPreparation(
                                     entries.last());
                             }
@@ -1333,7 +1339,7 @@ bool MessageComposer::finishParkedAttachment(quint64 opId, bool settled)
 void MessageComposer::discardAllAttachments()
 {
     ++m_dropGeneration;
-    m_pasteSendPending = false;
+    clearPasteSendPending();
     m_attachments->clearAll();
     for (const auto &entries : std::as_const(m_parkedAttachments))
         m_attachments->discardEntries(entries);
@@ -1496,8 +1502,7 @@ void MessageComposer::sendInternal(bool allowCommands)
                                   editBody, mentionIds, editSpec);
     } else {
         const bool captioned = takeTextAsCaption(body, mentionIds);
-        if (m_pasteEncodePending > 0)
-            m_pasteSendPending = true;
+        recordPasteSendPending();
         const bool hold = m_undoSendSeconds > 0 && !captioned
             && !body.isEmpty() && !hasAttachments()
             && m_pasteEncodePending == 0;
@@ -1541,8 +1546,7 @@ void MessageComposer::sendPrepared(const QString &body, const QString &html,
         m_client->editMessage(editTargetTimelineId(), m_editingEventId, body,
                               mentionUserIds, spec);
     } else {
-        if (m_pasteEncodePending > 0)
-            m_pasteSendPending = true;
+        recordPasteSendPending();
         if (m_undoSendSeconds > 0 && !hasAttachments()
             && m_pasteEncodePending == 0) {
             beginHeldSend(body, mentionUserIds, spec, true);
@@ -1787,7 +1791,7 @@ bool MessageComposer::executeCommand(const SlashCommands::Parse &parsed,
     };
     actions.clearComposer = [this] {
         ++m_dropGeneration;
-        m_pasteSendPending = false;
+        clearPasteSendPending();
         if (m_attachments)
             m_attachments->clearAll();
         stopTyping();

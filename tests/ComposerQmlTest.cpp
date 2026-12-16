@@ -2701,6 +2701,25 @@ private slots:
             counts.count() >= 2 && composer->attachments()->rowCount() == 0,
             15000);
 
+        // The send's reply target is captured when send-pending is recorded:
+        // the send itself clears the live reply before the encode lands.
+        composer->beginReply(QStringLiteral("$reply-target:mock.local"),
+                             QStringLiteral("Bob"),
+                             QStringLiteral("preview text"));
+        composer->setText(QStringLiteral("reply caption"));
+        QVERIFY(composer->pasteFromClipboard());
+        QCOMPARE(composer->attachments()->rowCount(), 0);
+        QSignalSpy replyCounts(composer->attachments(),
+                               &AttachmentQueueModel::countChanged);
+        composer->send();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            mock->lastAttachmentReplyToForTest(),
+            QStringLiteral("$reply-target:mock.local"), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            replyCounts.count() >= 2
+                && composer->attachments()->rowCount() == 0,
+            15000);
+
         // An explicit discard while the encode runs must not resurrect it.
         QVERIFY(composer->pasteFromClipboard());
         composer->discardAllAttachments();

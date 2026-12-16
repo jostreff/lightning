@@ -636,7 +636,7 @@ void ThreadController::sendTextInternal(const QString &body, bool allowCommands)
             };
             actions.clearComposer = [this] {
                 ++m_dropGeneration;
-                m_pasteSendPending = false;
+                clearPasteSendPending();
                 m_attachments->clearAll();
                 cancelReply();
                 clearComposerText();
@@ -673,8 +673,7 @@ void ThreadController::sendTextInternal(const QString &body, bool allowCommands)
             break;
         }
     }
-    if (m_pasteEncodePending > 0)
-        m_pasteSendPending = true;
+    recordPasteSendPending();
     const bool dispatched = dispatchAttachments();
     if (outBody.isEmpty()) {
         if (dispatched) {
@@ -693,8 +692,7 @@ void ThreadController::sendPrepared(const QString &body, const QString &html,
     if (!m_client || m_state == Closed || m_roomId.isEmpty()
         || m_rootEventId.isEmpty() || body.trimmed().isEmpty())
         return;
-    if (m_pasteEncodePending > 0)
-        m_pasteSendPending = true;
+    recordPasteSendPending();
     dispatchAttachments();
     sendThreadBody(body, mentionUserIds,
                    html.isEmpty()
@@ -960,8 +958,9 @@ bool ThreadController::pasteFromClipboard()
                         --m_pasteEncodePending;
                         const bool drained = m_pasteEncodePending == 0;
                         const bool sendPending = m_pasteSendPending;
+                        const QString replyTo = m_pasteReplyToEventId;
                         if (drained)
-                            m_pasteSendPending = false;
+                            clearPasteSendPending();
                         if (m_roomId != roomId || m_rootEventId != rootId
                             || m_dropGeneration != generation
                             || m_client != client || !m_client
@@ -983,9 +982,8 @@ bool ThreadController::pasteFromClipboard()
                             auto &entries = m_attachments->entries();
                             if (!entries.isEmpty()) {
                                 entries.last().sendRequested = true;
-                                if (!m_replyToEventId.isEmpty())
-                                    entries.last().replyToEventId
-                                        = m_replyToEventId;
+                                if (!replyTo.isEmpty())
+                                    entries.last().replyToEventId = replyTo;
                                 m_attachments->prioritizeSendPreparation(
                                     entries.last());
                             }
@@ -1314,7 +1312,7 @@ void ThreadController::pumpParked(const QString &key)
 void ThreadController::discardAllAttachments()
 {
     ++m_dropGeneration;
-    m_pasteSendPending = false;
+    clearPasteSendPending();
     m_attachments->clearAll();
     for (const auto &entries : std::as_const(m_parkedAttachments))
         m_attachments->discardEntries(entries);

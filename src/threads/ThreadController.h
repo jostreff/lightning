@@ -291,6 +291,21 @@ private:
     quint64 m_dropGeneration = 0;
     int m_pasteEncodePending = 0;
     bool m_pasteSendPending = false;
+    // Reply target captured when send-pending was recorded: the send itself
+    // may cancel the live reply before the encode lands.
+    QString m_pasteReplyToEventId;
+    void clearPasteSendPending()
+    {
+        m_pasteSendPending = false;
+        m_pasteReplyToEventId.clear();
+    }
+    void recordPasteSendPending()
+    {
+        if (m_pasteEncodePending <= 0)
+            return;
+        m_pasteSendPending = true;
+        m_pasteReplyToEventId = m_replyToEventId;
+    }
     QString m_failureCategory;
     QString m_replyToEventId;
     QString m_replyToSender;
