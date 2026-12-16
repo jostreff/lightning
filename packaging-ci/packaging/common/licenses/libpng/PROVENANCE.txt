@@ -1,0 +1,6 @@
+libpng is bundled in Lightning's packages (as a Homebrew dependency of the Qt
+or GStreamer runtime), and a Homebrew keg cannot be relied on to ship its
+licence text from share/, so the text is vendored HERE, in this repository,
+and staged by every package build from here.
+
+LICENSE.txt in this directory is pnggroup/libpng's own LICENSE (the libpng licence) verbatim. Taken from https://raw.githubusercontent.com/pnggroup/libpng/master/LICENSE

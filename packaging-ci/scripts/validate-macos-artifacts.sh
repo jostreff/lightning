@@ -443,8 +443,83 @@ check "OpenSSL's Apache-2.0 text is in the bundle" \
 check "the staged OpenSSL text is the Apache-2.0" \
     grep -q "Apache License" \
         "$APP_DIR/Contents/Resources/licenses/openssl/LICENSE.txt"
+check "freetype's FTL text is in the bundle" \
+    test -s "$APP_DIR/Contents/Resources/licenses/freetype/LICENSE.txt"
+check "the staged freetype text is the FTL" \
+    grep -q "The FreeType Project LICENSE" \
+        "$APP_DIR/Contents/Resources/licenses/freetype/LICENSE.txt"
+check "harfbuzz's licence is in the bundle" \
+    test -s "$APP_DIR/Contents/Resources/licenses/harfbuzz/LICENSE.txt"
+check "the staged harfbuzz text is its licence" \
+    grep -q "Old MIT" \
+        "$APP_DIR/Contents/Resources/licenses/harfbuzz/LICENSE.txt"
+check "hunspell's licence is in the bundle" \
+    test -s "$APP_DIR/Contents/Resources/licenses/hunspell/LICENSE.txt"
+check "the staged hunspell text is the LGPL" \
+    grep -q "GNU LESSER GENERAL PUBLIC LICENSE" \
+        "$APP_DIR/Contents/Resources/licenses/hunspell/LICENSE.txt"
+check "ICU's licence is in the bundle" \
+    test -s "$APP_DIR/Contents/Resources/licenses/icu4c/LICENSE.txt"
+check "the staged ICU text is the Unicode licence" \
+    grep -q "UNICODE LICENSE V3" \
+        "$APP_DIR/Contents/Resources/licenses/icu4c/LICENSE.txt"
+check "pcre2's licence is in the bundle" \
+    test -s "$APP_DIR/Contents/Resources/licenses/pcre2/LICENSE.txt"
+check "the staged pcre2 text is its licence" \
+    grep -q "PCRE2 Licence" \
+        "$APP_DIR/Contents/Resources/licenses/pcre2/LICENSE.txt"
+check "glib's licence is in the bundle" \
+    test -s "$APP_DIR/Contents/Resources/licenses/glib/LICENSE.txt"
+check "the staged glib text is the LGPL" \
+    grep -q "GNU LESSER GENERAL PUBLIC LICENSE" \
+        "$APP_DIR/Contents/Resources/licenses/glib/LICENSE.txt"
+check "libpng's licence is in the bundle" \
+    test -s "$APP_DIR/Contents/Resources/licenses/libpng/LICENSE.txt"
+check "the staged libpng text is its licence" \
+    grep -q "COPYRIGHT NOTICE, DISCLAIMER, and LICENSE" \
+        "$APP_DIR/Contents/Resources/licenses/libpng/LICENSE.txt"
+check "libjpeg-turbo's licence is in the bundle" \
+    test -s "$APP_DIR/Contents/Resources/licenses/jpeg-turbo/LICENSE.txt"
+check "the staged libjpeg-turbo text is its licence" \
+    grep -q "libjpeg-turbo Licenses" \
+        "$APP_DIR/Contents/Resources/licenses/jpeg-turbo/LICENSE.txt"
+check "libtiff's licence is in the bundle" \
+    test -s "$APP_DIR/Contents/Resources/licenses/libtiff/LICENSE.txt"
+check "the staged libtiff text is its licence" \
+    grep -q "LibTIFF license" \
+        "$APP_DIR/Contents/Resources/licenses/libtiff/LICENSE.txt"
+check "sqlite's licence is in the bundle" \
+    test -s "$APP_DIR/Contents/Resources/licenses/sqlite/LICENSE.txt"
+check "the staged sqlite text is the public-domain dedication" \
+    grep -q "public domain" \
+        "$APP_DIR/Contents/Resources/licenses/sqlite/LICENSE.txt"
+check "libwebp's licence is in the bundle" \
+    test -s "$APP_DIR/Contents/Resources/licenses/webp/LICENSE.txt"
+check "the staged libwebp text is its licence" \
+    grep -q "Copyright (c) 2010, Google Inc" \
+        "$APP_DIR/Contents/Resources/licenses/webp/LICENSE.txt"
+check "zstd's licence is in the bundle" \
+    test -s "$APP_DIR/Contents/Resources/licenses/zstd/LICENSE.txt"
+check "the staged zstd text is its licence" \
+    grep -q "For Zstandard software" \
+        "$APP_DIR/Contents/Resources/licenses/zstd/LICENSE.txt"
+check "expat's licence is in the bundle" \
+    test -s "$APP_DIR/Contents/Resources/licenses/expat/LICENSE.txt"
+check "the staged expat text is its licence" \
+    grep -q "Expat maintainers" \
+        "$APP_DIR/Contents/Resources/licenses/expat/LICENSE.txt"
+check "gettext's licence is in the bundle" \
+    test -s "$APP_DIR/Contents/Resources/licenses/gettext/LICENSE.txt"
+check "the staged gettext text is the GPL" \
+    grep -q "GNU GENERAL PUBLIC LICENSE" \
+        "$APP_DIR/Contents/Resources/licenses/gettext/LICENSE.txt"
+check "brotli's licence is in the bundle" \
+    test -s "$APP_DIR/Contents/Resources/licenses/brotli/LICENSE.txt"
+check "the staged brotli text is its licence" \
+    grep -q "Brotli Authors" \
+        "$APP_DIR/Contents/Resources/licenses/brotli/LICENSE.txt"
 # Swept destinations: counts printed per destination, and asserted in
-# combination (7 vendored below + swept >= 1); per-destination hard asserts
+# combination (37 vendored + swept >= 1); per-destination hard asserts
 # wait for a runner listing confirming each root ships licence-shaped files.
 swept_licence_count=0
 for subdir in "$APP_DIR/Contents/Resources/licenses"/*/; do
@@ -452,7 +527,9 @@ for subdir in "$APP_DIR/Contents/Resources/licenses"/*/; do
     swept="$(find "$subdir" -type f 2>/dev/null | wc -l | tr -d ' ')"
     printf '  licences/%s: %s file(s)\n' "$dest_name" "$swept"
     case "$dest_name" in
-        qt|openssl|lightning-gstreamer) ;;
+        qt|openssl|lightning-gstreamer|freetype|harfbuzz|hunspell|icu4c| \
+        pcre2|glib|libpng|jpeg-turbo|libtiff|sqlite|webp|zstd|expat| \
+        gettext|brotli) ;;
         *) swept_licence_count=$((swept_licence_count + swept)) ;;
     esac
 done
@@ -460,7 +537,7 @@ check "swept third-party licence files are staged" \
     test "$swept_licence_count" -ge 1
 licence_count="$(find "$APP_DIR/Contents/Resources/licenses" -type f 2>/dev/null | wc -l | tr -d ' ')"
 printf '  staged licence files: %s\n' "$licence_count"
-check "at least eight licence files are staged" test "$licence_count" -ge 8
+check "at least thirty-eight licence files are staged" test "$licence_count" -ge 38
 
 # --- signature ---------------------------------------------------------------
 # An invalid ad-hoc signature will not run on Apple Silicon at all.

@@ -384,13 +384,13 @@ while IFS= read -r macho; do
         # Record the origin formula for the licence sweeps; the rewrite
         # below erases the path it came from.
         case "$dep" in
-            "$BREW_PREFIX"/opt/*)
-                origin_rest="${dep#"$BREW_PREFIX"/opt/}"
+            "$BREW_PREFIX"/opt/*|/opt/homebrew/opt/*|/usr/local/opt/*)
+                origin_rest="${dep##*/opt/}"
                 printf '%s\n' "${origin_rest%%/*}" \
                     >>"$REPORT_DIR/brew-licence-formulae.txt"
                 ;;
-            "$BREW_PREFIX"/Cellar/*)
-                origin_rest="${dep#"$BREW_PREFIX"/Cellar/}"
+            "$BREW_PREFIX"/Cellar/*|/opt/homebrew/Cellar/*|/usr/local/Cellar/*)
+                origin_rest="${dep##*/Cellar/}"
                 printf '%s\n' "${origin_rest%%/*}" \
                     >>"$REPORT_DIR/brew-licence-formulae.txt"
                 ;;
@@ -510,6 +510,18 @@ mkdir -p "$LICENSE_DIR/openssl"
 install -m 0644 "$OPENSSL_LICENSE_SRC/LICENSE.txt" "$LICENSE_DIR/openssl/LICENSE.txt"
 install -m 0644 "$OPENSSL_LICENSE_SRC/PROVENANCE.txt" "$LICENSE_DIR/openssl/PROVENANCE.txt"
 
+# The brew dependencies below cannot be relied on to ship their text from
+# share/, so each is vendored like Qt's and OpenSSL's above.
+for vendored_lib in freetype harfbuzz hunspell icu4c pcre2 glib libpng \
+                    jpeg-turbo libtiff sqlite webp zstd expat gettext brotli; do
+    vendored_src="$ROOT/packaging-ci/packaging/common/licenses/$vendored_lib"
+    [[ -s "$vendored_src/LICENSE.txt" ]] \
+        || die "the vendored $vendored_lib licence is missing at $vendored_src: the bundle stages its binaries and must carry its licence"
+    mkdir -p "$LICENSE_DIR/$vendored_lib"
+    install -m 0644 "$vendored_src/LICENSE.txt" "$LICENSE_DIR/$vendored_lib/LICENSE.txt"
+    install -m 0644 "$vendored_src/PROVENANCE.txt" "$LICENSE_DIR/$vendored_lib/PROVENANCE.txt"
+done
+
 # Whatever licence text a bundled prefix ships. Reported in the counts.
 swept_licence_files=0
 stage_licences_from() {
@@ -535,20 +547,25 @@ stage_licences_from "$BREW_PREFIX/share/qt" "$BREW_PREFIX/share" brew-share
 brew_qt_license_files="$swept_licence_files"
 stage_licences_from "$OPENSSL_PREFIX/share" "$OPENSSL_PREFIX" openssl-prefix
 openssl_license_files="$swept_licence_files"
-# Brew dependencies macdeployqt bundled, recorded by origin formula in the
-# repair pass above; Qt and OpenSSL are swept/vendored separately.
+# Brew dependencies macdeployqt bundled: the origin formulae recorded in
+# the repair pass, unioned with the known Qt/GStreamer dependency formulae
+# (a dep macdeployqt already rewrote may leave no origin behind).
 brew_dep_license_files=0
-if [[ -f "$REPORT_DIR/brew-licence-formulae.txt" ]]; then
-    while IFS= read -r formula; do
-        case "$formula" in
-            qt|openssl|openssl@3|"") continue ;;
-        esac
-        stage_licences_from "$BREW_PREFIX/opt/$formula/share" \
-            "$BREW_PREFIX/opt/$formula" "brew-$formula"
-        brew_dep_license_files=$((brew_dep_license_files + swept_licence_files))
-    done < <(sort -u "$REPORT_DIR/brew-licence-formulae.txt")
-fi
-printf 'licences: staged Lightning GPL-3, vendored gst-plugins-good, Qt LGPL-3 and OpenSSL, and swept %s GStreamer-framework, %s Qt-prefix, %s brew-share-qt, %s OpenSSL-prefix and %s brew-dependency file(s)\n' \
+while IFS= read -r formula; do
+    case "$formula" in
+        qt|openssl|openssl@3|"") continue ;;
+    esac
+    stage_licences_from "$BREW_PREFIX/opt/$formula/share" \
+        "$BREW_PREFIX/opt/$formula" "brew-$formula"
+    brew_dep_license_files=$((brew_dep_license_files + swept_licence_files))
+done < <({
+    if [[ -f "$REPORT_DIR/brew-licence-formulae.txt" ]]; then
+        cat "$REPORT_DIR/brew-licence-formulae.txt"
+    fi
+    printf '%s\n' freetype harfbuzz hunspell icu4c glib libpng jpeg-turbo \
+        libtiff sqlite pcre2 webp zstd expat gettext brotli
+} | sort -u)
+printf 'licences: staged Lightning GPL-3, vendored gst-plugins-good, Qt LGPL-3, OpenSSL and brew-dependency licences, and swept %s GStreamer-framework, %s Qt-prefix, %s brew-share-qt, %s OpenSSL-prefix and %s brew-dependency file(s)\n' \
     "$gst_license_files" "$qt_license_files" "$brew_qt_license_files" \
     "$openssl_license_files" "$brew_dep_license_files"
 
