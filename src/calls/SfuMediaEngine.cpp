@@ -181,7 +181,16 @@ QString sdpCodecSummary(const QString &sdp)
 struct OfferedVideoSection {
     QString mid;
     QStringList encodings;
+    guint index = 0;
 };
+
+bool knownVideoEncoding(const QString &encoding)
+{
+    static const QSet<QString> known{
+        QStringLiteral("VP8"), QStringLiteral("VP9"),
+        QStringLiteral("H264"), QStringLiteral("AV1")};
+    return known.contains(encoding);
+}
 
 QList<OfferedVideoSection> offeredVideoSections(GstSDPMessage *message)
 {
@@ -192,6 +201,7 @@ QList<OfferedVideoSection> offeredVideoSections(GstSDPMessage *message)
         if (!media || qstrcmp(gst_sdp_media_get_media(media), "video") != 0)
             continue;
         OfferedVideoSection section;
+        section.index = i;
         if (const gchar *mid =
                 gst_sdp_media_get_attribute_val(media, "mid")) {
             section.mid = QString::fromUtf8(mid);
@@ -7526,26 +7536,56 @@ void SfuMediaEngine::applyRemoteDescription(Target target, const QString &kind,
              receivableVideoCodecs(m_encryptionRequired.load())) {
             receivable << codec.encoding;
         }
-        static const QSet<QString> known{
-            QStringLiteral("VP8"), QStringLiteral("VP9"),
-            QStringLiteral("H264"), QStringLiteral("AV1")};
         peer.declinedVideoSections.clear();
+        QStringList rejectedMids;
         for (const OfferedVideoSection &section :
              offeredVideoSections(message)) {
             bool anyReceivable = false;
             bool anyKnown = false;
             for (const QString &encoding : section.encodings) {
                 anyReceivable = anyReceivable || receivable.contains(encoding);
-                anyKnown = anyKnown || known.contains(encoding);
+                anyKnown = anyKnown || knownVideoEncoding(encoding);
             }
             if (anyReceivable)
                 continue;
             const QString offered = section.encodings.isEmpty()
                 ? QStringLiteral("<none>")
                 : section.encodings.join(QLatin1Char(','));
+            peer.declinedVideoSections.insert(section.mid,
+                                              section.encodings);
+            if (!anyKnown) {
+                // Port 0 rejects only this section; inactive too, as webrtcbin
+                // demands a fingerprint for its rejected copy unless inactive.
+                GstSDPMedia *media = const_cast<GstSDPMedia *>(
+                    gst_sdp_message_get_media(message, section.index));
+                if (media) {
+                    gst_sdp_media_set_port_info(
+                        media, 0, gst_sdp_media_get_num_ports(media));
+                    bool replaced = false;
+                    const guint mediaAttrs =
+                        gst_sdp_media_attributes_len(media);
+                    for (guint i = 0; i < mediaAttrs; ++i) {
+                        const GstSDPAttribute *attr =
+                            gst_sdp_media_get_attribute(media, i);
+                        if (!attr || !attr->key)
+                            continue;
+                        if (qstrcmp(attr->key, "sendonly") != 0
+                            && qstrcmp(attr->key, "sendrecv") != 0
+                            && qstrcmp(attr->key, "recvonly") != 0
+                            && qstrcmp(attr->key, "inactive") != 0)
+                            continue;
+                        GstSDPAttribute replacement{};
+                        gst_sdp_attribute_set(&replacement, "inactive", "");
+                        gst_sdp_media_replace_attribute(media, i, &replacement);
+                        replaced = true;
+                        break;
+                    }
+                    if (!replaced)
+                        gst_sdp_media_add_attribute(media, "inactive", "");
+                }
+                rejectedMids << section.mid;
+            }
             if (anyKnown) {
-                peer.declinedVideoSections.insert(section.mid,
-                                                  section.encodings);
                 if (!qEnvironmentVariableIsEmpty("LIGHTNING_CALL_TRACE")) {
                     qCInfo(lcSfuMedia)
                         << "call diagnosis: video section mid=" << section.mid
@@ -7558,8 +7598,35 @@ void SfuMediaEngine::applyRemoteDescription(Target target, const QString &kind,
                 qCInfo(lcSfuMedia)
                     << "call diagnosis: video section mid=" << section.mid
                     << "offers codecs this build does not know:" << offered
-                    << "— the answer will be refused."
+                    << "— rejecting that section so the rest of the call "
+                       "survives."
                     << "encrypted=" << m_encryptionRequired.load();
+            }
+        }
+        // A rejected mid leaves the bundle group too, or webrtcbin still
+        // treats the port-0 section as bundled and negotiates its codec.
+        if (!rejectedMids.isEmpty()) {
+            const guint attrs = gst_sdp_message_attributes_len(message);
+            for (guint i = 0; i < attrs; ++i) {
+                const GstSDPAttribute *attr =
+                    gst_sdp_message_get_attribute(message, i);
+                if (!attr || qstrcmp(attr->key, "group") != 0 || !attr->value)
+                    continue;
+                QStringList parts =
+                    QString::fromUtf8(attr->value)
+                        .split(QLatin1Char(' '), Qt::SkipEmptyParts);
+                if (parts.isEmpty()
+                    || parts.first() != QLatin1String("BUNDLE"))
+                    continue;
+                parts.removeIf([&rejectedMids](const QString &mid) {
+                    return rejectedMids.contains(mid);
+                });
+                gst_sdp_message_remove_attribute(message, i);
+                if (parts.size() > 1)
+                    gst_sdp_message_add_attribute(
+                        message, "group",
+                        parts.join(QLatin1Char(' ')).toUtf8().constData());
+                break;
             }
         }
     } else if (target == Target::Subscriber) {
@@ -7703,6 +7770,8 @@ void SfuMediaEngine::declineUndecodableVideoSections(Peer &peer)
             continue;
         QStringList capsList;
         for (const QString &encoding : declined.value()) {
+            if (!knownVideoEncoding(encoding))
+                continue;
             capsList << QStringLiteral("application/x-rtp,media=video,"
                                        "encoding-name=%1,clock-rate=90000")
                             .arg(encoding);
