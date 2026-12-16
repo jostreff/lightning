@@ -1001,8 +1001,10 @@ fn an_own_send_echo_does_not_rewrite_the_stores() {
             .await;
         timeline.room().send_queue().set_enabled(true);
         timeline
-            .send(matrix_sdk::ruma::events::room::message::RoomMessageEventContent::text_plain(
-                "t300send-echo",
+            .send(matrix_sdk::ruma::events::room::message::AnyMessageLikeEventContent::RoomMessage(
+                matrix_sdk::ruma::events::room::message::RoomMessageEventContent::text_plain(
+                    "t300send-echo",
+                ),
             ))
             .await
             .expect("the send is accepted");
