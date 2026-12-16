@@ -37,8 +37,8 @@ public:
 
     static QPixmap macTemplateBadged(const QPixmap &base, const QString &label);
 
-    bool showMessage(const QString &title, const QString &body,
-                     const QImage &image, bool platformSound);
+    virtual bool showMessage(const QString &title, const QString &body,
+                             const QImage &image, bool platformSound);
 
     static int balloonTimeoutMs(bool isMac);
 
@@ -46,7 +46,7 @@ public:
     // can: no current delivery is withdrawable (a legacy Windows balloon
     // promoted to the Action Center ignores NIM_MODIFY), so a no-op until
     // Windows delivery is a WinRT toast removable by tag/group.
-    void hideMessage(const QString &tag, const QString &group);
+    virtual void hideMessage(const QString &tag, const QString &group);
     // Whether hideMessage() can take a balloon down here. False until a
     // delivery exists that history-removal actually removes; where false,
     // an old balloon stays clickable, so NotificationManager cannot assume

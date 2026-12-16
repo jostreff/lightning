@@ -293,10 +293,9 @@ public:
     { m_balloonWithdrawableOverride = withdrawable ? 1 : 0; }
     void setBalloonHoldMsForTest(int ms) { m_balloonHoldOverrideMs = ms; }
     bool balloonOnScreenForTest() const { return m_balloonHold.isActive(); }
-    QString shownBalloonTagForTest() const { return m_shownBalloonTag; }
-    QString shownBalloonGroupForTest() const { return m_shownBalloonGroup; }
-    QStringList balloonHistoryRemovalsForTest() const
-    { return m_balloonHistoryRemovals; }
+    int shownBalloonCountForTest() const { return m_shownBalloons.size(); }
+    QString shownBalloonTagForTest(const QString &eventId) const;
+    QString shownBalloonGroupForTest(const QString &eventId) const;
     int pendingBalloonEntriesForTest() const
     { return int(m_balloonQueue.size()); }
     int pendingBalloonMessagesForTest() const;
@@ -497,7 +496,11 @@ private:
                             bool platformSound, const QString &accountKey);
     void noteBalloon(const QString &accountKey, const QVariantMap &payload,
                      const QString &tag, const QString &group);
-    void emitBalloonHistoryRemove();
+    static QString shownBalloonKey(const QString &accountKey,
+                                   const QVariantMap &payload);
+    void emitBalloonHistoryRemove(const QString &key);
+    void eraseShownBalloon(const QString &key);
+    void removeShownBalloonsFor(const QString &accountKey);
     struct Balloon {
         QString title;
         QString body;
@@ -529,9 +532,14 @@ private:
     bool m_balloonMayBeVisible = false;
     bool m_balloonIsCall = false;
     QList<Balloon> m_balloonQueue;
-    QString m_shownBalloonTag;
-    QString m_shownBalloonGroup;
-    QStringList m_balloonHistoryRemovals;
+    struct ShownBalloon {
+        QString tag;
+        QString group;
+        QVariantMap payload;
+        QString accountKey;
+    };
+    QHash<QString, ShownBalloon> m_shownBalloons;
+    QList<QString> m_shownBalloonOrder;
     bool m_trayShowsForTest = false;
     int m_droppedReplacements = 0;
     int m_trayAttempts = 0;
