@@ -2156,6 +2156,7 @@ private Q_SLOTS:
             out.syncMs = t.elapsed();
             out.exposed = proxy->rowCount();
             out.source = controller.timeline()->rowCount();
+            QMetaObject::invokeMethod(timeline, "releasePendingRows");
             out.settled = QTest::qWaitFor(
                 [&] {
                     return timeline->property("presentationReady").toBool()
@@ -2265,6 +2266,87 @@ private Q_SLOTS:
                 flagged << w;
         }
         QCOMPARE(flagged, QStringList{});
+    }
+
+    void viewportFillWaitsForRowReveal()
+    {
+        AppController controller(AppController::MockBackend);
+        const QString roomA = loginAndRoomIdAt(controller, 0);
+        QVERIFY(!roomA.isEmpty());
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        const QString roomB = QStringLiteral("!devs:mock.local");
+        const QString roomC = QStringLiteral("!dm-bob:mock.local");
+        controller.setCurrentRoomId(roomA);
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QSignalSpy createdSpy(&engine, &QQmlApplicationEngine::objectCreated);
+        engine.loadFromModule(QStringLiteral("MatrixClient"),
+                              QStringLiteral("TimelinePane"));
+        if (createdSpy.isEmpty())
+            QVERIFY(createdSpy.wait(kSignalTimeoutMs));
+        auto *root = qobject_cast<QQuickItem *>(
+            createdSpy.at(0).at(0).value<QObject *>());
+        QVERIFY(root != nullptr);
+        QQuickWindow window;
+        window.resize(700, 6000);
+        root->setParentItem(window.contentItem());
+        root->setSize(QSizeF(window.width(), window.height()));
+        window.show();
+        (void)QTest::qWaitForWindowExposed(&window, 2000);
+
+        auto *timeline = root->findChild<QQuickItem *>(
+            QStringLiteral("timelineListView"));
+        QVERIFY(timeline != nullptr);
+        auto *proxy = qobject_cast<ReverseListProxyModel *>(
+            controller.timelineView());
+        QVERIFY(proxy != nullptr);
+
+        mock->resetTimelineForTest(
+            roomB, textFixture(roomB, 599, "fillB", "fill probe"), 3);
+        mock->resetTimelineForTest(
+            roomC, textFixture(roomC, 40, "fillC", "small fill probe"), 3);
+        QVERIFY(mock->canPaginate(roomB));
+        QVERIFY(mock->canPaginate(roomC));
+        QTest::qWait(50);
+
+        controller.setCurrentRoomId(roomB);
+        QCOMPARE(proxy->rowCount(), 32);
+        QVERIFY(!proxy->revealIdle());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("height").toReal()
+                > timeline->property("contentHeight").toReal(),
+            5000);
+        const double exposedHeight = timeline->property("contentHeight").toReal();
+        const double viewportHeight = timeline->property("height").toReal();
+        QVERIFY2(viewportHeight > exposedHeight,
+                 qPrintable(QStringLiteral("precondition: viewport %1 must "
+                                           "exceed the exposed rows' %2")
+                                .arg(viewportHeight)
+                                .arg(exposedHeight)));
+        QTest::qWait(300);
+        QVERIFY(!proxy->revealIdle());
+        QVERIFY(!mock->paginating(roomB));
+        QCOMPARE(controller.timeline()->rowCount(), 599);
+
+        controller.setCurrentRoomId(roomC);
+        QVERIFY(QTest::qWaitFor([&] { return proxy->revealIdle(); }, 30000));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("contentHeight").toReal()
+                < timeline->property("height").toReal(),
+            5000);
+        QVERIFY2(timeline->property("contentHeight").toReal()
+                     < timeline->property("height").toReal(),
+                 "precondition: the small source must leave the tall "
+                 "viewport genuinely unfilled after reveal");
+        QVERIFY2(QTest::qWaitFor(
+                     [&] {
+                         return mock->paginating(roomC)
+                             || controller.timeline()->rowCount() > 40;
+                     },
+                     5000),
+                 "no viewport fill was dispatched once the reveal completed");
     }
 
     void pointerDeliveryCostDoesNotGrowWithLoadedRows()
