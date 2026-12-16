@@ -181,7 +181,16 @@ QString sdpCodecSummary(const QString &sdp)
 struct OfferedVideoSection {
     QString mid;
     QStringList encodings;
+    guint index = 0;
 };
+
+bool knownVideoEncoding(const QString &encoding)
+{
+    static const QSet<QString> known{
+        QStringLiteral("VP8"), QStringLiteral("VP9"),
+        QStringLiteral("H264"), QStringLiteral("AV1")};
+    return known.contains(encoding);
+}
 
 QList<OfferedVideoSection> offeredVideoSections(GstSDPMessage *message)
 {
@@ -192,6 +201,7 @@ QList<OfferedVideoSection> offeredVideoSections(GstSDPMessage *message)
         if (!media || qstrcmp(gst_sdp_media_get_media(media), "video") != 0)
             continue;
         OfferedVideoSection section;
+        section.index = i;
         if (const gchar *mid =
                 gst_sdp_media_get_attribute_val(media, "mid")) {
             section.mid = QString::fromUtf8(mid);
@@ -7518,9 +7528,6 @@ void SfuMediaEngine::applyRemoteDescription(Target target, const QString &kind,
              receivableVideoCodecs(m_encryptionRequired.load())) {
             receivable << codec.encoding;
         }
-        static const QSet<QString> known{
-            QStringLiteral("VP8"), QStringLiteral("VP9"),
-            QStringLiteral("H264"), QStringLiteral("AV1")};
         peer.declinedVideoSections.clear();
         for (const OfferedVideoSection &section :
              offeredVideoSections(message)) {
@@ -7528,16 +7535,25 @@ void SfuMediaEngine::applyRemoteDescription(Target target, const QString &kind,
             bool anyKnown = false;
             for (const QString &encoding : section.encodings) {
                 anyReceivable = anyReceivable || receivable.contains(encoding);
-                anyKnown = anyKnown || known.contains(encoding);
+                anyKnown = anyKnown || knownVideoEncoding(encoding);
             }
             if (anyReceivable)
                 continue;
             const QString offered = section.encodings.isEmpty()
                 ? QStringLiteral("<none>")
                 : section.encodings.join(QLatin1Char(','));
+            peer.declinedVideoSections.insert(section.mid,
+                                              section.encodings);
+            if (!anyKnown) {
+                // Port 0 rejects only this section; webrtcbin has no payloader
+                // for an unknown codec and refuses an answer naming it.
+                GstSDPMedia *media = const_cast<GstSDPMedia *>(
+                    gst_sdp_message_get_media(message, section.index));
+                if (media)
+                    gst_sdp_media_set_port_info(
+                        media, 0, gst_sdp_media_get_num_ports(media));
+            }
             if (anyKnown) {
-                peer.declinedVideoSections.insert(section.mid,
-                                                  section.encodings);
                 if (!qEnvironmentVariableIsEmpty("LIGHTNING_CALL_TRACE")) {
                     qCInfo(lcSfuMedia)
                         << "call diagnosis: video section mid=" << section.mid
@@ -7550,7 +7566,8 @@ void SfuMediaEngine::applyRemoteDescription(Target target, const QString &kind,
                 qCInfo(lcSfuMedia)
                     << "call diagnosis: video section mid=" << section.mid
                     << "offers codecs this build does not know:" << offered
-                    << "— the answer will be refused."
+                    << "— rejecting that section so the rest of the call "
+                       "survives."
                     << "encrypted=" << m_encryptionRequired.load();
             }
         }
@@ -7695,6 +7712,8 @@ void SfuMediaEngine::declineUndecodableVideoSections(Peer &peer)
             continue;
         QStringList capsList;
         for (const QString &encoding : declined.value()) {
+            if (!knownVideoEncoding(encoding))
+                continue;
             capsList << QStringLiteral("application/x-rtp,media=video,"
                                        "encoding-name=%1,clock-rate=90000")
                             .arg(encoding);
