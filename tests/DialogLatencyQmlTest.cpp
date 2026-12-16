@@ -201,12 +201,14 @@ void collectItems(QQuickItem *parent, QList<QQuickItem *> *out)
     }
 }
 
-// Runs the event loop until ready() or the cap; returns elapsed ms.
-template <typename Ready>
-qint64 timeUntil(Ready ready, int capMs = kSignalTimeoutMs)
+// Timed from before the (possibly synchronous, GUI-thread-blocking) invoke
+// until ready() holds or the cap expires; returns elapsed ms.
+template <typename Invoke, typename Ready>
+qint64 timeInvokeAndUntil(Invoke invoke, Ready ready, int capMs = kSignalTimeoutMs)
 {
     QElapsedTimer timer;
     timer.start();
+    invoke();
     while (!ready()) {
         if (timer.elapsed() > capMs)
             break;
@@ -302,26 +304,29 @@ private Q_SLOTS:
 
         // New conversation: first open, close, reopen, tab switches.
         auto *creation = dialog("creationDialog");
-        QMetaObject::invokeMethod(creation, "openDialog",
-                                  Q_ARG(QVariant, QVariant(QStringLiteral("dm"))),
-                                  Q_ARG(QVariant, QVariant()));
-        qint64 ms = timeUntil([&] { return item("dmUserPicker") != nullptr; });
+        qint64 ms = timeInvokeAndUntil(
+            [&] {
+                QMetaObject::invokeMethod(creation, "openDialog",
+                                          Q_ARG(QVariant, QVariant(QStringLiteral("dm"))),
+                                          Q_ARG(QVariant, QVariant()));
+            },
+            [&] { return item("dmUserPicker") != nullptr; });
         qInfo("PERF newConversation firstOpenDmTabMs=%lld", static_cast<long long>(ms));
         QVERIFY2(item("dmUserPicker"), "dm tab never appeared");
         QTRY_VERIFY(creation->property("visible").toBool());
 
-        {
-            QElapsedTimer timer;
-            timer.start();
-            QMetaObject::invokeMethod(creation, "close");
-            timeUntil([&] { return !creation->property("visible").toBool(); });
-            qInfo("PERF newConversation closeMs=%lld", static_cast<long long>(timer.elapsed()));
-        }
+        ms = timeInvokeAndUntil(
+            [&] { QMetaObject::invokeMethod(creation, "close"); },
+            [&] { return !creation->property("visible").toBool(); });
+        qInfo("PERF newConversation closeMs=%lld", static_cast<long long>(ms));
 
-        QMetaObject::invokeMethod(creation, "openDialog",
-                                  Q_ARG(QVariant, QVariant(QStringLiteral("dm"))),
-                                  Q_ARG(QVariant, QVariant()));
-        ms = timeUntil([&] { return item("dmUserPicker") != nullptr; });
+        ms = timeInvokeAndUntil(
+            [&] {
+                QMetaObject::invokeMethod(creation, "openDialog",
+                                          Q_ARG(QVariant, QVariant(QStringLiteral("dm"))),
+                                          Q_ARG(QVariant, QVariant()));
+            },
+            [&] { return item("dmUserPicker") != nullptr; });
         qInfo("PERF newConversation reopenDmTabMs=%lld", static_cast<long long>(ms));
         QVERIFY(item("dmUserPicker"));
 
@@ -329,9 +334,12 @@ private Q_SLOTS:
             const char *tabItem = qstrcmp(mode, "room") == 0 ? "roomTab"
                 : qstrcmp(mode, "space") == 0 ? "spaceTab"
                                               : "dmTab";
-            QMetaObject::invokeMethod(creation, "switchMode",
-                                      Q_ARG(QVariant, QVariant(QString::fromLatin1(mode))));
-            ms = timeUntil([&] { return item(tabItem) != nullptr; });
+            ms = timeInvokeAndUntil(
+                [&] {
+                    QMetaObject::invokeMethod(creation, "switchMode",
+                                              Q_ARG(QVariant, QVariant(QString::fromLatin1(mode))));
+                },
+                [&] { return item(tabItem) != nullptr; });
             qInfo("PERF newConversation switchTo%sMs=%lld", mode, static_cast<long long>(ms));
             QVERIFY2(item(tabItem), mode);
         }
@@ -340,11 +348,12 @@ private Q_SLOTS:
 
         // Invite people.
         auto *invite = dialog("inviteDialog");
-        QMetaObject::invokeMethod(invite, "openFor",
-                                  Q_ARG(QVariant, QVariant(QStringLiteral("!general:mock.local"))));
-        ms = timeUntil([&] {
-            return invite->property("visible").toBool() && item("invitePeoplePicker");
-        });
+        ms = timeInvokeAndUntil(
+            [&] {
+                QMetaObject::invokeMethod(invite, "openFor",
+                                          Q_ARG(QVariant, QVariant(QStringLiteral("!general:mock.local"))));
+            },
+            [&] { return invite->property("visible").toBool() && item("invitePeoplePicker"); });
         qInfo("PERF invitePeople openMs=%lld", static_cast<long long>(ms));
         QVERIFY(invite->property("visible").toBool());
         QMetaObject::invokeMethod(invite, "close");
@@ -352,11 +361,12 @@ private Q_SLOTS:
 
         // Join by address (discover dialog, address mode).
         auto *discover = dialog("discoverDialog");
-        QMetaObject::invokeMethod(discover, "openDialog",
-                                  Q_ARG(QVariant, QVariant(QStringLiteral("address"))));
-        ms = timeUntil([&] {
-            return discover->property("visible").toBool() && item("roomAddressField");
-        });
+        ms = timeInvokeAndUntil(
+            [&] {
+                QMetaObject::invokeMethod(discover, "openDialog",
+                                          Q_ARG(QVariant, QVariant(QStringLiteral("address"))));
+            },
+            [&] { return discover->property("visible").toBool() && item("roomAddressField"); });
         qInfo("PERF discoverJoin addressOpenMs=%lld", static_cast<long long>(ms));
         QVERIFY(discover->property("visible").toBool());
         QMetaObject::invokeMethod(discover, "close");
@@ -364,14 +374,17 @@ private Q_SLOTS:
 
         // Leave confirm.
         auto *leave = dialog("leaveDialog");
-        QMetaObject::invokeMethod(leave, "openFor",
-                                  Q_ARG(QString, QStringLiteral("!general:mock.local")),
-                                  Q_ARG(QString, QStringLiteral("General")),
-                                  Q_ARG(int, 1),
-                                  Q_ARG(QString, QStringLiteral("invite")),
-                                  Q_ARG(int, 0),
-                                  Q_ARG(bool, false));
-        ms = timeUntil([&] { return leave->property("visible").toBool(); });
+        ms = timeInvokeAndUntil(
+            [&] {
+                QMetaObject::invokeMethod(leave, "openFor",
+                                          Q_ARG(QVariant, QVariant(QStringLiteral("!general:mock.local"))),
+                                          Q_ARG(QVariant, QVariant(QStringLiteral("General"))),
+                                          Q_ARG(QVariant, QVariant(1)),
+                                          Q_ARG(QVariant, QVariant(QStringLiteral("invite"))),
+                                          Q_ARG(QVariant, QVariant(0)),
+                                          Q_ARG(QVariant, QVariant(false)));
+            },
+            [&] { return leave->property("visible").toBool(); });
         qInfo("PERF leaveConfirm openMs=%lld", static_cast<long long>(ms));
         QVERIFY(leave->property("visible").toBool());
         auto *body = item("leaveRoomConfirmBody");
@@ -395,10 +408,13 @@ private Q_SLOTS:
                                {QStringLiteral("y"), 100.0},
                                {QStringLiteral("width"), 40.0},
                                {QStringLiteral("height"), 40.0}};
-        QMetaObject::invokeMethod(popover, "openFor",
-                                  Q_ARG(QVariant, member),
-                                  Q_ARG(QVariant, rect));
-        ms = timeUntil([&] { return popover->property("visible").toBool(); });
+        ms = timeInvokeAndUntil(
+            [&] {
+                QMetaObject::invokeMethod(popover, "openFor",
+                                          Q_ARG(QVariant, member),
+                                          Q_ARG(QVariant, rect));
+            },
+            [&] { return popover->property("visible").toBool(); });
         qInfo("PERF memberProfile openMs=%lld", static_cast<long long>(ms));
         QVERIFY(popover->property("visible").toBool());
         QMetaObject::invokeMethod(popover, "close");
@@ -491,13 +507,14 @@ private Q_SLOTS:
         QVERIFY(screen);
         QTRY_VERIFY(item("shortcutsHeading") == nullptr);
 
-        screen->setProperty("section", QStringLiteral("shortcuts"));
-        const qint64 ms = timeUntil([&] { return item("shortcutsHeading") != nullptr; });
+        const qint64 ms = timeInvokeAndUntil(
+            [&] { screen->setProperty("section", QStringLiteral("shortcuts")); },
+            [&] { return item("shortcutsHeading") != nullptr; });
         qInfo("PERF settingsShortcuts openMs=%lld rowsAtHeading=%d",
               static_cast<long long>(ms), countShortcutRows());
         QVERIFY(item("shortcutsHeading"));
 
-        const qint64 rowsMs = timeUntil([&] { return countShortcutRows() > 100; });
+        const qint64 rowsMs = timeInvokeAndUntil([] {}, [&] { return countShortcutRows() > 100; });
         qInfo("PERF settingsShortcuts rowsBuiltMs=%lld rows=%d",
               static_cast<long long>(rowsMs), countShortcutRows());
         QVERIFY2(countShortcutRows() > 100, "shortcut rows never built");
