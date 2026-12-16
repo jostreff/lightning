@@ -1584,7 +1584,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12713"/>
+        <location filename="../src/app/AppController.cpp" line="+12716"/>
         <source>Room invitation</source>
         <translation>Undangan ruang</translation>
     </message>
@@ -1706,7 +1706,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Panggilan masuk</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-9558"/>
+        <location filename="../src/app/AppController.cpp" line="-9561"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>Keluar dibatalkan karena akun berubah. Tidak ada yang diatur ulang.</translation>
     </message>
@@ -1726,7 +1726,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Anda melewatkan panggilan suara di %1</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+850"/>
+        <location filename="../src/app/AppController.cpp" line="+851"/>
         <source>The room was created, but adding it to the Space failed.</source>
         <translation>Ruang berhasil dibuat, tetapi gagal ditambahkan ke Space.</translation>
     </message>
@@ -1758,13 +1758,13 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     <message>
         <location line="+1"/>
         <location line="+46"/>
-        <location line="+7809"/>
+        <location line="+7811"/>
         <location line="+1316"/>
         <source>Not connected</source>
         <translation>Tidak terhubung</translation>
     </message>
     <message>
-        <location line="-9168"/>
+        <location line="-9170"/>
         <source>Connecting…</source>
         <translation>Menghubungkan…</translation>
     </message>
@@ -1835,27 +1835,27 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     </message>
     <message>
         <location line="+4"/>
-        <location line="+6161"/>
+        <location line="+6163"/>
         <location line="+9"/>
         <source>Lightning could not read the selected file.</source>
         <translation>Lightning tidak dapat membaca berkas yang dipilih.</translation>
     </message>
     <message>
-        <location line="-6167"/>
+        <location line="-6169"/>
         <location line="+23"/>
-        <location line="+6159"/>
+        <location line="+6161"/>
         <source>A room-key import is already in progress.</source>
         <translation>Impor kunci ruang sedang berlangsung.</translation>
     </message>
     <message>
-        <location line="-6179"/>
-        <location line="+6180"/>
+        <location line="-6181"/>
+        <location line="+6182"/>
         <location line="+1368"/>
         <source>Not signed in.</source>
         <translation>Belum masuk.</translation>
     </message>
     <message>
-        <location line="-7543"/>
+        <location line="-7545"/>
         <source>Room-key import failed.</source>
         <translation>Impor kunci ruang gagal.</translation>
     </message>
@@ -1870,7 +1870,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+2312"/>
+        <location line="+2313"/>
         <source>No answer.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1920,7 +1920,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+1681"/>
+        <location line="+1682"/>
         <source>The image is too large — %1×%1 at most.</source>
         <translation>Gambar terlalu besar — maksimal %1×%1.</translation>
     </message>
@@ -1941,19 +1941,19 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Gunakan tanggal yang valid dengan format YYYY-MM-DD, dengan “Dari” tidak setelah “Sampai”.</translation>
     </message>
     <message>
-        <location line="-8658"/>
-        <location line="+3783"/>
+        <location line="-8661"/>
+        <location line="+3784"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-4765"/>
-        <location line="+8318"/>
+        <location line="-4766"/>
+        <location line="+8320"/>
         <source>All tab slots are in use. Close a tab before opening another.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7335"/>
+        <location line="-7337"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>Ini adalah notifikasi uji. Jika Anda dapat membacanya, notifikasi desktop berfungsi.</translation>
     </message>
@@ -1968,7 +1968,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Panggilan dimulai</translation>
     </message>
     <message>
-        <location line="+1123"/>
+        <location line="+1124"/>
         <source>Joined the space</source>
         <translation>Bergabung ke space</translation>
     </message>
@@ -1983,7 +1983,7 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+972"/>
+        <location line="+973"/>
         <source>No signed-in account can open this link.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2122,19 +2122,19 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
     </message>
     <message>
         <location line="+8"/>
-        <location line="+2627"/>
+        <location line="+2628"/>
         <location line="+41"/>
         <location line="+201"/>
         <source>This build has no Rust SDK backend.</source>
         <translation>Build ini tidak memiliki backend Rust SDK.</translation>
     </message>
     <message>
-        <location line="-2565"/>
+        <location line="-2566"/>
         <source>That message is no longer available; showing the latest messages.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+219"/>
+        <location line="+220"/>
         <source>No archive is open.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2389,8 +2389,8 @@ Tindakan ini tidak menyentuh kunci enkripsi, sesi masuk, atau pesan apa pun di s
         <translation>Nama tampilan dibatasi hingga %1 karakter.</translation>
     </message>
     <message>
-        <location line="-7350"/>
-        <location line="+7518"/>
+        <location line="-7352"/>
+        <location line="+7520"/>
         <location line="+987"/>
         <location line="+572"/>
         <source>That account is not signed in on this device.</source>
@@ -20684,7 +20684,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <location line="+33"/>
         <location line="+28"/>
         <location line="+46"/>
-        <location line="+1101"/>
+        <location line="+1176"/>
         <location line="+26"/>
         <source>Unknown room: %1</source>
         <translation>Ruang tidak dikenal: %1</translation>
@@ -20710,7 +20710,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Pesan lama #%1 (halaman %2)</translation>
     </message>
     <message>
-        <location line="+1684"/>
+        <location line="+1748"/>
         <source>You joined the room.</source>
         <translation>Anda bergabung ke ruang.</translation>
     </message>
@@ -23005,6 +23005,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
     </message>
     <message>
         <location line="+6"/>
+        <location filename="../src/app/RoomPollsController.cpp" line="+12"/>
         <source>The server is rate limiting this action. Try again shortly.</source>
         <translation>Server membatasi laju tindakan ini. Coba lagi sebentar.</translation>
     </message>
@@ -23020,6 +23021,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
     </message>
     <message>
         <location line="+3"/>
+        <location filename="../src/app/RoomPollsController.cpp" line="+4"/>
         <source>Could not reach the server. Try again.</source>
         <translation>Tidak dapat menghubungi server. Coba lagi.</translation>
     </message>
@@ -28112,7 +28114,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
 <context>
     <name>RoomInfoPanel</name>
     <message>
-        <location filename="../qml/RoomInfoPanel.qml" line="+287"/>
+        <location filename="../qml/RoomInfoPanel.qml" line="+299"/>
         <source>Choose room avatar</source>
         <translation>Pilih avatar ruang</translation>
     </message>
@@ -28142,7 +28144,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Tutup informasi ruang</translation>
     </message>
     <message>
-        <location line="-309"/>
+        <location line="-321"/>
         <source>Overview</source>
         <translation>Ikhtisar</translation>
     </message>
@@ -28152,7 +28154,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Tersemat</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+3"/>
         <source>People</source>
         <translation>Orang</translation>
     </message>
@@ -28162,7 +28164,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Media</translation>
     </message>
     <message>
-        <location line="+417"/>
+        <location line="+427"/>
         <source>Notifications</source>
         <translation>Notifikasi</translation>
     </message>
@@ -28225,22 +28227,27 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Tidak terenkripsi</translation>
     </message>
     <message>
-        <location line="-596"/>
+        <location line="-606"/>
         <source>Widgets</source>
         <translation>Widget</translation>
     </message>
     <message>
-        <location line="+2240"/>
+        <location line="+2497"/>
         <source>Open</source>
         <translation>Buka</translation>
     </message>
     <message>
-        <location line="-1538"/>
+        <location line="-1785"/>
         <source>Export room…</source>
         <translation>Ekspor ruang…</translation>
     </message>
     <message>
-        <location line="-611"/>
+        <location line="-716"/>
+        <source>Polls</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+105"/>
         <source>Anyone can read this room&apos;s history without joining, even though not everyone can join it.</source>
         <translation>Siapa pun dapat membaca riwayat ruang ini tanpa bergabung, meskipun tidak semua orang dapat bergabung.</translation>
     </message>
@@ -28494,13 +28501,13 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
     </message>
     <message>
         <location line="+21"/>
-        <location line="+818"/>
+        <location line="+1065"/>
         <location line="+101"/>
         <source>Remove</source>
         <translation>Hapus</translation>
     </message>
     <message>
-        <location line="-899"/>
+        <location line="-1146"/>
         <source>#another-name</source>
         <translation>#nama-lain</translation>
     </message>
@@ -28653,7 +28660,66 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Lepas sematan</translation>
     </message>
     <message>
-        <location line="+41"/>
+        <location line="+26"/>
+        <source>Showing polls from the last %1 days</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>Active</source>
+        <translation type="unfinished">Aktif</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Past</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+33"/>
+        <source>No active polls in this window.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>No past polls in this window.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <location line="+103"/>
+        <source>%n vote(s)</source>
+        <translation type="unfinished">
+            <numerusform>%n suara</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>You voted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Ended</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>In thread</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+34"/>
+        <location line="+1"/>
+        <location line="+594"/>
+        <source>End poll</source>
+        <translation type="unfinished">Akhiri jajak pendapat</translation>
+    </message>
+    <message>
+        <location line="-580"/>
+        <source>Look further back</source>
+        <translation type="unfinished">Cari lebih jauh ke belakang</translation>
+    </message>
+    <message>
+        <location line="+36"/>
         <source>Type name…</source>
         <translation>Ketik nama…</translation>
     </message>
@@ -28728,12 +28794,22 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>%1 (%2), %3</translation>
     </message>
     <message>
-        <location line="-115"/>
+        <location line="+356"/>
+        <source>End poll?</source>
+        <translation type="unfinished">Akhiri jajak pendapat?</translation>
+    </message>
+    <message>
+        <location line="+17"/>
+        <source>This closes voting and publishes the result. A poll cannot be reopened.</source>
+        <translation type="unfinished">Ini menutup pemungutan suara dan mempublikasikan hasilnya. Jajak pendapat tidak dapat dibuka kembali.</translation>
+    </message>
+    <message>
+        <location line="-488"/>
         <source>Invite people to this room</source>
         <translation>Undang orang ke ruang ini</translation>
     </message>
     <message>
-        <location line="-840"/>
+        <location line="-1087"/>
         <source>Members of selected spaces can join</source>
         <translation>Anggota space yang dipilih dapat bergabung</translation>
     </message>
@@ -28813,7 +28889,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
         <translation>Tingkatkan ruang…</translation>
     </message>
     <message>
-        <location line="+573"/>
+        <location line="+820"/>
         <source>Invite people</source>
         <translation>Undang orang</translation>
     </message>
@@ -28889,6 +28965,7 @@ Keluar lalu masuk lagi adalah satu-satunya perbaikan.</translation>
     </message>
     <message>
         <location line="+8"/>
+        <location line="+50"/>
         <source>Cancel</source>
         <translation>Batal</translation>
     </message>
@@ -30879,12 +30956,12 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         <location line="+7"/>
         <location line="+10"/>
         <location line="+51"/>
-        <location line="+3559"/>
+        <location line="+3564"/>
         <source>Lightning could not completely reset the local session for this account. Check the application logs and filesystem permissions, then try again.</source>
         <translation>Lightning tidak dapat mereset sepenuhnya sesi lokal untuk akun ini. Periksa log aplikasi dan izin sistem berkas, lalu coba lagi.</translation>
     </message>
     <message>
-        <location line="-3573"/>
+        <location line="-3578"/>
         <source>Local Lightning session rebuilt. The previous encryption store was moved aside, not deleted, and is still in this account&apos;s data directory. You can sign in again.</source>
         <translation>Sesi Lightning lokal telah dibangun ulang. Penyimpanan enkripsi sebelumnya disingkirkan, bukan dihapus, dan masih ada di direktori data akun ini. Anda dapat masuk lagi.</translation>
     </message>
@@ -30897,7 +30974,7 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         <location line="+199"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+6863"/>
+        <location line="+6873"/>
         <location line="+161"/>
         <location line="+48"/>
         <location line="+27"/>
@@ -30906,15 +30983,15 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         <translation>Belum masuk.</translation>
     </message>
     <message>
-        <location line="-7366"/>
+        <location line="-7376"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+7161"/>
+        <location line="+7171"/>
         <source>Unknown room: %1</source>
         <translation>Ruang tidak dikenal: %1</translation>
     </message>
     <message>
-        <location line="-7368"/>
+        <location line="-7378"/>
         <location line="+59"/>
         <location line="+152"/>
         <source>Cannot send to encrypted rooms yet: Rust SDK encrypted send is not verified.</source>
@@ -30922,7 +30999,7 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
     </message>
     <message>
         <location line="+971"/>
-        <location line="+4219"/>
+        <location line="+4224"/>
         <location line="+98"/>
         <source>The sticker could not be sent.</source>
         <translation>Stiker tidak dapat dikirim.</translation>
@@ -31031,7 +31108,7 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         <translation>Tindakan jajak pendapat tidak dapat diselesaikan.</translation>
     </message>
     <message>
-        <location line="-8795"/>
+        <location line="-8800"/>
         <source>This account&apos;s data is still in use by a background session. Wait a moment and try again.</source>
         <translation>Data akun ini masih digunakan oleh sesi latar belakang. Tunggu sebentar lalu coba lagi.</translation>
     </message>
@@ -31071,7 +31148,7 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         <translation>Masukkan kata sandi Anda.</translation>
     </message>
     <message>
-        <location line="+7576"/>
+        <location line="+7581"/>
         <source>Message could not be sent. You can retry from the message&apos;s Retry action.</source>
         <translation>Pesan tidak dapat dikirim. Anda dapat mencoba lagi dari tindakan Coba lagi pada pesan.</translation>
     </message>
@@ -31115,7 +31192,7 @@ Tautan ini tetap ada di status ruang. Buka penerus dari pemberitahuan penggantia
         <translation>[belum dapat didekripsi]</translation>
     </message>
     <message>
-        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="+725"/>
+        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="+730"/>
         <source>Rust SDK send failed.</source>
         <translation>Pengiriman Rust SDK gagal.</translation>
     </message>
