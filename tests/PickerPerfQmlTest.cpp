@@ -170,6 +170,8 @@ public:
     QUrl mediaThumbnailUrl(const QString &, int, int, bool) const override
     { return {}; }
     void sendTextMessage(const QString &, const QString &) override {}
+    void sendReply(const QString &, const QString &, const QString &) override {}
+    void sendFile(const QString &, const QString &) override {}
     void editMessage(const QString &, const QString &, const QString &) override {}
     void redactEvent(const QString &, const QString &,
                      const QString &) override {}
@@ -551,7 +553,8 @@ private Q_SLOTS:
         search->forceActiveFocus();
         QCoreApplication::processEvents();
         timer.start();
-        QTest::keyClicks(&scene.window, QStringLiteral("smi"));
+        for (const QChar c : QStringLiteral("smi"))
+            QTest::keyClick(&scene.window, c.toLatin1());
         settled = settleUntil([&] {
             return catalog->searchText() == QStringLiteral("smi")
                 && gridItemAt(grid, 0) != nullptr;
@@ -609,7 +612,8 @@ private Q_SLOTS:
         search->forceActiveFocus();
         QCoreApplication::processEvents();
         timer.start();
-        QTest::keyClicks(&scene.window, QStringLiteral("img1"));
+        for (const QChar c : QStringLiteral("img1"))
+            QTest::keyClick(&scene.window, c.toLatin1());
         settled = settleUntil([&] {
             return controller.stickers()->filter()
                     == QStringLiteral("img1");
