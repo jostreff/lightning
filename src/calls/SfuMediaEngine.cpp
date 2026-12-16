@@ -1341,7 +1341,7 @@ SfuMediaEngine::SfuMediaEngine(QObject *parent)
     m_outputChangeTimer.setSingleShot(true);
     connect(&m_outputChangeTimer, &QTimer::timeout, this,
             &SfuMediaEngine::rearmReceiveChains);
-    m_rtpReclaimTimer.setInterval(1000);
+    m_rtpReclaimTimer.setInterval(250);
     m_rtpReclaimTimer.setSingleShot(false);
     connect(&m_rtpReclaimTimer, &QTimer::timeout, this,
             &SfuMediaEngine::pollRtpReclaim);
@@ -1499,6 +1499,7 @@ true);
     m_outputChangeTimer.stop();
     m_rtpReclaimTimer.stop();
     m_pendingRtpSources.clear();
+    clearPendingRtpReclaims();
     m_outputChangeBurstStartMs = -1;
     m_receiveRebuildAttempts = 0;
     m_receiveRearms = 0;
@@ -7098,6 +7099,17 @@ GstPadProbeReturn dropRetiredPadProbe(GstPad *, GstPadProbeInfo *, gpointer)
     return GST_PAD_PROBE_DROP;
 }
 
+GstPadProbeReturn countRetiredBuffers(GstPad *, GstPadProbeInfo *, gpointer data)
+{
+    static_cast<std::atomic<int> *>(data)->fetch_add(1);
+    return GST_PAD_PROBE_OK;
+}
+
+void deleteRetiredCounter(gpointer data)
+{
+    delete static_cast<std::atomic<int> *>(data);
+}
+
 QString transceiverMidOf(GstPad *pad)
 {
     QString sectionMid;
@@ -10351,7 +10363,7 @@ void SfuMediaEngine::onPadRemoved(GstElement *webrtc, void *pad,
     qCInfo(lcSfuMedia) << "a remote track's pad was removed; retiring its "
                           "receive bin";
     engine->teardownReceiveBin(entry);
-    engine->reclaimRtpSources(entry, webrtc);
+    engine->reclaimRtpSources(entry, webrtc, removed);
 }
 
 void SfuMediaEngine::teardownReceiveBin(const ReceiveBin &entry,
@@ -10456,16 +10468,11 @@ QSet<quint32> SfuMediaEngine::rtpSourceSsrcsOf(GstElement *rtpbin)
 }
 
 void SfuMediaEngine::reclaimRtpSources(const ReceiveBin &entry,
-                                       GstElement *subscriberWebrtc)
+                                       GstElement *subscriberWebrtc,
+                                       GstPad *pad)
 {
+    Q_UNUSED(subscriberWebrtc)
     if (entry.rtpSources.isEmpty())
-        return;
-    GstElement *webrtc =
-        subscriberWebrtc ? subscriberWebrtc : m_subscriber.webrtc;
-    if (!webrtc)
-        return;
-    GstElement *rtpbin = gst_bin_get_by_name(GST_BIN(webrtc), "rtpbin");
-    if (!rtpbin)
         return;
     // A source a live pad still feeds (a same-SSRC replacement) stays.
     QList<QPair<quint32, quint32>> live;
@@ -10479,10 +10486,72 @@ void SfuMediaEngine::reclaimRtpSources(const ReceiveBin &entry,
         [&live](const QPair<quint32, quint32> &source) {
             return live.contains(source);
         });
-    if (sources.isEmpty()) {
-        gst_object_unref(rtpbin);
+    if (sources.isEmpty())
         return;
+    // Count on the rtpbin pad itself: the webrtc pad may already carry a
+    // drop probe, and a removed pad has no target left to count on.
+    GstPad *probePad = nullptr;
+    if (pad)
+        probePad = GST_IS_GHOST_PAD(pad)
+            ? gst_ghost_pad_get_target(GST_GHOST_PAD(pad))
+            : GST_PAD(gst_object_ref(pad));
+    const std::shared_ptr<GstPad> padHold(
+        probePad, [](GstPad *p) { if (p) gst_object_unref(p); });
+    marshal(this,
+            [engine = this, generation = m_generation.load(), sources,
+             padHold] {
+                engine->scheduleRtpReclaim(generation, sources,
+                                           padHold.get());
+            });
+}
+
+void SfuMediaEngine::scheduleRtpReclaim(
+    quint64 generation, const QList<QPair<quint32, quint32>> &sources,
+    GstPad *probePad)
+{
+    if (generation != m_generation.load())
+        return;
+    PendingRtpReclaim job;
+    job.sources = sources;
+    job.generation = generation;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    job.resetMs = now + 1000;
+    job.clearMs = now + 1600;
+    if (probePad) {
+        job.pad = GST_PAD(gst_object_ref(probePad));
+        auto *counter = new std::atomic<int>(0);
+        job.buffers = counter;
+        job.probe = gst_pad_add_probe(
+            job.pad,
+            static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_BUFFER
+                                         | GST_PAD_PROBE_TYPE_BUFFER_LIST),
+            countRetiredBuffers, counter, deleteRetiredCounter);
     }
+    m_pendingReclaims.append(job);
+    if (!m_rtpReclaimTimer.isActive())
+        m_rtpReclaimTimer.start();
+}
+
+void SfuMediaEngine::clearPendingRtpReclaims()
+{
+    for (auto &job : m_pendingReclaims) {
+        if (job.pad && job.probe)
+            gst_pad_remove_probe(job.pad, job.probe);
+        if (job.pad)
+            gst_object_unref(job.pad);
+    }
+    m_pendingReclaims.clear();
+}
+
+void SfuMediaEngine::clearRtpSourcesNow(
+    const QList<QPair<quint32, quint32>> &sources)
+{
+    if (sources.isEmpty() || !m_subscriber.webrtc)
+        return;
+    GstElement *rtpbin =
+        gst_bin_get_by_name(GST_BIN(m_subscriber.webrtc), "rtpbin");
+    if (!rtpbin)
+        return;
     auto *ctx = new RtpReclaim{rtpbin, this, m_generation.load(), sources};
     gst_element_call_async(rtpbin, &SfuMediaEngine::reclaimRtpSourcesAsync,
                            ctx, rtpReclaimFree);
@@ -10530,39 +10599,77 @@ void SfuMediaEngine::noteRtpReclaimPending(
 
 void SfuMediaEngine::pollRtpReclaim()
 {
-    if (m_pendingRtpSources.isEmpty()
-        || m_pendingRtpGeneration != m_generation.load()) {
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (int i = m_pendingReclaims.size() - 1; i >= 0; --i) {
+        PendingRtpReclaim &job = m_pendingReclaims[i];
+        if (job.generation != m_generation.load()) {
+            if (job.pad && job.probe)
+                gst_pad_remove_probe(job.pad, job.probe);
+            if (job.pad)
+                gst_object_unref(job.pad);
+            m_pendingReclaims.removeAt(i);
+            continue;
+        }
+        if (!job.counterReset && now >= job.resetMs) {
+            if (job.buffers)
+                job.buffers->store(0);
+            job.counterReset = true;
+        }
+        if (job.counterReset && now >= job.clearMs) {
+            const bool silent = !job.buffers || job.buffers->load() == 0;
+            QList<QPair<quint32, quint32>> sources = job.sources;
+            const quint64 generation = job.generation;
+            if (job.pad && job.probe)
+                gst_pad_remove_probe(job.pad, job.probe);
+            if (job.pad)
+                gst_object_unref(job.pad);
+            m_pendingReclaims.removeAt(i);
+            if (!silent || generation != m_generation.load())
+                continue;
+            QList<QPair<quint32, quint32>> live;
+            {
+                QMutexLocker lock(&m_receiveBinMutex);
+                for (const ReceiveBin &other : std::as_const(m_receiveBins))
+                    live += other.rtpSources;
+            }
+            sources.removeIf(
+                [&live](const QPair<quint32, quint32> &source) {
+                    return live.contains(source);
+                });
+            clearRtpSourcesNow(sources);
+        }
+    }
+    if (!m_pendingRtpSources.isEmpty()
+        && m_pendingRtpGeneration == m_generation.load()) {
+        ++m_pendingRtpTicks;
+        GstElement *rtpbin = m_subscriber.webrtc ? gst_bin_get_by_name(
+                                                       GST_BIN(m_subscriber.webrtc),
+                                                       "rtpbin")
+                                                 : nullptr;
+        if (rtpbin) {
+            const QSet<quint32> present = rtpSourceSsrcsOf(rtpbin);
+            for (auto it = m_pendingRtpSources.begin();
+                 it != m_pendingRtpSources.end();) {
+                if (present.contains(*it))
+                    ++it;
+                else
+                    it = m_pendingRtpSources.erase(it);
+            }
+            constexpr int kMaxPolls = 480;
+            if (m_pendingRtpSources.isEmpty()
+                || m_pendingRtpTicks >= kMaxPolls) {
+                if (g_object_class_find_property(G_OBJECT_GET_CLASS(rtpbin),
+                                                 "autoremove"))
+                    g_object_set(rtpbin, "autoremove", FALSE, nullptr);
+                m_pendingRtpSources.clear();
+            }
+            gst_object_unref(rtpbin);
+        }
+    } else {
         m_pendingRtpSources.clear();
+    }
+    if (m_pendingReclaims.isEmpty() && m_pendingRtpSources.isEmpty())
         m_rtpReclaimTimer.stop();
-        return;
-    }
-    ++m_pendingRtpTicks;
-    GstElement *rtpbin = m_subscriber.webrtc ? gst_bin_get_by_name(
-                                                   GST_BIN(m_subscriber.webrtc),
-                                                   "rtpbin")
-                                             : nullptr;
-    if (!rtpbin) {
-        m_pendingRtpSources.clear();
-        m_rtpReclaimTimer.stop();
-        return;
-    }
-    const QSet<quint32> present = rtpSourceSsrcsOf(rtpbin);
-    for (auto it = m_pendingRtpSources.begin();
-         it != m_pendingRtpSources.end();) {
-        if (present.contains(*it))
-            ++it;
-        else
-            it = m_pendingRtpSources.erase(it);
-    }
-    constexpr int kMaxPolls = 120;
-    if (m_pendingRtpSources.isEmpty() || m_pendingRtpTicks >= kMaxPolls) {
-        if (g_object_class_find_property(G_OBJECT_GET_CLASS(rtpbin),
-                                         "autoremove"))
-            g_object_set(rtpbin, "autoremove", FALSE, nullptr);
-        m_pendingRtpSources.clear();
-        m_rtpReclaimTimer.stop();
-    }
-    gst_object_unref(rtpbin);
 }
 
 int SfuMediaEngine::retireReceiveBins(const QSet<QString> &transceiverMids,
@@ -10600,7 +10707,7 @@ int SfuMediaEngine::retireReceiveBins(const QSet<QString> &transceiverMids,
                            << "transceiver mid=" << r.entry.transceiverMid
                            << "reason=" << reason;
         teardownReceiveBin(r.entry);
-        reclaimRtpSources(r.entry, subscriberWebrtc);
+        reclaimRtpSources(r.entry, subscriberWebrtc, r.pad);
     }
     if (!retired.isEmpty()) {
         qCInfo(lcSfuMedia) << "subscriber rtp jitterbuffers="

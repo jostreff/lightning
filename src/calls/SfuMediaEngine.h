@@ -1262,9 +1262,17 @@ private:
     int receiveBinCount() const;
     void teardownReceiveBin(const ReceiveBin &entry, bool announce = true);
     /// Reclaim a departed track's rtpbin sources. Signalled leaves only:
-    /// never on timeout, never for a rebuild of the same pad.
+    /// never on timeout, never for a rebuild of the same pad. The clear is
+    /// delayed and fires only once the source has gone silent: clearing a
+    /// source a sender still feeds makes rtpbin recreate it, and the
+    /// duplicate pad's error stops the bundled transport.
     void reclaimRtpSources(const ReceiveBin &entry,
-                           GstElement *subscriberWebrtc);
+                           GstElement *subscriberWebrtc, GstPad *pad);
+    void scheduleRtpReclaim(quint64 generation,
+                            const QList<QPair<quint32, quint32>> &sources,
+                            GstPad *probePad);
+    void clearRtpSourcesNow(const QList<QPair<quint32, quint32>> &sources);
+    void clearPendingRtpReclaims();
     static void reclaimRtpSourcesAsync(GstElement *element, void *data);
     void noteRtpReclaimPending(quint64 generation,
                                const QList<QPair<quint32, quint32>> &sources);
@@ -1273,6 +1281,17 @@ private:
     QSet<quint32> m_pendingRtpSources;
     quint64 m_pendingRtpGeneration = 0;
     int m_pendingRtpTicks = 0;
+    struct PendingRtpReclaim {
+        QList<QPair<quint32, quint32>> sources;
+        GstPad *pad = nullptr;
+        unsigned long probe = 0;
+        std::atomic<int> *buffers = nullptr;
+        quint64 generation = 0;
+        qint64 resetMs = 0;
+        qint64 clearMs = 0;
+        bool counterReset = false;
+    };
+    QList<PendingRtpReclaim> m_pendingReclaims;
     bool captionTapActive() const;
     void attachCaptionTap(GstElement *bin, const QString &trackKey);
     void detachCaptionTap(GstElement *bin, const QString &trackKey);
