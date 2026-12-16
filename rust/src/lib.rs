@@ -16752,6 +16752,9 @@ async fn build_client_for_restore(
             RESTORE_BUILD_BUDGET.as_secs()
         ),
     };
+    if reason == route::ROUTE_UNAVAILABLE {
+        return Err(reason);
+    }
     let (url, source) = match read_resolved_homeserver(store_path) {
         Some(url) => (url, "the recorded homeserver URL"),
         None => match parse_http_homeserver_url(homeserver) {
