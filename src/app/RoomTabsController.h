@@ -64,6 +64,7 @@ public:
     void pruneUnjoined(const std::function<bool(const QString &roomId)> &joined);
 
     Q_INVOKABLE void activateTab(int index);
+    Q_INVOKABLE void moveTab(int from, int to);
     Q_INVOKABLE void closeTab(int index);
     Q_INVOKABLE void activateNext();
     Q_INVOKABLE void activatePrevious();
