@@ -497,7 +497,6 @@ ApplicationWindow {
     Loader {
         id: pageLoader
         objectName: "pageLoader"
-        asynchronous: true
         anchors.fill: parent
         anchors.bottomMargin:
             (voiceDockFallback.visible ? voiceDockFallback.height : 0)
@@ -518,6 +517,9 @@ ApplicationWindow {
         Connections {
             target: app
             function onCurrentScreenChanged() {
+                // Async for real pages; the boot splash loads synchronously
+                // so it still appears when restore finishes quickly.
+                pageLoader.asynchronous = (app.currentScreen !== 3)
                 pageLoader.sourceComponent = pageLoader.pickComponent()
             }
         }
