@@ -130,6 +130,7 @@
 #include "models/ScrollAnchorStore.h"
 #include "models/TimelineModel.h"
 #include "app/PinnedMessagesController.h"
+#include "app/RoomPollsController.h"
 #include "app/SavedMessagesController.h"
 #include "app/RemindersController.h"
 #include "app/MessageExpiryController.h"
@@ -488,6 +489,8 @@ class AppController : public QObject
     Q_PROPERTY(SoundRegistry* soundRegistry READ soundRegistry CONSTANT)
     Q_PROPERTY(AudioDeviceTester* audioTester READ audioTester CONSTANT)
     Q_PROPERTY(PinnedMessagesController* pinned READ pinned
+                   NOTIFY focusedPaneChanged)
+    Q_PROPERTY(RoomPollsController* roomPolls READ roomPolls
                    NOTIFY focusedPaneChanged)
     Q_PROPERTY(SavedMessagesController* savedMessages READ savedMessages CONSTANT)
     Q_PROPERTY(RemindersController* reminders READ reminders CONSTANT)
@@ -883,6 +886,7 @@ public:
                               const QString &eventId,
                               const QString &threadRootId, quint64 epoch);
     PinnedMessagesController *pinned() const { return focusedPane()->pinned(); }
+    RoomPollsController *roomPolls() const { return focusedPane()->roomPolls(); }
     SavedMessagesController *savedMessages() const { return m_savedMessages.get(); }
     RemindersController *reminders() const { return m_reminders.get(); }
     MessageExpiryController *messageExpiry() const

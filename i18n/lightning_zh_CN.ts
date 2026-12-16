@@ -614,12 +614,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location line="+7"/>
-        <location line="+292"/>
+        <location line="+307"/>
         <source>Sign out</source>
         <translation>退出登录</translation>
     </message>
     <message>
-        <location line="-350"/>
+        <location line="-365"/>
         <source>Edit status…</source>
         <translation>编辑状态…</translation>
     </message>
@@ -726,12 +726,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location line="+15"/>
-        <location line="+188"/>
+        <location line="+197"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location line="-181"/>
+        <location line="-190"/>
         <source>Remove</source>
         <translation>移除</translation>
     </message>
@@ -746,26 +746,26 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>退出登录？</translation>
     </message>
     <message>
-        <location line="+62"/>
+        <location line="+64"/>
         <source>You will be signed out of this session. Lightning&apos;s local data for this account is removed from this computer; your messages stay on the server, and encrypted history may need your recovery key after the next sign-in.</source>
         <translation>你将退出此会话。Lightning 在这台电脑上为该账号保存的本地数据会被删除；消息仍保留在服务器上，下次登录后可能需要恢复密钥才能查看加密的历史消息。</translation>
     </message>
     <message numerus="yes">
-        <location line="+17"/>
+        <location line="+18"/>
         <source>%n of your chat backgrounds is not saved on your homeserver yet. Signing out now deletes it from this device.</source>
         <translation>
             <numerusform>你的 %n 个聊天背景尚未保存到你的主服务器。现在退出登录会将其从此设备删除。</numerusform>
         </translation>
     </message>
     <message numerus="yes">
-        <location line="+15"/>
+        <location line="+16"/>
         <source>%n chat background you removed is still on your homeserver and comes back when you sign in again.</source>
         <translation>
             <numerusform>你移除的 %n 个聊天背景仍在你的主服务器上，重新登录后会再次出现。</numerusform>
         </translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+19"/>
         <source>Checking your key backup…</source>
         <translation>正在检查你的密钥备份…</translation>
     </message>
@@ -804,12 +804,12 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>你没有其他已验证的会话。</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+30"/>
         <source>Set up recovery</source>
         <translation>设置恢复</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+14"/>
         <source>Sign out anyway</source>
         <translation>仍然退出登录</translation>
     </message>
@@ -1584,7 +1584,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
 <context>
     <name>AppController</name>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+12713"/>
+        <location filename="../src/app/AppController.cpp" line="+12716"/>
         <source>Room invitation</source>
         <translation>房间邀请</translation>
     </message>
@@ -1706,7 +1706,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>来电</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="-9558"/>
+        <location filename="../src/app/AppController.cpp" line="-9561"/>
         <source>The sign-out was cancelled because the account changed. Nothing was reset.</source>
         <translation>因账号已变更，退出登录已取消。未重置任何内容。</translation>
     </message>
@@ -1726,7 +1726,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>你错过了 %1 中的一通语音通话</translation>
     </message>
     <message>
-        <location filename="../src/app/AppController.cpp" line="+850"/>
+        <location filename="../src/app/AppController.cpp" line="+851"/>
         <source>The room was created, but adding it to the Space failed.</source>
         <translation>房间已创建，但未能将其添加到空间。</translation>
     </message>
@@ -1758,13 +1758,13 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     <message>
         <location line="+1"/>
         <location line="+46"/>
-        <location line="+7809"/>
+        <location line="+7811"/>
         <location line="+1316"/>
         <source>Not connected</source>
         <translation>未连接</translation>
     </message>
     <message>
-        <location line="-9168"/>
+        <location line="-9170"/>
         <source>Connecting…</source>
         <translation>正在连接…</translation>
     </message>
@@ -1835,27 +1835,27 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location line="+4"/>
-        <location line="+6161"/>
+        <location line="+6163"/>
         <location line="+9"/>
         <source>Lightning could not read the selected file.</source>
         <translation>Lightning 无法读取所选文件。</translation>
     </message>
     <message>
-        <location line="-6167"/>
+        <location line="-6169"/>
         <location line="+23"/>
-        <location line="+6159"/>
+        <location line="+6161"/>
         <source>A room-key import is already in progress.</source>
         <translation>已有房间密钥导入正在进行中。</translation>
     </message>
     <message>
-        <location line="-6179"/>
-        <location line="+6180"/>
+        <location line="-6181"/>
+        <location line="+6182"/>
         <location line="+1368"/>
         <source>Not signed in.</source>
         <translation>尚未登录。</translation>
     </message>
     <message>
-        <location line="-7543"/>
+        <location line="-7545"/>
         <source>Room-key import failed.</source>
         <translation>房间密钥导入失败。</translation>
     </message>
@@ -1870,7 +1870,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+2312"/>
+        <location line="+2313"/>
         <source>No answer.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1920,7 +1920,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+1681"/>
+        <location line="+1682"/>
         <source>The image is too large — %1×%1 at most.</source>
         <translation>图片太大——最大 %1×%1。</translation>
     </message>
@@ -1941,19 +1941,19 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>请使用真实日期，格式为 YYYY-MM-DD，且“从”不能晚于“到”。</translation>
     </message>
     <message>
-        <location line="-8658"/>
-        <location line="+3783"/>
+        <location line="-8661"/>
+        <location line="+3784"/>
         <source>Lightning</source>
         <translation>Lightning</translation>
     </message>
     <message>
-        <location line="-4765"/>
-        <location line="+8318"/>
+        <location line="-4766"/>
+        <location line="+8320"/>
         <source>All tab slots are in use. Close a tab before opening another.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="-7335"/>
+        <location line="-7337"/>
         <source>This is a test notification. If you can read it, desktop notifications work.</source>
         <translation>这是一条测试通知。如果你能看到它，说明桌面通知可以正常工作。</translation>
     </message>
@@ -1968,7 +1968,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>通话已开始</translation>
     </message>
     <message>
-        <location line="+1123"/>
+        <location line="+1124"/>
         <source>Joined the space</source>
         <translation>已加入空间</translation>
     </message>
@@ -1983,7 +1983,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+972"/>
+        <location line="+973"/>
         <source>No signed-in account can open this link.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2122,19 +2122,19 @@ It does not touch your encryption keys, your sign-in or any message on the serve
     </message>
     <message>
         <location line="+8"/>
-        <location line="+2627"/>
+        <location line="+2628"/>
         <location line="+41"/>
         <location line="+201"/>
         <source>This build has no Rust SDK backend.</source>
         <translation>此版本不包含 Rust SDK 后端。</translation>
     </message>
     <message>
-        <location line="-2565"/>
+        <location line="-2566"/>
         <source>That message is no longer available; showing the latest messages.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+219"/>
+        <location line="+220"/>
         <source>No archive is open.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2389,8 +2389,8 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>显示名称最多 %1 个字符。</translation>
     </message>
     <message>
-        <location line="-7350"/>
-        <location line="+7518"/>
+        <location line="-7352"/>
+        <location line="+7520"/>
         <location line="+987"/>
         <location line="+572"/>
         <source>That account is not signed in on this device.</source>
@@ -2454,7 +2454,7 @@ It does not touch your encryption keys, your sign-in or any message on the serve
         <translation>请重新登录此账号以继续接收其消息。</translation>
     </message>
     <message>
-        <location filename="../qml/LoginScreen.qml" line="+441"/>
+        <location filename="../qml/LoginScreen.qml" line="+443"/>
         <location filename="../src/app/AppController.cpp" line="-3207"/>
         <location line="+25"/>
         <location line="+843"/>
@@ -3978,7 +3978,7 @@ EXIF 方向：%4</translation>
 <context>
     <name>AuthManager</name>
     <message>
-        <location filename="../src/auth/AuthManager.cpp" line="+459"/>
+        <location filename="../src/auth/AuthManager.cpp" line="+475"/>
         <source>This build cannot perform browser sign-in.</source>
         <translation>此版本无法使用浏览器登录。</translation>
     </message>
@@ -16072,12 +16072,12 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+18"/>
-        <location line="+1239"/>
+        <location line="+1243"/>
         <source>Open %1</source>
         <translation>打开 %1</translation>
     </message>
     <message>
-        <location line="-1124"/>
+        <location line="-1128"/>
         <source>Fix this account</source>
         <translation>修复此账号</translation>
     </message>
@@ -16088,12 +16088,12 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+444"/>
+        <location line="+447"/>
         <source>Sign in</source>
         <translation>登录</translation>
     </message>
     <message>
-        <location line="-432"/>
+        <location line="-435"/>
         <source>Mock backend — any credentials work</source>
         <translation>模拟后端，任意凭据均可登录</translation>
     </message>
@@ -16103,7 +16103,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>使用你的 Matrix 账号登录</translation>
     </message>
     <message>
-        <location line="+342"/>
+        <location line="+345"/>
         <location line="+9"/>
         <source>Password</source>
         <translation>密码</translation>
@@ -16130,7 +16130,7 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+2"/>
+        <location line="+3"/>
         <location line="+3"/>
         <source>Signing in…</source>
         <translation>正在登录…</translation>
@@ -16187,7 +16187,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>或者</translation>
     </message>
     <message>
-        <location line="-482"/>
+        <location line="-486"/>
         <location line="+25"/>
         <source>Server</source>
         <extracomment>Label above the field for the Matrix server the account is on, e.g. matrix.org.</extracomment>
@@ -16220,12 +16220,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>更改服务器</translation>
     </message>
     <message>
-        <location line="+51"/>
+        <location line="+52"/>
         <source>Checking…</source>
         <translation>正在检查…</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+5"/>
         <source>Found</source>
         <extracomment>The server was found and answered.</extracomment>
         <translation>已找到</translation>
@@ -16251,21 +16251,21 @@ Signing out and signing in again is the only fix.</source>
         <translation>你的账号所在位置，例如 matrix.org</translation>
     </message>
     <message>
-        <location line="-267"/>
-        <location line="+288"/>
-        <location line="+847"/>
+        <location line="-270"/>
+        <location line="+291"/>
+        <location line="+848"/>
         <location line="+9"/>
         <source>Try again</source>
         <translation>重试</translation>
     </message>
     <message>
-        <location line="-807"/>
-        <location line="+302"/>
+        <location line="-808"/>
+        <location line="+303"/>
         <source>Opens %1&apos;s sign-in page in your browser.</source>
         <translation>在浏览器中打开 %1 的登录页面。</translation>
     </message>
     <message>
-        <location line="-272"/>
+        <location line="-273"/>
         <location line="+15"/>
         <source>Username</source>
         <translation>用户名</translation>
@@ -16278,18 +16278,18 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="-55"/>
-        <location line="+273"/>
+        <location line="+274"/>
         <location line="+8"/>
         <source>Continue with %1</source>
         <translation>使用 %1 继续</translation>
     </message>
     <message>
-        <location line="-280"/>
+        <location line="-281"/>
         <source>Continue</source>
         <translation>继续</translation>
     </message>
     <message>
-        <location line="+460"/>
+        <location line="+461"/>
         <location line="+2"/>
         <location line="+2"/>
         <source>This local session doesn&apos;t match this account</source>
@@ -16352,7 +16352,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>创建账号</translation>
     </message>
     <message>
-        <location line="-870"/>
+        <location line="-874"/>
         <source>Open offline archive…</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16372,7 +16372,13 @@ Signing out and signing in again is the only fix.</source>
         <translation>Lightning 无法读取已保存的设置，因此可能无法列出这台电脑上的账号。账号数据并未被删除。</translation>
     </message>
     <message>
-        <location line="+301"/>
+        <location line="+292"/>
+        <location line="+241"/>
+        <source>Too many attempts. Retrying…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="-229"/>
         <source>Can&apos;t reach the proxy. Check that the proxy is running and its address and port are right.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -16408,7 +16414,7 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+111"/>
-        <location line="+253"/>
+        <location line="+254"/>
         <source>The server is limiting sign-ins; retrying in %1 s</source>
         <translation type="unfinished"></translation>
     </message>
@@ -20678,7 +20684,7 @@ Signing out and signing in again is the only fix.</source>
         <location line="+33"/>
         <location line="+28"/>
         <location line="+46"/>
-        <location line="+1101"/>
+        <location line="+1176"/>
         <location line="+26"/>
         <source>Unknown room: %1</source>
         <translation>未知房间：%1</translation>
@@ -20704,7 +20710,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>较早的消息 #%1（第 %2 页）</translation>
     </message>
     <message>
-        <location line="+1684"/>
+        <location line="+1748"/>
         <source>You joined the room.</source>
         <translation>你加入了该房间。</translation>
     </message>
@@ -22999,6 +23005,7 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+6"/>
+        <location filename="../src/app/RoomPollsController.cpp" line="+12"/>
         <source>The server is rate limiting this action. Try again shortly.</source>
         <translation>服务器正在限制此操作的频率，请稍后再试。</translation>
     </message>
@@ -23014,6 +23021,7 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+3"/>
+        <location filename="../src/app/RoomPollsController.cpp" line="+4"/>
         <source>Could not reach the server. Try again.</source>
         <translation>无法连接服务器，请重试。</translation>
     </message>
@@ -28106,7 +28114,7 @@ Signing out and signing in again is the only fix.</source>
 <context>
     <name>RoomInfoPanel</name>
     <message>
-        <location filename="../qml/RoomInfoPanel.qml" line="+287"/>
+        <location filename="../qml/RoomInfoPanel.qml" line="+299"/>
         <source>Choose room avatar</source>
         <translation>选择房间头像</translation>
     </message>
@@ -28136,7 +28144,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>关闭房间信息</translation>
     </message>
     <message>
-        <location line="-309"/>
+        <location line="-321"/>
         <source>Overview</source>
         <translation>概览</translation>
     </message>
@@ -28146,7 +28154,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>置顶</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+3"/>
         <source>People</source>
         <translation>成员</translation>
     </message>
@@ -28156,7 +28164,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>媒体</translation>
     </message>
     <message>
-        <location line="+417"/>
+        <location line="+427"/>
         <source>Notifications</source>
         <translation>通知</translation>
     </message>
@@ -28219,22 +28227,27 @@ Signing out and signing in again is the only fix.</source>
         <translation>未加密</translation>
     </message>
     <message>
-        <location line="-596"/>
+        <location line="-606"/>
         <source>Widgets</source>
         <translation>小组件</translation>
     </message>
     <message>
-        <location line="+2240"/>
+        <location line="+2497"/>
         <source>Open</source>
         <translation>打开</translation>
     </message>
     <message>
-        <location line="-1538"/>
+        <location line="-1785"/>
         <source>Export room…</source>
         <translation>导出房间…</translation>
     </message>
     <message>
-        <location line="-611"/>
+        <location line="-716"/>
+        <source>Polls</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+105"/>
         <source>Anyone can read this room&apos;s history without joining, even though not everyone can join it.</source>
         <translation>任何人都可以在不加入此房间的情况下阅读其历史记录，但并非所有人都能加入。</translation>
     </message>
@@ -28488,13 +28501,13 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+21"/>
-        <location line="+818"/>
+        <location line="+1065"/>
         <location line="+101"/>
         <source>Remove</source>
         <translation>移除</translation>
     </message>
     <message>
-        <location line="-899"/>
+        <location line="-1146"/>
         <source>#another-name</source>
         <translation>#another-name</translation>
     </message>
@@ -28647,7 +28660,66 @@ Signing out and signing in again is the only fix.</source>
         <translation>取消置顶</translation>
     </message>
     <message>
-        <location line="+41"/>
+        <location line="+26"/>
+        <source>Showing polls from the last %1 days</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>Active</source>
+        <translation type="unfinished">活跃</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Past</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+33"/>
+        <source>No active polls in this window.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>No past polls in this window.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <location line="+103"/>
+        <source>%n vote(s)</source>
+        <translation type="unfinished">
+            <numerusform>%n 票</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>You voted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Ended</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>In thread</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+34"/>
+        <location line="+1"/>
+        <location line="+594"/>
+        <source>End poll</source>
+        <translation type="unfinished">结束投票</translation>
+    </message>
+    <message>
+        <location line="-580"/>
+        <source>Look further back</source>
+        <translation type="unfinished">继续向前查找</translation>
+    </message>
+    <message>
+        <location line="+36"/>
         <source>Type name…</source>
         <translation>输入名称...</translation>
     </message>
@@ -28722,12 +28794,22 @@ Signing out and signing in again is the only fix.</source>
         <translation>%1 (%2), %3</translation>
     </message>
     <message>
-        <location line="-115"/>
+        <location line="+356"/>
+        <source>End poll?</source>
+        <translation type="unfinished">结束投票？</translation>
+    </message>
+    <message>
+        <location line="+17"/>
+        <source>This closes voting and publishes the result. A poll cannot be reopened.</source>
+        <translation type="unfinished">这将结束投票并公布结果。投票一旦结束便无法重新开启。</translation>
+    </message>
+    <message>
+        <location line="-488"/>
         <source>Invite people to this room</source>
         <translation>邀请他人加入此房间</translation>
     </message>
     <message>
-        <location line="-840"/>
+        <location line="-1087"/>
         <source>Members of selected spaces can join</source>
         <translation>所选空间的成员可以加入</translation>
     </message>
@@ -28807,7 +28889,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>升级房间…</translation>
     </message>
     <message>
-        <location line="+573"/>
+        <location line="+820"/>
         <source>Invite people</source>
         <translation>邀请人</translation>
     </message>
@@ -28883,6 +28965,7 @@ Signing out and signing in again is the only fix.</source>
     </message>
     <message>
         <location line="+8"/>
+        <location line="+50"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
@@ -30641,7 +30724,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="-247"/>
-        <location line="+1030"/>
+        <location line="+1040"/>
         <source>This account&apos;s local storage name collides with a different account already saved on this device. Remove that account first if you want to sign in with this one.</source>
         <translation>此账号的本地存储名称与本设备上已保存的另一个账号冲突。如果要用此账号登录，请先移除那个账号。</translation>
     </message>
@@ -30651,16 +30734,16 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>无法移开此账号中不可用的本地存储。请检查文件系统权限后重试。</translation>
     </message>
     <message>
-        <location line="-1125"/>
+        <location line="-1135"/>
         <location line="+149"/>
         <location line="+158"/>
-        <location line="+971"/>
+        <location line="+981"/>
         <location line="+84"/>
         <source>Rust SDK backend could not be initialized.</source>
         <translation>无法初始化 Rust SDK 后端。</translation>
     </message>
     <message>
-        <location line="-1221"/>
+        <location line="-1231"/>
         <location line="+159"/>
         <source>A homeserver is required.</source>
         <translation>必须填写主服务器。</translation>
@@ -30674,13 +30757,13 @@ These links remain in room state. Open the successor from the room&apos;s replac
     <message>
         <location line="-141"/>
         <location line="+160"/>
-        <location line="+167"/>
+        <location line="+177"/>
         <location line="+49"/>
         <source>The sign-in could not be completed.</source>
         <translation>登录未能完成。</translation>
     </message>
     <message>
-        <location line="-363"/>
+        <location line="-373"/>
         <location line="+44"/>
         <location line="+116"/>
         <location line="+41"/>
@@ -30810,7 +30893,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>这不是服务器地址。请输入类似 matrix.org 的地址。</translation>
     </message>
     <message>
-        <location line="+1053"/>
+        <location line="+1063"/>
         <source>This sign-in belongs to another copy of Lightning on this computer. Sign in again.</source>
         <translation>此登录属于这台电脑上的另一个 Lightning 副本。请重新登录。</translation>
     </message>
@@ -30873,12 +30956,12 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+7"/>
         <location line="+10"/>
         <location line="+51"/>
-        <location line="+3559"/>
+        <location line="+3564"/>
         <source>Lightning could not completely reset the local session for this account. Check the application logs and filesystem permissions, then try again.</source>
         <translation>Lightning 无法完全重置此账号的本地会话。请检查应用日志和文件系统权限后重试。</translation>
     </message>
     <message>
-        <location line="-3573"/>
+        <location line="-3578"/>
         <source>Local Lightning session rebuilt. The previous encryption store was moved aside, not deleted, and is still in this account&apos;s data directory. You can sign in again.</source>
         <translation>本地 Lightning 会话已重建。之前的加密存储只是被移开，并未删除，仍保留在此账号的数据目录中。你可以重新登录。</translation>
     </message>
@@ -30891,7 +30974,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <location line="+199"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+6862"/>
+        <location line="+6873"/>
         <location line="+161"/>
         <location line="+48"/>
         <location line="+27"/>
@@ -30900,15 +30983,15 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>未登录。</translation>
     </message>
     <message>
-        <location line="-7365"/>
+        <location line="-7376"/>
         <location line="+59"/>
         <location line="+152"/>
-        <location line="+7160"/>
+        <location line="+7171"/>
         <source>Unknown room: %1</source>
         <translation>未知房间：%1</translation>
     </message>
     <message>
-        <location line="-7367"/>
+        <location line="-7378"/>
         <location line="+59"/>
         <location line="+152"/>
         <source>Cannot send to encrypted rooms yet: Rust SDK encrypted send is not verified.</source>
@@ -30916,13 +30999,13 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="+971"/>
-        <location line="+4218"/>
+        <location line="+4224"/>
         <location line="+98"/>
         <source>The sticker could not be sent.</source>
         <translation>无法发送贴纸。</translation>
     </message>
     <message>
-        <location line="-2555"/>
+        <location line="-2556"/>
         <source>Lightning cannot send that yet.</source>
         <translation>Lightning 目前无法发送该内容。</translation>
     </message>
@@ -30948,7 +31031,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>本地 Lightning 会话已重置。你可以重新登录。</translation>
     </message>
     <message>
-        <location line="+1164"/>
+        <location line="+1171"/>
         <source>%1 is already on this device, so this sign-in was not kept and the saved account was not changed. Switch to it from the account menu, or sign in with the full Matrix ID %1. The server now lists an unused session from this attempt; you can sign it out under Sessions.</source>
         <translation>此设备上已有 %1，因此本次登录未被保留，已保存的账号也未更改。请从账号菜单切换到该账号，或使用完整的 Matrix ID %1 登录。本次尝试在服务器上留下了一个未使用的会话；你可以在“会话”中将其退出登录。</translation>
     </message>
@@ -30963,7 +31046,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>Rust SDK 的登录响应中不包含用户 ID。</translation>
     </message>
     <message>
-        <location line="+47"/>
+        <location line="+41"/>
         <source>Rust SDK login failed.</source>
         <translation>Rust SDK 登录失败。</translation>
     </message>
@@ -31025,7 +31108,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>无法完成投票操作。</translation>
     </message>
     <message>
-        <location line="-8784"/>
+        <location line="-8800"/>
         <source>This account&apos;s data is still in use by a background session. Wait a moment and try again.</source>
         <translation>此账号的数据仍被后台会话使用。请稍候再试。</translation>
     </message>
@@ -31065,7 +31148,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>请输入你的密码。</translation>
     </message>
     <message>
-        <location line="+7565"/>
+        <location line="+7581"/>
         <source>Message could not be sent. You can retry from the message&apos;s Retry action.</source>
         <translation>消息发送失败。你可以通过该消息的“重试”操作再次发送。</translation>
     </message>
@@ -31109,7 +31192,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>[暂时无法解密]</translation>
     </message>
     <message>
-        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="+725"/>
+        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="+730"/>
         <source>Rust SDK send failed.</source>
         <translation>Rust SDK 发送失败。</translation>
     </message>

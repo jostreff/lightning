@@ -33,7 +33,7 @@ private Q_SLOTS:
             {"MentionPopup.qml", 1}, {"MessageComposerBar.qml", 1},
             {"ModerationQueueDialog.qml", 1}, {"NotificationRulesSettings.qml", 1},
             {"PrivateImageRepublishDialog.qml", 1}, {"QrLoginDialog.qml", 1},
-            {"ReportDialog.qml", 2}, {"RoomCloseDialog.qml", 1}, {"RoomInfoPanel.qml", 1},
+            {"ReportDialog.qml", 2}, {"RoomCloseDialog.qml", 1}, {"RoomInfoPanel.qml", 2},
             {"RoomKnowledgeDialog.qml", 1}, {"RoomUpgradeDialog.qml", 1}, {"RoomsPanel.qml", 1},
             {"ScratchpadPanel.qml", 1}, {"ScreenSharePicker.qml", 1}, {"SendLaterDialog.qml", 1},
             {"SlashCommandPopup.qml", 1}, {"SpaceMemberActionDialog.qml", 1},

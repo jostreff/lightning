@@ -2354,6 +2354,15 @@ char *mx_rust_set_room_pinned(void *client,
                               const char *event_id,
                               unsigned char pin,
                               unsigned long long op_id);
+/* Room poll list for the room-info Polls tab: stable and unstable poll
+ * starts from the event cache plus a bounded backward /messages scan
+ * covering the last `window_days` days (never the live timeline), each
+ * tallied from its reference relations. Result: room_polls
+ * { op_id, room_id, ok, window_days, has_more, entries[] }. */
+char *mx_rust_room_polls(void *client,
+                         const char *room_id,
+                         unsigned int window_days,
+                         unsigned long long op_id);
 /* v0.7.x room discovery / join / knock. One op-id per call; results arrive
  * as room_target_resolved / public_rooms_result / room_join_result /
  * room_knock_result / knock_cancel_result / space_children_result events,

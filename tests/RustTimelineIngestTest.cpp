@@ -15,6 +15,8 @@ using matrix::rust_timeline::eventsFromItemArray;
 using matrix::rust_timeline::SyncAppendResult;
 using matrix::rust_timeline::appendSyncEvent;
 using matrix::rust_timeline::appendSyncEventAtTail;
+using matrix::rust_timeline::pollDiffChangesRoomPolls;
+using matrix::rust_timeline::pollFlagsOf;
 using matrix::rust_timeline::readPushVerdict;
 
 namespace {
@@ -96,6 +98,7 @@ private Q_SLOTS:
     void receiptOnlySetDiffIsNotAnEdit();
     void reactionOnlySetDiffIsNotAnEdit();
     void pollVoteUpdatesInPlaceViaSet();
+    void pollDiffPokeCoversAppendTallyEndAndRedaction();
 
     void appendAppends();
     void emptyAppendIsNoOp();
@@ -724,6 +727,123 @@ void RustTimelineIngestTest::pollVoteUpdatesInPlaceViaSet()
     QCOMPARE(applyTimelineDiff(mirror, endDiff, kRoom).kind,
              DiffOutcome::Changed);
     QVERIFY(mirror.first().pollEnded);
+}
+
+void RustTimelineIngestTest::pollDiffPokeCoversAppendTallyEndAndRedaction()
+{
+    auto mirror = eventsFromItemArray(
+        QJsonArray{ pollItemJson(QStringLiteral("uidP"),
+                                 QStringLiteral("$poll")) },
+        kRoom);
+
+    const auto beforeTally = pollFlagsOf(mirror);
+    QJsonObject tally = pollItemJson(QStringLiteral("uidP"),
+                                     QStringLiteral("$poll"));
+    QJsonArray answers = tally.value(QStringLiteral("poll_answers")).toArray();
+    QJsonObject a2 = answers.at(1).toObject();
+    a2.insert(QStringLiteral("count"), 2);
+    answers.replace(1, a2);
+    tally.insert(QStringLiteral("poll_answers"), answers);
+    tally.insert(QStringLiteral("poll_total_voters"), 4);
+    QJsonObject tallyDiff = diffJson(QStringLiteral("set"));
+    tallyDiff.insert(QStringLiteral("index"), 0);
+    tallyDiff.insert(QStringLiteral("item"), tally);
+    const auto tallyOutcome = applyTimelineDiff(mirror, tallyDiff, kRoom);
+    QCOMPARE(tallyOutcome.kind, DiffOutcome::Changed);
+    QVERIFY2(!pollDiffChangesRoomPolls(beforeTally, tallyOutcome.items),
+             "a tally-only update must not poke the room polls list");
+
+    const auto beforeAppend = pollFlagsOf(mirror);
+    QJsonObject appendDiff = diffJson(QStringLiteral("append"));
+    appendDiff.insert(QStringLiteral("items"),
+                      QJsonArray{ pollItemJson(QStringLiteral("uidQ"),
+                                                QStringLiteral("$poll2")) });
+    const auto appendOutcome = applyTimelineDiff(mirror, appendDiff, kRoom);
+    QCOMPARE(appendOutcome.kind, DiffOutcome::Appended);
+    QVERIFY(pollDiffChangesRoomPolls(beforeAppend, appendOutcome.items));
+
+    const auto beforeEnd = pollFlagsOf(mirror);
+    QJsonObject ended = pollItemJson(QStringLiteral("uidP"),
+                                     QStringLiteral("$poll"));
+    ended.insert(QStringLiteral("poll_ended"), true);
+    QJsonObject endDiff = diffJson(QStringLiteral("set"));
+    endDiff.insert(QStringLiteral("index"), 0);
+    endDiff.insert(QStringLiteral("item"), ended);
+    const auto endOutcome = applyTimelineDiff(mirror, endDiff, kRoom);
+    QVERIFY(pollDiffChangesRoomPolls(beforeEnd, endOutcome.items));
+
+    const auto beforeRedact = pollFlagsOf(mirror);
+    QJsonObject redacted = pollItemJson(QStringLiteral("uidQ"),
+                                        QStringLiteral("$poll2"));
+    for (const QString &key : { QStringLiteral("poll_question"),
+                                QStringLiteral("poll_kind"),
+                                QStringLiteral("poll_max_selections"),
+                                QStringLiteral("poll_total_voters"),
+                                QStringLiteral("poll_ended"),
+                                QStringLiteral("poll_answers") })
+        redacted.remove(key);
+    redacted.insert(QStringLiteral("msgtype"), QStringLiteral("redacted"));
+    redacted.insert(QStringLiteral("redacted"), true);
+    redacted.insert(QStringLiteral("body"), QStringLiteral(""));
+    QJsonObject redactDiff = diffJson(QStringLiteral("set"));
+    redactDiff.insert(QStringLiteral("index"), 1);
+    redactDiff.insert(QStringLiteral("item"), redacted);
+    const auto redactOutcome = applyTimelineDiff(mirror, redactDiff, kRoom);
+    QVERIFY(redactOutcome.items.first().redacted);
+    QVERIFY2(redactOutcome.items.first().type != TimelineEvent::Poll,
+             "a redacted poll serializes as a Notice, not a Poll row");
+    QVERIFY(pollDiffChangesRoomPolls(beforeRedact, redactOutcome.items));
+
+    const auto hiddenItem = [](const QString &itemId, const QString &eventId,
+                               const QString &target) {
+        QJsonObject item = itemJson(itemId, eventId, QString());
+        item.insert(QStringLiteral("msgtype"), QStringLiteral("state"));
+        item.insert(QStringLiteral("state_kind"),
+                    QStringLiteral("hidden_event"));
+        item.insert(QStringLiteral("state_sentence"),
+                    QStringLiteral("unsupported_event"));
+        item.insert(QStringLiteral("state_target"), target);
+        item.insert(QStringLiteral("poll_relation"), true);
+        return item;
+    };
+    {
+        const auto before = pollFlagsOf(mirror);
+        QJsonObject diff = diffJson(QStringLiteral("append"));
+        diff.insert(QStringLiteral("items"),
+                    QJsonArray{ hiddenItem(QStringLiteral("uidE1"),
+                                            QStringLiteral("$end1"),
+                                            QStringLiteral("m.poll.end")) });
+        const auto outcome = applyTimelineDiff(mirror, diff, kRoom);
+        QCOMPARE(outcome.kind, DiffOutcome::Appended);
+        QVERIFY(outcome.items.first().pollRelation);
+        QVERIFY(pollDiffChangesRoomPolls(before, outcome.items));
+    }
+    {
+        const auto before = pollFlagsOf(mirror);
+        QJsonObject diff = diffJson(QStringLiteral("append"));
+        diff.insert(
+            QStringLiteral("items"),
+            QJsonArray{ hiddenItem(QStringLiteral("uidE2"),
+                                     QStringLiteral("$end2"),
+                                     QStringLiteral(
+                                         "org.matrix.msc3381.poll.end")) });
+        const auto outcome = applyTimelineDiff(mirror, diff, kRoom);
+        QVERIFY(outcome.items.first().pollRelation);
+        QVERIFY(pollDiffChangesRoomPolls(before, outcome.items));
+    }
+    {
+        const auto before = pollFlagsOf(mirror);
+        QJsonObject diff = diffJson(QStringLiteral("append"));
+        diff.insert(QStringLiteral("items"),
+                    QJsonArray{ hiddenItem(QStringLiteral("uidR1"),
+                                            QStringLiteral("$resp1"),
+                                            QStringLiteral(
+                                                "m.poll.response")) });
+        const auto outcome = applyTimelineDiff(mirror, diff, kRoom);
+        QVERIFY(outcome.items.first().pollRelation);
+        QVERIFY2(!pollDiffChangesRoomPolls(before, outcome.items),
+                 "a poll response must not poke the room polls list");
+    }
 }
 
 void RustTimelineIngestTest::parsesLocalEchoStates()
