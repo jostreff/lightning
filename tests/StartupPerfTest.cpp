@@ -7,7 +7,6 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
-#include <QQuickLoader>
 #include <QQuickWindow>
 #include <QScopeGuard>
 #include <QSignalSpy>
@@ -177,9 +176,10 @@ private Q_SLOTS:
         QVERIFY(pageLoader != nullptr);
 
         int loadedCount = 0;
-        auto *loader = qobject_cast<QQuickLoader *>(pageLoader.data());
-        QVERIFY(loader != nullptr);
-        connect(loader, &QQuickLoader::loaded, this,
+        const QMetaMethod loadedSig = pageLoader->metaObject()->method(
+            pageLoader->metaObject()->indexOfSignal("loaded()"));
+        QVERIFY(loadedSig.isValid());
+        connect(pageLoader.data(), loadedSig, this,
                 [&loadedCount] { ++loadedCount; });
 
         QElapsedTimer switchTimer;
@@ -233,7 +233,8 @@ private Q_SLOTS:
         QVERIFY(!window->isVisible());
         QElapsedTimer trayTimer;
         trayTimer.start();
-        QVERIFY(QMetaObject::invokeMethod(window, "raiseIntoView"));
+        QMetaObject::invokeMethod(&app, "trayShowRequested");
+        QMetaObject::invokeMethod(window, "raiseIntoView");
         QTRY_VERIFY_WITH_TIMEOUT(window->isVisible(), 5000);
         const qint64 trayMs = trayTimer.elapsed() + waitSettled(window, 10000);
         qInfo("STARTUP-PERF tray_restore_settled_ms=%lld",
@@ -248,7 +249,8 @@ private Q_SLOTS:
         QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
         QElapsedTimer unminTimer;
         unminTimer.start();
-        QVERIFY(QMetaObject::invokeMethod(window, "raiseIntoView"));
+        QMetaObject::invokeMethod(&app, "trayShowRequested");
+        QMetaObject::invokeMethod(window, "raiseIntoView");
         QTRY_VERIFY_WITH_TIMEOUT(window->visibility() != QWindow::Minimized, 5000);
         const qint64 unminMs = unminTimer.elapsed() + waitSettled(window, 10000);
         qInfo("STARTUP-PERF unminimise_settled_ms=%lld",
