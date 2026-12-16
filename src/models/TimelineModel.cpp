@@ -812,8 +812,11 @@ void TimelineModel::schedulePendingReload(quint64 serial)
     if (QWindow *window = m_reloadWindow) {
         if (window->isVisible()) {
             QObject::disconnect(m_reloadFrameConnection);
-            m_reloadFrameConnection = connect(window, SIGNAL(frameSwapped()),
-                                              this, apply);
+            const int frameIndex = window->metaObject()->indexOfSignal(
+                "frameSwapped()");
+            if (frameIndex >= 0)
+                m_reloadFrameConnection = QMetaObject::connect(
+                    window, frameIndex, this, apply);
             QTimer::singleShot(250, this, apply);
             return;
         }
