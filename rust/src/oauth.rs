@@ -895,6 +895,7 @@ pub unsafe extern "C" fn mx_rust_oauth_restore(
     client_id: *const c_char,
     access_token: *const c_char,
     refresh_token: *const c_char,
+    adopted_check: c_int,
 ) -> *mut c_char {
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
@@ -935,11 +936,13 @@ pub unsafe extern "C" fn mx_rust_oauth_restore(
         let outbox_session = Arc::clone(&bridge.outbox_session);
         let outbox_timelines = Arc::clone(&bridge.timelines);
         let open_context = bridge.open_context();
+        let route_of = crate::route::key_for(ptr as usize, &bridge.store_path);
         crate::spawn_session_thread(bridge.op_thread_name(), move || {
             let runtime_events = Arc::clone(&events);
             run_async_on(shared_runtime, runtime_events, "oauth_restore",
                 crate::labs::scope_open(open_context, crate::switchtrace::restore_scope(
                     crate::switchtrace::switch_trace_enabled(), async move {
+                let fallback_token = access_token.clone();
                 let session = OAuthSession {
                     client_id: ClientId::new(client_id),
                     user: UserSession {
@@ -957,8 +960,35 @@ pub unsafe extern "C" fn mx_rust_oauth_restore(
                         },
                     },
                 };
-                match restore_oauth_client(
-                    &homeserver, &store_path, session, &events, Some(&token_sink)).await {
+                match if adopted_check != 0 {
+                    let probe_events = Arc::clone(&events);
+                    let probe_homeserver = homeserver.clone();
+                    restore_oauth_client_then(
+                        &homeserver, &store_path, session, &events, Some(&token_sink),
+                        move |client| async move {
+                            let (result, device_id) = match tokio::time::timeout(
+                                WHOAMI_PROBE_BUDGET,
+                                adopted_oauth_whoami_probe(
+                                    &client, &probe_homeserver, &fallback_token,
+                                    &route_of),
+                            )
+                            .await
+                            {
+                                Ok(answer) => answer,
+                                Err(_) => ("unreachable", None),
+                            };
+                            enqueue(
+                                &probe_events,
+                                json!({ "type": "whoami_probe", "result": result,
+                                        "device_id": device_id }),
+                            );
+                        },
+                    )
+                    .await
+                } else {
+                    restore_oauth_client(
+                        &homeserver, &store_path, session, &events, Some(&token_sink)).await
+                } {
                     Ok((client, changes)) => {
                         install_event_handlers(
                             &client,
@@ -1137,6 +1167,27 @@ pub(crate) async fn whoami_probe(
         401 => ("unauthorized", None),
         _ => ("other", None),
     }
+}
+
+pub(crate) async fn adopted_oauth_whoami_probe(
+    client: &Client,
+    homeserver: &str,
+    fallback_access_token: &str,
+    route_of: &std::path::Path,
+) -> (&'static str, Option<String>) {
+    let token = match client.refresh_access_token().await {
+        Ok(()) => client
+            .session_tokens()
+            .map(|tokens| tokens.access_token)
+            .filter(|token| !token.is_empty()),
+        Err(_) => None,
+    };
+    whoami_probe(
+        homeserver,
+        token.as_deref().unwrap_or(fallback_access_token),
+        route_of,
+    )
+    .await
 }
 
 const REFUSED_SIGN_IN_REVOKE_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
@@ -1938,8 +1989,9 @@ pub unsafe extern "C" fn mx_rust_oauth_management_url(
 #[cfg(test)]
 mod token_persistence_tests {
     use super::{
-        restore_oauth_client_then, revoke_refused_sign_in, spawn_token_persistence,
-        spawn_token_persistence_custody, spawn_token_persistence_with,
+        adopted_oauth_whoami_probe, restore_oauth_client_then, revoke_refused_sign_in,
+        spawn_token_persistence, spawn_token_persistence_custody,
+        spawn_token_persistence_with,
     };
     use crate::modern_sync_auth_tests::respond;
     use std::io::Read;
@@ -2048,7 +2100,13 @@ mod token_persistence_tests {
                         seen.revocations.fetch_add(1, Ordering::SeqCst);
                         respond(&mut stream, "200 OK", "{}");
                     } else if path.starts_with("/_matrix/client/v3/account/whoami") {
-                        if head_has_bearer(&line_and_head, "good") {
+                        if head_has_bearer(&line_and_head, "good")
+                            || line_and_head.lines().any(|line| {
+                                line.to_ascii_lowercase()
+                                    .starts_with("authorization:")
+                                    && line.contains("Bearer access-")
+                            })
+                        {
                             respond(&mut stream, "200 OK",
                                     r#"{"user_id":"@me:example.org","device_id":"THEIRDEVICE"}"#);
                         } else {
@@ -2351,6 +2409,41 @@ mod token_persistence_tests {
             assert_eq!(super::whoami_probe("http://127.0.0.1:9", "good", std::path::Path::new("")).await.0,
                        "unreachable");
         });
+    }
+
+    #[test]
+    fn an_adopted_oauth_probe_refreshes_before_asking_whoami() {
+        let (homeserver, seen) = serve();
+        let store = store_dir("adopted-oauth-probe");
+        runtime().block_on(async {
+            let events = Arc::new(Mutex::new(VecDeque::new()));
+            let probe_homeserver = homeserver.clone();
+            let session = OAuthSession {
+                client_id: ClientId::new("client".to_owned()),
+                user: UserSession { meta: meta(), tokens: tokens() },
+            };
+            let (_client, _) = restore_oauth_client_then(
+                &homeserver,
+                &store,
+                session,
+                &events,
+                None,
+                move |client| async move {
+                    let answer = adopted_oauth_whoami_probe(
+                        &client,
+                        &probe_homeserver,
+                        "access-0",
+                        std::path::Path::new(""),
+                    )
+                    .await;
+                    assert_eq!(answer, ("device", Some("THEIRDEVICE".to_owned())));
+                },
+            )
+            .await
+            .expect("restore");
+            assert!(seen.issued.load(Ordering::SeqCst) >= 1);
+        });
+        let _ = std::fs::remove_dir_all(&store);
     }
 
     #[test]
