@@ -5678,6 +5678,11 @@ Rectangle {
                         pane.pagination.finishViewportFill(false)
                         return
                     }
+                    if (pane.timelineView && pane.timelineView.revealIdle
+                        && !pane.timelineView.revealIdle()) {
+                        viewportFillRetryTimer.restart()
+                        return
+                    }
                     if (pane.pagination.busy) {
                         viewportFillRetryTimer.restart()
                         return

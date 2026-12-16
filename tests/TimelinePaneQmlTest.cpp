@@ -10,6 +10,9 @@
 
 #include <limits>
 
+#include <cstdio>
+
+#include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QClipboard>
 #include <QWheelEvent>
@@ -553,6 +556,9 @@ private:
             QStringLiteral("timelineListView"));
         if (!timeline)
             return nullptr;
+        // Fixtures want the seeded history instantiated, as a reset used to
+        // expose it all at once; pacing is covered by the sweep case.
+        QMetaObject::invokeMethod(timeline, "releasePendingRows");
         if (!QTest::qWaitFor([&] {
                 return timeline->property("presentationReady").toBool();
             }, 5000))
@@ -2061,6 +2067,7 @@ private Q_SLOTS:
             QStringLiteral("timelineListView"));
         if (!timeline)
             return nullptr;
+        QMetaObject::invokeMethod(timeline, "releasePendingRows");
         if (!QTest::qWaitFor([&] {
                 return timeline->property("presentationReady").toBool()
                        && timeline->property("count").toInt() > rows - 100;
@@ -2098,6 +2105,248 @@ private Q_SLOTS:
             }
         }
         return t.nsecsElapsed() / 1000.0 / events;
+    }
+
+    void roomSwitchLatencySweep()
+    {
+        QStringList sweepLines;
+        AppController controller(AppController::MockBackend);
+        const QString roomA = loginAndRoomIdAt(controller, 0);
+        QVERIFY(!roomA.isEmpty());
+        const QString roomB = QStringLiteral("!devs:mock.local");
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        const QList<TimelineEvent> eventsA =
+            textFixture(roomA, 1200, "swA", "switch probe");
+        LogCapture logs;
+        auto *root = paneWithEvents(controller, engine, window, roomA,
+                                     eventsA, 0, 700, &timeline);
+        QVERIFY(root != nullptr);
+        QVERIFY(timeline != nullptr);
+        QVERIFY2(waitForRowsToStopArriving(controller),
+                 "the seeded room never settled");
+        mock->resetTimelineForTest(
+            roomB, textFixture(roomB, 24, "swB", "small room"), 0);
+        QTest::qWait(50);
+        auto *proxy = qobject_cast<ReverseListProxyModel *>(
+            controller.timelineView());
+        QVERIFY(proxy);
+        QCOMPARE(controller.currentRoomId(), roomA);
+        QCOMPARE(proxy->rowCount(), eventsA.size());
+
+        struct Sweep {
+            qint64 syncMs = -1;
+            qint64 settleMs = -1;
+            int exposed = -1;
+            int source = -1;
+            bool settled = false;
+        };
+        const auto measureSwitch = [&](const char *label, const QString &room,
+                                       bool viaOpenRoom) {
+            QElapsedTimer t;
+            t.start();
+            if (viaOpenRoom)
+                controller.openRoom(room);
+            else
+                controller.setCurrentRoomId(room);
+            Sweep out;
+            out.syncMs = t.elapsed();
+            out.exposed = proxy->rowCount();
+            out.source = controller.timeline()->rowCount();
+            QMetaObject::invokeMethod(timeline, "releasePendingRows");
+            out.settled = QTest::qWaitFor(
+                [&] {
+                    return timeline->property("presentationReady").toBool()
+                        && proxy->revealIdle();
+                },
+                30000);
+            out.settleMs = t.elapsed();
+            sweepLines << QStringLiteral("room-switch-sweep label=%1 "
+                                         "syncMs=%2 settleMs=%3 exposed=%4 "
+                                         "source=%5 settled=%6")
+                              .arg(QLatin1String(label))
+                              .arg(out.syncMs)
+                              .arg(out.settleMs)
+                              .arg(out.exposed)
+                              .arg(out.source)
+                              .arg(out.settled ? 1 : 0);
+            return out;
+        };
+
+        Sweep s = measureSwitch("A-to-B-first", roomB, false);
+        QVERIFY(s.settled);
+        QCOMPARE(controller.timeline()->roomId(), roomB);
+        QCOMPARE(proxy->rowCount(), 24);
+
+        s = measureSwitch("B-to-A-reopen", roomA, false);
+        QVERIFY(s.settled);
+        QVERIFY2(s.exposed <= 64,
+                 qPrintable(QStringLiteral("reopening a %1-row room exposed "
+                                           "%2 rows synchronously")
+                                .arg(s.source)
+                                .arg(s.exposed)));
+        QCOMPARE(proxy->rowCount(), eventsA.size());
+        QCOMPARE(controller.timeline()->eventIdAt(eventsA.size() - 1),
+                 eventsA.last().eventId);
+
+        s = measureSwitch("A-to-B-again", roomB, false);
+        QVERIFY(s.settled);
+
+        s = measureSwitch("B-to-A-openRoom", roomA, true);
+        QVERIFY(s.settled);
+        QVERIFY2(s.exposed <= 64,
+                 qPrintable(QStringLiteral("openRoom reopening a %1-row room "
+                                           "exposed %2 rows synchronously")
+                                .arg(s.source)
+                                .arg(s.exposed)));
+        QCOMPARE(proxy->rowCount(), eventsA.size());
+
+        // Historical-anchor reopen: park the view on an old row (leaving at
+        // the live edge would overwrite the saved anchor as following-latest),
+        // leave, and come back.
+        TimelineModel *model = controller.timeline();
+        const QString anchorId = eventsA.at(300).eventId;
+        QCOMPARE(model->rowForStableId(anchorId), 300);
+        QVERIFY(timeline->setProperty("stickToBottom", false));
+        QVERIFY(positionAtSourceRow(timeline, 300));
+        QCoreApplication::processEvents();
+        QTest::qWait(100);
+        controller.pagination()->saveScrollAnchor(roomA, anchorId, 4.0, false);
+        QVERIFY(controller.pagination()->hasHistoricalScrollAnchor(roomA));
+        s = measureSwitch("A-to-B-anchorSaved", roomB, false);
+        QVERIFY(s.settled);
+        const int landingsBefore =
+            timeline->property("diagNavigationLandings").toInt();
+        s = measureSwitch("B-to-A-historical", roomA, false);
+        QVERIFY(s.settled);
+        QVERIFY2(s.exposed <= 64,
+                 qPrintable(QStringLiteral("historical reopen of a %1-row "
+                                           "room exposed %2 rows "
+                                           "synchronously")
+                                .arg(s.source)
+                                .arg(s.exposed)));
+        QVERIFY(QTest::qWaitFor(
+            [&] {
+                return timeline->property("diagNavigationLandings").toInt()
+                    > landingsBefore;
+            },
+            30000));
+
+        // Jump to the oldest loaded event (permalink/find segment).
+        QElapsedTimer jumpTimer;
+        jumpTimer.start();
+        const int jumpLandings =
+            timeline->property("diagNavigationLandings").toInt();
+        controller.pagination()->jumpToEvent(eventsA.first().eventId);
+        const qint64 jumpSyncMs = jumpTimer.elapsed();
+        const bool jumpLanded = QTest::qWaitFor(
+            [&] {
+                return timeline->property("diagNavigationLandings").toInt()
+                    > jumpLandings;
+            },
+            30000);
+        sweepLines << QStringLiteral("room-switch-sweep label=jump-oldest "
+                                     "syncMs=%1 settleMs=%2 landed=%3")
+                          .arg(jumpSyncMs)
+                          .arg(jumpTimer.elapsed())
+                          .arg(jumpLanded ? 1 : 0);
+        QVERIFY(jumpLanded);
+
+        for (const QString &line : std::as_const(sweepLines))
+            std::fprintf(stderr, "%s\n", qPrintable(line));
+        std::fflush(stderr);
+        QStringList flagged;
+        for (const QString &w : realWarnings(logs.messages())) {
+            if (w.contains(QStringLiteral("Binding loop"),
+                           Qt::CaseInsensitive)
+                || w.contains(QStringLiteral("polish"), Qt::CaseInsensitive))
+                flagged << w;
+        }
+        QCOMPARE(flagged, QStringList{});
+    }
+
+    void viewportFillWaitsForRowReveal()
+    {
+        AppController controller(AppController::MockBackend);
+        const QString roomA = loginAndRoomIdAt(controller, 0);
+        QVERIFY(!roomA.isEmpty());
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        const QString roomB = QStringLiteral("!devs:mock.local");
+        const QString roomC = QStringLiteral("!dm-bob:mock.local");
+        controller.setCurrentRoomId(roomA);
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("app", &controller);
+        QSignalSpy createdSpy(&engine, &QQmlApplicationEngine::objectCreated);
+        engine.loadFromModule(QStringLiteral("MatrixClient"),
+                              QStringLiteral("TimelinePane"));
+        if (createdSpy.isEmpty())
+            QVERIFY(createdSpy.wait(kSignalTimeoutMs));
+        auto *root = qobject_cast<QQuickItem *>(
+            createdSpy.at(0).at(0).value<QObject *>());
+        QVERIFY(root != nullptr);
+        QQuickWindow window;
+        window.resize(700, 6000);
+        root->setParentItem(window.contentItem());
+        root->setSize(QSizeF(window.width(), window.height()));
+        window.show();
+        (void)QTest::qWaitForWindowExposed(&window, 2000);
+
+        auto *timeline = root->findChild<QQuickItem *>(
+            QStringLiteral("timelineListView"));
+        QVERIFY(timeline != nullptr);
+        auto *proxy = qobject_cast<ReverseListProxyModel *>(
+            controller.timelineView());
+        QVERIFY(proxy != nullptr);
+
+        mock->resetTimelineForTest(
+            roomB, textFixture(roomB, 599, "fillB", "fill probe"), 3);
+        mock->resetTimelineForTest(
+            roomC, textFixture(roomC, 40, "fillC", "small fill probe"), 3);
+        QVERIFY(mock->canPaginate(roomB));
+        QVERIFY(mock->canPaginate(roomC));
+        QTest::qWait(50);
+
+        controller.setCurrentRoomId(roomB);
+        QCOMPARE(proxy->rowCount(), 32);
+        QVERIFY(!proxy->revealIdle());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("height").toReal()
+                > timeline->property("contentHeight").toReal(),
+            5000);
+        const double exposedHeight = timeline->property("contentHeight").toReal();
+        const double viewportHeight = timeline->property("height").toReal();
+        QVERIFY2(viewportHeight > exposedHeight,
+                 qPrintable(QStringLiteral("precondition: viewport %1 must "
+                                           "exceed the exposed rows' %2")
+                                .arg(viewportHeight)
+                                .arg(exposedHeight)));
+        QTest::qWait(300);
+        QVERIFY(!proxy->revealIdle());
+        QVERIFY(!mock->paginating(roomB));
+        QCOMPARE(controller.timeline()->rowCount(), 599);
+
+        controller.setCurrentRoomId(roomC);
+        QVERIFY(QTest::qWaitFor([&] { return proxy->revealIdle(); }, 30000));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            timeline->property("contentHeight").toReal()
+                < timeline->property("height").toReal(),
+            5000);
+        QVERIFY2(timeline->property("contentHeight").toReal()
+                     < timeline->property("height").toReal(),
+                 "precondition: the small source must leave the tall "
+                 "viewport genuinely unfilled after reveal");
+        QVERIFY2(QTest::qWaitFor(
+                     [&] {
+                         return mock->paginating(roomC)
+                             || controller.timeline()->rowCount() > 40;
+                     },
+                     5000),
+                 "no viewport fill was dispatched once the reveal completed");
     }
 
     void pointerDeliveryCostDoesNotGrowWithLoadedRows()
@@ -2211,6 +2460,7 @@ private Q_SLOTS:
         auto *timeline = root->findChild<QQuickItem *>(
             QStringLiteral("timelineListView"));
         QVERIFY(timeline != nullptr);
+        QMetaObject::invokeMethod(timeline, "releasePendingRows");
         QTRY_VERIFY_WITH_TIMEOUT(
             timeline->property("presentationReady").toBool(), 5000);
         QTRY_VERIFY_WITH_TIMEOUT(timeline->property("count").toInt() > 800,
