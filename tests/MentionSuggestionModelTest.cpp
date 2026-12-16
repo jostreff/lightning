@@ -346,11 +346,10 @@ false,false,
                  qPrintable(QStringLiteral("%1 ms for 8 queries over "
                                            "12000 members")
                                 .arg(elapsed)));
-        QCOMPARE(model.get(0).value(QStringLiteral("userId")).toString(),
-                 QStringLiteral("@alice:hs"));
-
         model.setQuery(QStringLiteral("alice"));
         QCOMPARE(model.count(), 1);
+        QCOMPARE(model.get(0).value(QStringLiteral("userId")).toString(),
+                 QStringLiteral("@alice:hs"));
         QSignalSpy resets(&model,
                           &QAbstractItemModel::modelAboutToBeReset);
         // Same trimmed query, same results: no reset, so the popup list

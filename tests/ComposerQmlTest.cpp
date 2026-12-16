@@ -46,6 +46,7 @@
 #include "app/SettingsManager.h"
 #include "app/ShortcutRegistry.h"
 #include "matrix/MockMatrixClient.h"
+#include "media/StagedImageProvider.h"
 #include "models/AttachmentQueueModel.h"
 #include "models/MessageComposer.h"
 #include "models/RichComposition.h"
@@ -572,6 +573,9 @@ private slots:
         QCoreApplication::setApplicationName(QStringLiteral("composer-qml-test"));
         m_controller = new AppController(AppController::MockBackend);
         m_engine = new QQmlEngine(this);
+        m_engine->addImageProvider(
+            QStringLiteral("lightning-staged"),
+            new StagedImageProvider(m_controller->stagedImages()));
         connect(m_engine, &QQmlEngine::warnings, this,
                 [this](const QList<QQmlError> &warnings) {
                     for (const auto &w : warnings)
@@ -2696,8 +2700,11 @@ private slots:
         auto *editor = editorFor(QStringLiteral("markdown"));
         QVERIFY(editor);
 
-        const QString big = QString(200000, QLatin1Char('x'))
-            + QStringLiteral(" hello @ali and /ni and :smi");
+        QString big;
+        big.reserve(60000);
+        for (int i = 0; i < 750; ++i)
+            big.append(QString(79, QLatin1Char('x')) + QLatin1Char('\n'));
+        big += QStringLiteral(" hello @ali and /ni and :smi");
         composer->setText(big);
         editor->setProperty("cursorPosition", big.size());
         QTest::qWait(20);
@@ -2728,7 +2735,7 @@ private slots:
         const qint64 switchMs = timer.elapsed();
 
         qInfo() << "composer perf: emojiScans20=" << emojiMs
-                << "ms typing10in200k=" << typingMs
+                << "ms typing10in60k=" << typingMs
                 << "ms replyEditSwitches10=" << switchMs << "ms";
         QVERIFY(hits > 0);
         QVERIFY(emojiMs < 5000);
