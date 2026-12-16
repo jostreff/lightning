@@ -4969,7 +4969,7 @@ if(BUILD_TESTING)
         src/matrix/EventPreview.cpp
     )
     target_include_directories(timeline-model-diff-test PRIVATE src)
-    target_link_libraries(timeline-model-diff-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(timeline-model-diff-test PRIVATE Qt6::Core Qt6::Quick Qt6::Test)
     add_test(NAME timeline-model-diff COMMAND timeline-model-diff-test)
 
     # Bounded, ordered summary sources and their coverage record. Pure
@@ -5028,7 +5028,7 @@ if(BUILD_TESTING)
         src/models/RoomExportHtml.cpp
     )
     target_include_directories(state-sentence-test PRIVATE src)
-    target_link_libraries(state-sentence-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(state-sentence-test PRIVATE Qt6::Core Qt6::Quick Qt6::Test)
     add_test(NAME state-sentence COMMAND state-sentence-test)
 
     # State-activity grouping passes through virtual rows (date dividers, read
@@ -5047,7 +5047,7 @@ if(BUILD_TESTING)
         src/matrix/MatrixClient.cpp
     )
     target_include_directories(state-activity-grouping-test PRIVATE src)
-    target_link_libraries(state-activity-grouping-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(state-activity-grouping-test PRIVATE Qt6::Core Qt6::Quick Qt6::Test)
     add_test(NAME state-activity-grouping COMMAND state-activity-grouping-test)
 
     # Member-profile change sentences, built translatably from typed old/new
@@ -5069,7 +5069,7 @@ if(BUILD_TESTING)
         src/matrix/MatrixClient.cpp
     )
     target_include_directories(profile-activity-test PRIVATE src)
-    target_link_libraries(profile-activity-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(profile-activity-test PRIVATE Qt6::Core Qt6::Quick Qt6::Test)
     add_test(NAME profile-activity COMMAND profile-activity-test)
 
     # One hover toolbar per row, anchored in place (rows do not clip); only one
@@ -5197,7 +5197,7 @@ if(BUILD_TESTING)
         src/matrix/MatrixClient.cpp
     )
     target_include_directories(timeline-state-flood-perf-test PRIVATE src)
-    target_link_libraries(timeline-state-flood-perf-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(timeline-state-flood-perf-test PRIVATE Qt6::Core Qt6::Quick Qt6::Test)
     add_test(NAME timeline-state-flood-perf COMMAND timeline-state-flood-perf-test)
 
     # CacheStore refuses encrypted-room rows on every write path; decrypted
@@ -8902,7 +8902,7 @@ if(BUILD_TESTING)
         src/matrix/MatrixClient.cpp
     )
     target_include_directories(read-receipt-coordinator-test PRIVATE src)
-    target_link_libraries(read-receipt-coordinator-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(read-receipt-coordinator-test PRIVATE Qt6::Core Qt6::Quick Qt6::Test)
     add_test(NAME read-receipt-coordinator COMMAND read-receipt-coordinator-test)
 
     qt_add_executable(room-state-model-test

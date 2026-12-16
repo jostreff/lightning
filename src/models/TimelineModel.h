@@ -17,7 +17,7 @@
 #include <QVariantMap>
 
 class MatrixClient;
-class QWindow;
+class QQuickWindow;
 class UserProfileResolver;
 
 class TimelineModel : public QAbstractListModel
@@ -197,7 +197,7 @@ public:
     // With a window registered, setRoomId clears now and reloads after the
     // next frame, so the room chrome paints before the rows are built.
     void setDeferReloads(bool on);
-    void setReloadWindow(QWindow *window);
+    void setReloadWindow(QQuickWindow *window);
     bool pendingReload() const { return m_pendingReloadSerial != 0; }
     int eventCount() const { return static_cast<int>(m_events.size()); }
 
@@ -589,7 +589,7 @@ private:
 
     MatrixClient *m_client = nullptr;
     bool m_deferReloads = false;
-    QPointer<QWindow> m_reloadWindow;
+    QPointer<QQuickWindow> m_reloadWindow;
     quint64 m_pendingReloadSerial = 0;
     quint64 m_nextReloadSerial = 0;
     QMetaObject::Connection m_reloadFrameConnection;
