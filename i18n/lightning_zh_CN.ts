@@ -16484,12 +16484,7 @@ Signing out and signing in again is the only fix.</source>
         <translation>你的密钥环没有返回此登录信息</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Lightning saved the sign-in for %1 in your system keyring, and the keyring isn&apos;t returning it. It may be locked, it may have been reset, or a Flatpak or snap may have started using a different keyring. Nothing on this device has been deleted, and its encryption keys are intact. Unlock your keyring and try again, or sign in with your password to continue as this same device.</source>
-        <translation>Lightning 已将 %1 的登录信息保存在你的系统密钥环中，但密钥环没有返回它。它可能已锁定、已被重置，或者 Flatpak 或 Snap 开始使用了另一个密钥环。此设备上没有任何内容被删除，其加密密钥完好无损。请解锁密钥环后重试，或使用密码登录以继续作为同一设备使用。</translation>
-    </message>
-    <message>
-        <location line="+22"/>
+        <location line="+23"/>
         <source>More than one local session was found</source>
         <translation>发现了多份本地会话</translation>
     </message>
@@ -16546,7 +16541,12 @@ Signing out and signing in again is the only fix.</source>
         <translation>重试</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-88"/>
+        <source>Lightning saved the sign-in for %1 in your system keyring, and the keyring isn&apos;t returning it. It may be locked, it may have been reset, or a Flatpak or snap may have started using a different keyring. Nothing on this device has been deleted, and its encryption keys are intact. Unlock your keyring and try again, or sign in again to continue as this same device.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+89"/>
         <source>Try the repair again?</source>
         <translation>要再次尝试修复吗？</translation>
     </message>
@@ -30641,60 +30641,60 @@ These links remain in room state. Open the successor from the room&apos;s replac
     </message>
     <message>
         <location line="-247"/>
-        <location line="+1030"/>
+        <location line="+1071"/>
         <source>This account&apos;s local storage name collides with a different account already saved on this device. Remove that account first if you want to sign in with this one.</source>
         <translation>此账号的本地存储名称与本设备上已保存的另一个账号冲突。如果要用此账号登录，请先移除那个账号。</translation>
     </message>
     <message>
-        <location line="+267"/>
+        <location line="+272"/>
         <source>An unusable local store for this account could not be moved aside. Check filesystem permissions and try again.</source>
         <translation>无法移开此账号中不可用的本地存储。请检查文件系统权限后重试。</translation>
     </message>
     <message>
-        <location line="-1125"/>
-        <location line="+149"/>
-        <location line="+158"/>
-        <location line="+971"/>
+        <location line="-1171"/>
+        <location line="+183"/>
+        <location line="+162"/>
+        <location line="+979"/>
         <location line="+84"/>
         <source>Rust SDK backend could not be initialized.</source>
         <translation>无法初始化 Rust SDK 后端。</translation>
     </message>
     <message>
-        <location line="-1221"/>
-        <location line="+159"/>
+        <location line="-1233"/>
+        <location line="+163"/>
         <source>A homeserver is required.</source>
         <translation>必须填写主服务器。</translation>
     </message>
     <message>
-        <location line="-143"/>
-        <location line="+159"/>
+        <location line="-147"/>
+        <location line="+163"/>
         <source>Lightning could not open a local port to receive the sign-in response. Check whether a firewall is blocking loopback connections.</source>
         <translation>Lightning 无法打开用于接收登录响应的本地端口。请检查防火墙是否阻止了回环连接。</translation>
     </message>
     <message>
-        <location line="-141"/>
-        <location line="+160"/>
-        <location line="+167"/>
+        <location line="-145"/>
+        <location line="+165"/>
+        <location line="+169"/>
         <location line="+49"/>
         <source>The sign-in could not be completed.</source>
         <translation>登录未能完成。</translation>
     </message>
     <message>
-        <location line="-363"/>
-        <location line="+44"/>
-        <location line="+116"/>
-        <location line="+41"/>
+        <location line="-370"/>
+        <location line="+48"/>
+        <location line="+117"/>
+        <location line="+42"/>
         <source>Sign-in was cancelled.</source>
         <translation>登录已取消。</translation>
     </message>
     <message>
-        <location line="-200"/>
+        <location line="-206"/>
         <source>The server refused the sign-in request.</source>
         <translation>服务器拒绝了登录请求。</translation>
     </message>
     <message>
         <location line="+10"/>
-        <location line="+161"/>
+        <location line="+166"/>
         <source>The sign-in timed out. Please try again.</source>
         <translation>登录超时。请重试。</translation>
     </message>
@@ -30800,7 +30800,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>登录失败。请检查你的登录信息和服务器地址，然后重试。</translation>
     </message>
     <message>
-        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="-613"/>
+        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="-652"/>
         <source>Enter a server, for example matrix.org.</source>
         <translation>请输入服务器，例如 matrix.org。</translation>
     </message>
@@ -30810,7 +30810,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>这不是服务器地址。请输入类似 matrix.org 的地址。</translation>
     </message>
     <message>
-        <location line="+1053"/>
+        <location line="+1094"/>
         <source>This sign-in belongs to another copy of Lightning on this computer. Sign in again.</source>
         <translation>此登录属于这台电脑上的另一个 Lightning 副本。请重新登录。</translation>
     </message>
@@ -30835,7 +30835,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>此设备上保存的另一个账号与此账号名称相同（仅大小写不同），它正在使用此账号的存储。如果要使用此账号登录，请先移除该账号。</translation>
     </message>
     <message>
-        <location line="+79"/>
+        <location line="+84"/>
         <source>You signed in, but Lightning could not open this account&apos;s storage on this device. Nothing was saved here.</source>
         <translation>你已登录，但 Lightning 无法在此设备上打开该账号的存储。此处未保存任何内容。</translation>
     </message>
@@ -31025,7 +31025,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>无法完成投票操作。</translation>
     </message>
     <message>
-        <location line="-8784"/>
+        <location line="-8830"/>
         <source>This account&apos;s data is still in use by a background session. Wait a moment and try again.</source>
         <translation>此账号的数据仍被后台会话使用。请稍候再试。</translation>
     </message>
@@ -31065,7 +31065,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
         <translation>请输入你的密码。</translation>
     </message>
     <message>
-        <location line="+7565"/>
+        <location line="+7611"/>
         <source>Message could not be sent. You can retry from the message&apos;s Retry action.</source>
         <translation>消息发送失败。你可以通过该消息的“重试”操作再次发送。</translation>
     </message>

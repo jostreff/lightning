@@ -16542,12 +16542,7 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation>Votre trousseau ne renvoie pas cette connexion</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Lightning saved the sign-in for %1 in your system keyring, and the keyring isn&apos;t returning it. It may be locked, it may have been reset, or a Flatpak or snap may have started using a different keyring. Nothing on this device has been deleted, and its encryption keys are intact. Unlock your keyring and try again, or sign in with your password to continue as this same device.</source>
-        <translation>Lightning a enregistré la connexion de %1 dans votre trousseau système, et le trousseau ne la renvoie pas. Il est peut-être verrouillé, il a peut-être été réinitialisé, ou un Flatpak ou un snap a peut-être commencé à utiliser un autre trousseau. Rien n&apos;a été supprimé sur cet appareil, et ses clés de chiffrement sont intactes. Déverrouillez votre trousseau et réessayez, ou connectez-vous avec votre mot de passe pour continuer en tant que ce même appareil.</translation>
-    </message>
-    <message>
-        <location line="+22"/>
+        <location line="+23"/>
         <source>More than one local session was found</source>
         <translation>Plusieurs sessions locales ont été trouvées</translation>
     </message>
@@ -16604,7 +16599,12 @@ Seule une déconnexion puis une nouvelle connexion corrige ce problème.</transl
         <translation>Réessayer</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-88"/>
+        <source>Lightning saved the sign-in for %1 in your system keyring, and the keyring isn&apos;t returning it. It may be locked, it may have been reset, or a Flatpak or snap may have started using a different keyring. Nothing on this device has been deleted, and its encryption keys are intact. Unlock your keyring and try again, or sign in again to continue as this same device.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+89"/>
         <source>Try the repair again?</source>
         <translation>Réessayer la réparation ?</translation>
     </message>
@@ -30773,60 +30773,60 @@ Ces liens restent dans l&apos;état du salon. Ouvrez le successeur depuis l&apos
     </message>
     <message>
         <location line="-247"/>
-        <location line="+1030"/>
+        <location line="+1071"/>
         <source>This account&apos;s local storage name collides with a different account already saved on this device. Remove that account first if you want to sign in with this one.</source>
         <translation>Le nom de stockage local de ce compte entre en conflit avec un autre compte déjà enregistré sur cet appareil. Supprimez d&apos;abord ce compte si vous souhaitez vous connecter avec celui-ci.</translation>
     </message>
     <message>
-        <location line="+267"/>
+        <location line="+272"/>
         <source>An unusable local store for this account could not be moved aside. Check filesystem permissions and try again.</source>
         <translation>Un magasin local inutilisable pour ce compte n&apos;a pas pu être mis de côté. Vérifiez les permissions du système de fichiers et réessayez.</translation>
     </message>
     <message>
-        <location line="-1125"/>
-        <location line="+149"/>
-        <location line="+158"/>
-        <location line="+971"/>
+        <location line="-1171"/>
+        <location line="+183"/>
+        <location line="+162"/>
+        <location line="+979"/>
         <location line="+84"/>
         <source>Rust SDK backend could not be initialized.</source>
         <translation>Le backend Rust SDK n&apos;a pas pu être initialisé.</translation>
     </message>
     <message>
-        <location line="-1221"/>
-        <location line="+159"/>
+        <location line="-1233"/>
+        <location line="+163"/>
         <source>A homeserver is required.</source>
         <translation>Un serveur d&apos;accueil est requis.</translation>
     </message>
     <message>
-        <location line="-143"/>
-        <location line="+159"/>
+        <location line="-147"/>
+        <location line="+163"/>
         <source>Lightning could not open a local port to receive the sign-in response. Check whether a firewall is blocking loopback connections.</source>
         <translation>Lightning n&apos;a pas pu ouvrir de port local pour recevoir la réponse de connexion. Vérifiez qu&apos;un pare-feu ne bloque pas les connexions en boucle locale.</translation>
     </message>
     <message>
-        <location line="-141"/>
-        <location line="+160"/>
-        <location line="+167"/>
+        <location line="-145"/>
+        <location line="+165"/>
+        <location line="+169"/>
         <location line="+49"/>
         <source>The sign-in could not be completed.</source>
         <translation>La connexion n&apos;a pas pu être finalisée.</translation>
     </message>
     <message>
-        <location line="-363"/>
-        <location line="+44"/>
-        <location line="+116"/>
-        <location line="+41"/>
+        <location line="-370"/>
+        <location line="+48"/>
+        <location line="+117"/>
+        <location line="+42"/>
         <source>Sign-in was cancelled.</source>
         <translation>La connexion a été annulée.</translation>
     </message>
     <message>
-        <location line="-200"/>
+        <location line="-206"/>
         <source>The server refused the sign-in request.</source>
         <translation>Le serveur a refusé la demande de connexion.</translation>
     </message>
     <message>
         <location line="+10"/>
-        <location line="+161"/>
+        <location line="+166"/>
         <source>The sign-in timed out. Please try again.</source>
         <translation>La connexion a expiré. Veuillez réessayer.</translation>
     </message>
@@ -30932,7 +30932,7 @@ Ces liens restent dans l&apos;état du salon. Ouvrez le successeur depuis l&apos
         <translation>Échec de la connexion. Vérifiez vos informations et l&apos;adresse du serveur, puis réessayez.</translation>
     </message>
     <message>
-        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="-613"/>
+        <location filename="../src/matrix/RustSdkMatrixClient.cpp" line="-652"/>
         <source>Enter a server, for example matrix.org.</source>
         <translation>Saisissez un serveur, par exemple matrix.org.</translation>
     </message>
@@ -30942,7 +30942,7 @@ Ces liens restent dans l&apos;état du salon. Ouvrez le successeur depuis l&apos
         <translation>Ce n&apos;est pas une adresse de serveur. Saisissez-en une comme matrix.org.</translation>
     </message>
     <message>
-        <location line="+1053"/>
+        <location line="+1094"/>
         <source>This sign-in belongs to another copy of Lightning on this computer. Sign in again.</source>
         <translation>Cette connexion appartient à une autre copie de Lightning sur cet ordinateur. Reconnectez-vous.</translation>
     </message>
@@ -30967,7 +30967,7 @@ Ces liens restent dans l&apos;état du salon. Ouvrez le successeur depuis l&apos
         <translation>Un autre compte enregistré sur cet appareil, portant le même nom à la casse près, utilise le stockage de ce compte. Supprimez d&apos;abord cet autre compte si vous voulez vous connecter avec celui-ci.</translation>
     </message>
     <message>
-        <location line="+79"/>
+        <location line="+84"/>
         <source>You signed in, but Lightning could not open this account&apos;s storage on this device. Nothing was saved here.</source>
         <translation>Vous êtes connecté, mais Lightning n&apos;a pas pu ouvrir le stockage de ce compte sur cet appareil. Rien n&apos;a été enregistré ici.</translation>
     </message>
@@ -31157,7 +31157,7 @@ Ces liens restent dans l&apos;état du salon. Ouvrez le successeur depuis l&apos
         <translation>L&apos;action sur le sondage n&apos;a pas pu être effectuée.</translation>
     </message>
     <message>
-        <location line="-8784"/>
+        <location line="-8830"/>
         <source>This account&apos;s data is still in use by a background session. Wait a moment and try again.</source>
         <translation>Les données de ce compte sont encore utilisées par une session en arrière-plan. Patientez un instant et réessayez.</translation>
     </message>
@@ -31197,7 +31197,7 @@ Ces liens restent dans l&apos;état du salon. Ouvrez le successeur depuis l&apos
         <translation>Saisissez votre mot de passe.</translation>
     </message>
     <message>
-        <location line="+7565"/>
+        <location line="+7611"/>
         <source>Message could not be sent. You can retry from the message&apos;s Retry action.</source>
         <translation>Le message n&apos;a pas pu être envoyé. Vous pouvez réessayer depuis l&apos;action Réessayer du message.</translation>
     </message>

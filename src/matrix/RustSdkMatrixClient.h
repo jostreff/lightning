@@ -1201,6 +1201,8 @@ private:
     void applySignInRoute(void *handle, const QString &homeserver,
                           const QString &userId = QString());
     void startOAuthAttempt(const QString &homeserver, bool createAccount);
+    QString recordedBrowserResumeDevice(const QString &homeserver,
+                                          const QString &authType) const;
     void releaseAuthHandle();
     void drainAuthEvents();
     void completeOAuthLogin(const QString &userId,
@@ -1308,6 +1310,7 @@ private:
     void releaseProvidersHandle();
     class OAuthCallbackServer *m_oauthCallback = nullptr;
     QString m_oauthHomeserver;
+    QString m_browserResumeDeviceId;
     bool m_oauthInFlight = false;
     class OAuthCallbackServer *m_ssoCallback = nullptr;
     QString m_ssoHomeserver;

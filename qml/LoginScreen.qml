@@ -1393,8 +1393,8 @@ Item {
                                     + "Flatpak or snap may have started using a different "
                                     + "keyring. Nothing on this device has been deleted, "
                                     + "and its encryption keys are intact. Unlock your "
-                                    + "keyring and try again, or sign in with your "
-                                    + "password to continue as this same device.")
+                                    + "keyring and try again, or sign in again "
+                                    + "to continue as this same device.")
                                     .arg(repair.userId),
                                 primaryLabel: "",
                                 confirmTitle: "",
