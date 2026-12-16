@@ -1008,6 +1008,21 @@ impl RustClient {
         register_terminal_delivery(&command_events);
         let serial = labs::next_handle_serial();
         let sticky = Arc::new(Mutex::new(sticky::StickyStore::new(serial)));
+        let call_media_capable = Arc::new(
+            std::sync::atomic::AtomicBool::new(false));
+        let room_list_service: Arc<Mutex<Option<Arc<RoomListService>>>> =
+            Arc::new(Mutex::new(None));
+        let active_room_subscription =
+            Arc::new(Mutex::new(warm_rooms::SubscriptionSet::default()));
+        let timelines = {
+            let registry = timeline::TimelineRegistry::new(Arc::clone(&events));
+            registry.set_call_media_capable(Arc::clone(&call_media_capable));
+            registry.set_call_room_subscription(
+                Arc::clone(&active_room_subscription),
+                Arc::clone(&room_list_service),
+            );
+            Arc::new(registry)
+        };
         Ok(Self {
             store_path,
             serial,
@@ -1034,13 +1049,12 @@ impl RustClient {
             sync_task: Mutex::new(None),
             sync_mode: Arc::new(Mutex::new(SyncMode::Stopped)),
             runtime: Arc::new(runtime),
-            timelines: Arc::new(timeline::TimelineRegistry::new(events)),
+            timelines,
             dm_creates: Arc::new(rooms::DmCreateRegistry::default()),
-            call_media_capable: Arc::new(
-                std::sync::atomic::AtomicBool::new(false)),
-            room_list_service: Arc::new(Mutex::new(None)),
+            call_media_capable,
+            room_list_service,
             room_list_entries: Arc::new(Mutex::new(None)),
-            active_room_subscription: Arc::new(Mutex::new(Default::default())),
+            active_room_subscription,
             uia_pending: Arc::new(Mutex::new(None)),
             import_task: Mutex::new(None),
             room_action_tasks: Mutex::new(Vec::new()),
