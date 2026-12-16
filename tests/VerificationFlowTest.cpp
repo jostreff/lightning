@@ -396,9 +396,56 @@ private Q_SLOTS:
             app.confirmVerification();
             Q_EMIT rust->verificationSasConfirmed(QStringLiteral("flow-6"));
             app.cancelVerification();
+            QCOMPARE(app.verificationState(), QStringLiteral("cancelled"));
+            QCOMPARE(app.verificationCancelReason(),
+                     QStringLiteral("cancelled_local"));
+            QVERIFY(app.verificationTerminalText()
+                        .contains(QStringLiteral("You cancelled")));
+            app.cancelVerification();
             QVERIFY(!app.verificationActive());
             QCOMPARE(app.verificationState(), QString());
         }
+#endif
+    }
+
+    void localCancelLeavesCancelledLocalTerminalUntilDismissed()
+    {
+#ifndef ENABLE_RUST_SDK_BACKEND
+        QSKIP("SAS verification exists on the Rust backend only.");
+#else
+        AppController app(AppController::RustBackend);
+        auto *rust = rustClient(app);
+        QVERIFY(rust);
+        QStringList cancelled;
+        rust->m_cancelVerificationForTest = [&cancelled](const QString &flowId) {
+            cancelled.append(flowId);
+            return QString();
+        };
+        Q_EMIT rust->verificationRequestStarted(
+            QStringLiteral("flow-local-cancel"),
+            QStringLiteral("@self:example.org"), true);
+        QCOMPARE(app.verificationState(),
+                 QStringLiteral("waiting_for_other_session"));
+
+        app.cancelVerification();
+        QCOMPARE(cancelled, QStringList{QStringLiteral("flow-local-cancel")});
+        QCOMPARE(app.verificationState(), QStringLiteral("cancelled"));
+        QCOMPARE(app.verificationCancelReason(),
+                 QStringLiteral("cancelled_local"));
+        QVERIFY(app.verificationTerminalText()
+                    .contains(QStringLiteral("You cancelled")));
+        QVERIFY(app.verificationActive());
+
+        cancelVerification(rust, QStringLiteral("flow-local-cancel"),
+                           QStringLiteral("cancelled_local"));
+        QCOMPARE(app.verificationState(), QStringLiteral("cancelled"));
+        QCOMPARE(app.verificationCancelReason(),
+                 QStringLiteral("cancelled_local"));
+
+        app.cancelVerification();
+        QVERIFY(!app.verificationActive());
+        QCOMPARE(app.verificationState(), QString());
+        QVERIFY(app.verificationTerminalText().isEmpty());
 #endif
     }
 
@@ -625,7 +672,9 @@ private Q_SLOTS:
         reachOutgoingOther(app, rust, QStringLiteral("flow-prior-other"),
                            QStringLiteral("@bob:example.org"));
         app.cancelVerification();
-        QCOMPARE(app.verificationState(), QString());
+        QCOMPARE(app.verificationState(), QStringLiteral("cancelled"));
+        QCOMPARE(app.verificationCancelReason(),
+                 QStringLiteral("cancelled_local"));
 
         app.startOwnVerification();
         QCOMPARE(app.verificationState(), QStringLiteral("failed"));
