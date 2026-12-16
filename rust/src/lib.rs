@@ -3495,6 +3495,9 @@ pub unsafe extern "C" fn mx_rust_start_sync(ptr: *mut c_void) {
                 let lost_rooms = membership_lost::run_membership_reconciler(
                     sync_client.clone(), Arc::clone(&events), membership_list_slot,
                 );
+                let pending_deletes = serveradmin::run_pending_admin_deletes(
+                    sync_client.clone(), Arc::clone(&events),
+                );
                 tokio::select! {
                     _ = switchtrace::sync_scope(switch_trace_started, run_authoritative_sync(
                         sync_client, events, sync_search_index, sync_search_open, sync_index_all,
@@ -3506,6 +3509,7 @@ pub unsafe extern "C" fn mx_rust_start_sync(ptr: *mut c_void) {
                     )) => {}
                     _ = stale_invites => {}
                     _ = lost_rooms => {}
+                    _ = pending_deletes => {}
                 }
             });
         });
