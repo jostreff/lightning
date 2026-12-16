@@ -66,7 +66,7 @@ Timed timeAction(const std::function<void()> &act,
     return out;
 }
 
-void report(const char *what, const Timed &t)
+void noteTiming(const char *what, const Timed &t)
 {
     qInfo("%s syncMs=%lld settleMs=%lld", what,
           static_cast<long long>(t.syncMs),
@@ -186,7 +186,7 @@ private Q_SLOTS:
                 call->shareModel()->applyShares(shareFixture());
             },
             [&] { return stage->findChild<QQuickItem *>(QStringLiteral("callGrid")) != nullptr; });
-        report("populate48+4shares", populate);
+        noteTiming("populate48+4shares", populate);
         QVERIFY(populate.settleMs >= 0);
         QCOMPARE(model->rowCount(), kParticipants);
 
@@ -240,7 +240,7 @@ private Q_SLOTS:
         const Timed collapse = timeAction(
             [&] { stage->setProperty("collapsed", true); },
             [&] { return stage->findChild<QQuickItem *>(QStringLiteral("callGrid")) == nullptr; });
-        report("collapse", collapse);
+        noteTiming("collapse", collapse);
         QVERIFY(collapse.settleMs >= 0);
 
         stage->setProperty("collapsed", false);
@@ -250,21 +250,21 @@ private Q_SLOTS:
         const Timed expandSettle = timeAction(
             [] {},
             [&] { return stage->findChild<QQuickItem *>(QStringLiteral("callGrid")) != nullptr; });
-        report("expand(settle-only)", expandSettle);
+        noteTiming("expand(settle-only)", expandSettle);
         QVERIFY(expandSettle.settleMs >= 0);
 
         // Pinning drops to spotlight (own trash-and-rebuild of tiles).
         const Timed pin = timeAction(
             [&] { call->stageState()->pin(QStringLiteral("person3")); },
             [&] { return stage->findChild<QQuickItem *>(QStringLiteral("callSpotlight")) != nullptr; });
-        report("pinToSpotlight", pin);
+        noteTiming("pinToSpotlight", pin);
         QVERIFY(pin.settleMs >= 0);
         QVERIFY(stage->property("fullScreenActive").toBool() == false);
 
         const Timed unpin = timeAction(
             [&] { call->stageState()->clearPin(); },
             [&] { return stage->findChild<QQuickItem *>(QStringLiteral("callGrid")) != nullptr; });
-        report("unpinToGrid", unpin);
+        noteTiming("unpinToGrid", unpin);
         QVERIFY(unpin.settleMs >= 0);
 
         // One participant joins, then leaves (diff insert/remove, no reset).
@@ -282,13 +282,13 @@ private Q_SLOTS:
             const Timed join = timeAction(
                 [&] { model->applyParticipants(rows); },
                 [&] { return model->rowCount() == kParticipants + 1; });
-            report("participantJoins", join);
+            noteTiming("participantJoins", join);
             QVERIFY(join.settleMs >= 0);
             rows.removeLast();
             const Timed part = timeAction(
                 [&] { model->applyParticipants(rows); },
                 [&] { return model->rowCount() == kParticipants; });
-            report("participantLeaves", part);
+            noteTiming("participantLeaves", part);
             QVERIFY(part.settleMs >= 0);
         }
 
@@ -296,12 +296,12 @@ private Q_SLOTS:
         const Timed mute = timeAction(
             [&] { call->toggleMicrophoneMuted(); },
             [] { return true; });
-        report("toggleMicrophoneMuted(no-engine mock)", mute);
+        noteTiming("toggleMicrophoneMuted(no-engine mock)", mute);
         QVERIFY(call->microphoneMuted());
         const Timed unmute = timeAction(
             [&] { call->toggleMicrophoneMuted(); },
             [] { return true; });
-        report("toggleMicrophoneMutedBack(no-engine mock)", unmute);
+        noteTiming("toggleMicrophoneMutedBack(no-engine mock)", unmute);
         QVERIFY(!call->microphoneMuted());
 
         // Leaving clears the stage; with no engine in the mock backend this
@@ -309,7 +309,7 @@ private Q_SLOTS:
         const Timed leave = timeAction(
             [&] { call->leave(); },
             [&] { return model->rowCount() == 0; });
-        report("leave(no-engine mock)", leave);
+        noteTiming("leave(no-engine mock)", leave);
         QVERIFY(leave.settleMs >= 0);
 
         QVERIFY2(noBindingLoops(warnings),
@@ -365,7 +365,7 @@ private Q_SLOTS:
         const Timed ring = timeAction(
             [&] { mock->emitCallSignalForTest(invite); },
             [&] { return root->property("shouldShow").toBool(); });
-        report("incomingRingShows", ring);
+        noteTiming("incomingRingShows", ring);
         QVERIFY(ring.settleMs >= 0);
         QCOMPARE(controller.calls()->state(), CallController::State::Ringing);
 
@@ -373,7 +373,7 @@ private Q_SLOTS:
         const Timed gone = timeAction(
             [] {},
             [&] { return !root->property("shouldShow").toBool(); });
-        report("incomingDismissedSettles", gone);
+        noteTiming("incomingDismissedSettles", gone);
         QVERIFY(gone.settleMs >= 0);
         QVERIFY2(noBindingLoops(warnings),
                  qPrintable(warnings.join(QStringLiteral("\n"))));
@@ -450,7 +450,8 @@ ApplicationWindow {
                   QStringLiteral("%1,0,2560,1440").arg(i * 2560) },
             });
         }
-        call->setScreenShareSourcesForTest(rows);
+        QVERIFY(QMetaObject::invokeMethod(
+            call, "setScreenShareSourcesForTest", Q_ARG(QVariantList, rows)));
         QCoreApplication::processEvents();
         QCOMPARE(picker->property("windowCount").toInt(), 56);
         QCOMPARE(picker->property("screenCount").toInt(), 4);
@@ -461,7 +462,7 @@ ApplicationWindow {
         const Timed open = timeAction(
             [&] { QVERIFY(QMetaObject::invokeMethod(picker, "open")); },
             [&] { return picker->property("visible").toBool(); });
-        report("sharePickerOpen", open);
+        noteTiming("sharePickerOpen", open);
         QVERIFY(open.settleMs >= 0);
         QVERIFY(settle([&] { return picker->property("visible").toBool(); }));
 
@@ -469,18 +470,18 @@ ApplicationWindow {
         const Timed tab = timeAction(
             [&] { picker->setProperty("tab", QStringLiteral("screens")); },
             [&] { return grid->property("count").toInt() == 4; });
-        report("sharePickerTabSwitch", tab);
+        noteTiming("sharePickerTabSwitch", tab);
         QVERIFY(tab.settleMs >= 0);
         const Timed back = timeAction(
             [&] { picker->setProperty("tab", QStringLiteral("applications")); },
             [&] { return grid->property("count").toInt() == 56; });
-        report("sharePickerTabBack", back);
+        noteTiming("sharePickerTabBack", back);
         QVERIFY(back.settleMs >= 0);
 
         const Timed close = timeAction(
             [&] { QVERIFY(QMetaObject::invokeMethod(picker, "close")); },
             [&] { return !picker->property("visible").toBool(); });
-        report("sharePickerClose", close);
+        noteTiming("sharePickerClose", close);
         QVERIFY(close.settleMs >= 0);
         QVERIFY2(noBindingLoops(warnings),
                  qPrintable(warnings.join(QStringLiteral("\n"))));
