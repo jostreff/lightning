@@ -582,11 +582,11 @@ void RoomInfoController::rebuildMemberIndexes()
         m_memberships.append(row.value(QStringLiteral("membership")).toString());
         if (!m_rowByUser.contains(userId)) {
             m_rowByUser.insert(userId, i);
-            m_levelByUser.insert(
-                userId,
-                row.contains(QStringLiteral("powerLevel"))
-                    ? row.value(QStringLiteral("powerLevel")).toLongLong()
-                    : m_usersDefaultPowerLevel);
+            // Only explicit levels are cached; a missing key falls back to
+            // the live users-default at lookup, never a snapshot-time one.
+            if (row.contains(QStringLiteral("powerLevel")))
+                m_levelByUser.insert(
+                    userId, row.value(QStringLiteral("powerLevel")).toLongLong());
         }
     }
 }

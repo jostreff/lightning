@@ -1,8 +1,8 @@
 // Room-info latency sweep: the real RoomInfoPanel under large fixtures.
 // Every interaction is timed input-to-settled and reported as
-// "PERF roominfo <interaction> <ms> ms"; the discriminating assertions are
-// structural (cache reuse, delegate identity across a loading-only
-// refresh), with generous wall-clock bounds only as hang guards.
+// "PERF roominfo <interaction> <ms> ms"; structural assertions (cache reuse,
+// signal pinning, delegate identity, skip-reset) discriminate regressions,
+// and wall-clock bounds sit at >=10x the measured medians on the final code.
 
 #include <QtTest/QtTest>
 
@@ -179,6 +179,7 @@ class RoomInfoPerfQmlTest : public QObject
     std::unique_ptr<DeferredMediaClient> m_mediaClient;
     MediaHistoryModel *m_mediaModel = nullptr;
     QQuickItem *m_panel = nullptr;
+    QStringList m_perfLines;
 
     static void walk(QQuickItem *parent, QList<QQuickItem *> &out)
     {
@@ -230,6 +231,20 @@ class RoomInfoPerfQmlTest : public QObject
         for (int i = 0; i < rounds; ++i)
             QCoreApplication::processEvents();
     }
+    void reportPerf(const char *name, qint64 ms)
+    {
+        const QString line = QStringLiteral("PERF roominfo %1 %2 ms")
+                                 .arg(QString::fromLatin1(name),
+                                      QString::number(ms));
+        m_perfLines.append(line);
+        qInfo("%s", qPrintable(line));
+        // Passing-test stdout is suppressed in CI logs; the job collects
+        // out/ as artifacts, so leave the table there when that dir exists.
+        QFile out(QStringLiteral("../out/room-info-perf.txt"));
+        if (out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            out.write((m_perfLines.join(QLatin1Char('\n')) + QLatin1Char('\n'))
+                          .toUtf8());
+    }
     // Runs act(), drains the event loop until done() (bounded), reports ms.
     qint64 timed(const char *name, const std::function<void()> &act,
                  const std::function<bool()> &done = {})
@@ -247,7 +262,7 @@ class RoomInfoPerfQmlTest : public QObject
         }
         settle(4);
         const qint64 ms = timer.elapsed();
-        qInfo("PERF roominfo %-30s %lld ms", name, static_cast<long long>(ms));
+        reportPerf(name, ms);
         return ms;
     }
     void answerMembers(const QVariantMap &snapshot)
@@ -339,6 +354,7 @@ private Q_SLOTS:
                  qPrintable(QStringLiteral("joinedSpaces re-scanned rooms %1 times for 3 reads")
                                 .arg(m_roster->roomsCalls)));
         m_roster->roomsOverride.clear();
+        Q_EMIT m_roster->roomsChanged();
     }
 
     // Rows without a powerLevel key (the mock backend's shape) must not make
@@ -355,8 +371,7 @@ private Q_SLOTS:
         const QVariantList rows =
             info->memberRoleRows(QString(), QStringLiteral("joined"), true);
         const qint64 withoutLevel = timer.elapsed();
-        qInfo("PERF roominfo %-30s %lld ms", "role-rows-4000-nolevel-alpha",
-              static_cast<long long>(withoutLevel));
+        reportPerf("role-rows-4000-nolevel-alpha", withoutLevel);
         QVERIFY2(withoutLevel < 500,
                  qPrintable(QStringLiteral("4000 rows without powerLevel took %1 ms")
                                 .arg(withoutLevel)));
@@ -372,11 +387,37 @@ private Q_SLOTS:
         timer.restart();
         info->memberRoleRows(QString(), QStringLiteral("joined"), true);
         const qint64 withLevel = timer.elapsed();
-        qInfo("PERF roominfo %-30s %lld ms", "role-rows-4000-withlevel-alpha",
-              static_cast<long long>(withLevel));
+        reportPerf("role-rows-4000-withlevel-alpha", withLevel);
         QVERIFY2(withLevel < 500,
                  qPrintable(QStringLiteral("4000 rows with powerLevel took %1 ms")
                                 .arg(withLevel)));
+    }
+
+    // Key-less rows take the live users-default, before and after a
+    // not-joined snapshot clears permissions (and with it the default).
+    void powerLevelForTracksTheCurrentDefault()
+    {
+        auto *info = m_controller->roomInfo();
+        QVariantMap keyless = makeSnapshot(20, false, QString());
+        keyless.insert(QStringLiteral("usersDefaultPowerLevel"), qlonglong(50));
+        answerMembers(keyless);
+        QCOMPARE(info->powerLevelFor(QStringLiteral("@user3:example.org")), 50LL);
+        const QVariantList groups =
+            info->memberRoleGroups(QString(), QStringLiteral("joined"), false);
+        QVERIFY(!groups.isEmpty());
+        QCOMPARE(groups.first().toMap().value(QStringLiteral("level")).toLongLong(),
+                 50LL);
+
+        answerMembers(QVariantMap{
+            { QStringLiteral("ok"), false },
+            { QStringLiteral("ownMembership"), QStringLiteral("left") },
+        });
+        QCOMPARE(info->powerLevelFor(QStringLiteral("@user3:example.org")), 0LL);
+        const QVariantList cleared =
+            info->memberRoleGroups(QString(), QStringLiteral("joined"), false);
+        QVERIFY(!cleared.isEmpty());
+        QCOMPARE(cleared.first().toMap().value(QStringLiteral("level")).toLongLong(),
+                 0LL);
     }
 
     void panelMemberInteractions()
@@ -388,7 +429,7 @@ private Q_SLOTS:
                                       Q_ARG(QVariant, QString::fromLatin1(kRoom)));
             answerMembers(makeSnapshot(500, true, QString()));
         }, [info] { return !info->loading(); });
-        QVERIFY2(ms < 1000, qPrintable(QStringLiteral("open took %1 ms").arg(ms)));
+        QVERIFY2(ms < 200, qPrintable(QStringLiteral("open took %1 ms").arg(ms)));
         settle();
         const QVariantList expectedFull =
             info->memberRoleRows(QString(), QStringLiteral("joined"), false);
@@ -396,18 +437,21 @@ private Q_SLOTS:
         ms = timed("tab-people", [this] {
             m_panel->setProperty("section", QStringLiteral("people"));
         }, [this] { return memberCount() > 0; });
-        QVERIFY2(ms < 1000, qPrintable(QStringLiteral("people tab took %1 ms").arg(ms)));
+        QVERIFY2(ms < 750, qPrintable(QStringLiteral("people tab took %1 ms").arg(ms)));
         QCOMPARE(memberCount(), expectedFull.size());
 
         QQuickItem *delegate = firstMemberDelegate();
         QVERIFY(delegate);
+        QSignalSpy rowsReplaced(info, &RoomInfoController::memberRowsReplaced);
         ms = timed("refresh-start-only", [info] { info->refreshMembers(); });
         settle();
+        QCOMPARE(rowsReplaced.count(), 0);
         QVERIFY2(firstMemberDelegate() == delegate,
                  "a loading-only refresh rebuilt the member delegates");
         qInfo("PERF roominfo %-30s %lld ms", "(delegate kept across loading emit)",
               static_cast<long long>(ms));
         answerMembers(makeSnapshot(500, true, QString()));
+        QCOMPARE(rowsReplaced.count(), 1);
 
         const QVariantList filtered =
             info->memberRoleRows(QStringLiteral("user234"),
@@ -415,12 +459,12 @@ private Q_SLOTS:
         ms = timed("member-filter-type", [this] {
             m_panel->setProperty("memberFilter", QStringLiteral("user234"));
         }, [this, filtered] { return memberCount() == filtered.size(); });
-        QVERIFY2(ms < 1000, qPrintable(QStringLiteral("filter took %1 ms").arg(ms)));
+        QVERIFY2(ms < 200, qPrintable(QStringLiteral("filter took %1 ms").arg(ms)));
 
         ms = timed("member-filter-clear", [this] {
             m_panel->setProperty("memberFilter", QString());
         }, [this, expectedFull] { return memberCount() == expectedFull.size(); });
-        QVERIFY2(ms < 1000, qPrintable(QStringLiteral("filter clear took %1 ms").arg(ms)));
+        QVERIFY2(ms < 650, qPrintable(QStringLiteral("filter clear took %1 ms").arg(ms)));
 
         // The member model stays live behind other tabs (the empty-state
         // loader reads its count); a snapshot there costs one rebuild.
@@ -429,13 +473,13 @@ private Q_SLOTS:
             settle();
             answerMembers(makeSnapshot(500, true, QStringLiteral("v2")));
         });
-        QVERIFY2(ms < 1000, qPrintable(QStringLiteral("hidden snapshot took %1 ms").arg(ms)));
+        QVERIFY2(ms < 500, qPrintable(QStringLiteral("hidden snapshot took %1 ms").arg(ms)));
         QCOMPARE(memberCount(), expectedFull.size());
 
         ms = timed("tab-people-again", [this] {
             m_panel->setProperty("section", QStringLiteral("people"));
         }, [this] { return memberCount() > 0; });
-        QVERIFY2(ms < 1000, qPrintable(QStringLiteral("people again took %1 ms").arg(ms)));
+        QVERIFY2(ms < 600, qPrintable(QStringLiteral("people again took %1 ms").arg(ms)));
         QCOMPARE(memberCount(), expectedFull.size());
 
         const int callsBefore = m_roster->memberCalls;
@@ -444,7 +488,7 @@ private Q_SLOTS:
                                       Q_ARG(QVariant, QString::fromLatin1(kRoom)));
             answerMembers(makeSnapshot(500, true, QStringLiteral("v2")));
         }, [info] { return !info->loading(); });
-        QVERIFY2(ms < 1000, qPrintable(QStringLiteral("reopen took %1 ms").arg(ms)));
+        QVERIFY2(ms < 200, qPrintable(QStringLiteral("reopen took %1 ms").arg(ms)));
         QVERIFY(m_roster->memberCalls > callsBefore);
     }
 
@@ -453,24 +497,24 @@ private Q_SLOTS:
         qint64 ms = timed("tab-overview", [this] {
             m_panel->setProperty("section", QStringLiteral("overview"));
         });
-        QVERIFY2(ms < 1000, qPrintable(QStringLiteral("overview tab took %1 ms").arg(ms)));
+        QVERIFY2(ms < 200, qPrintable(QStringLiteral("overview tab took %1 ms").arg(ms)));
 
         ms = timed("tab-pinned", [this] {
             m_panel->setProperty("section", QStringLiteral("pinned"));
         });
-        QVERIFY2(ms < 1000, qPrintable(QStringLiteral("pinned tab took %1 ms").arg(ms)));
+        QVERIFY2(ms < 200, qPrintable(QStringLiteral("pinned tab took %1 ms").arg(ms)));
         QCOMPARE(m_panel->property("section").toString(), QStringLiteral("pinned"));
 
         ms = timed("tab-widgets", [this] {
             m_panel->setProperty("section", QStringLiteral("widgets"));
         });
-        QVERIFY2(ms < 1000, qPrintable(QStringLiteral("widgets tab took %1 ms").arg(ms)));
+        QVERIFY2(ms < 200, qPrintable(QStringLiteral("widgets tab took %1 ms").arg(ms)));
 
         const quint64 opBefore = m_mediaClient->lastOp;
         ms = timed("tab-media-show", [this] {
             m_panel->setProperty("section", QStringLiteral("media"));
         }, [this, opBefore] { return m_mediaClient->lastOp > opBefore; });
-        QVERIFY2(ms < 1000, qPrintable(QStringLiteral("media show took %1 ms").arg(ms)));
+        QVERIFY2(ms < 200, qPrintable(QStringLiteral("media show took %1 ms").arg(ms)));
 
         QQuickItem *grid = itemInheriting(QStringLiteral("QQuickGridView"));
         QVERIFY(grid);
@@ -480,12 +524,20 @@ private Q_SLOTS:
             return m_mediaModel->rowCount() == 3000
                    && grid->property("count").toInt() > 0;
         });
-        QVERIFY2(ms < 1000, qPrintable(QStringLiteral("media page took %1 ms").arg(ms)));
+        QVERIFY2(ms < 1500, qPrintable(QStringLiteral("media page took %1 ms").arg(ms)));
+
+        // A filter that keeps the same shown set must not reset the model.
+        QSignalSpy resets(m_mediaModel, &QAbstractItemModel::modelAboutToBeReset);
+        m_mediaModel->setQuery(QStringLiteral("caption"));
+        settle();
+        QCOMPARE(resets.count(), 0);
+        QCOMPARE(m_mediaModel->rowCount(), 3000);
 
         ms = timed("media-query-nomatch", [this] {
             m_mediaModel->setQuery(QStringLiteral("no-such-caption-zzz"));
         }, [this] { return m_mediaModel->rowCount() == 0; });
-        QVERIFY2(ms < 1000, qPrintable(QStringLiteral("media query took %1 ms").arg(ms)));
+        QVERIFY2(ms < 300, qPrintable(QStringLiteral("media query took %1 ms").arg(ms)));
+        QCOMPARE(resets.count(), 1);
         m_mediaModel->setQuery(QString());
         settle();
         QCOMPARE(m_mediaModel->rowCount(), 3000);
@@ -493,8 +545,7 @@ private Q_SLOTS:
         QElapsedTimer timer;
         timer.start();
         const QStringList senders = m_mediaModel->knownSenders();
-        qInfo("PERF roominfo %-30s %lld ms", "media-knownsenders-3000",
-              static_cast<long long>(timer.elapsed()));
+        reportPerf("media-knownsenders-3000", timer.elapsed());
         QVERIFY(!senders.isEmpty());
 
         QObject *dialog =
@@ -503,7 +554,7 @@ private Q_SLOTS:
         ms = timed("export-dialog-open", [dialog] {
             QMetaObject::invokeMethod(dialog, "openDialog");
         }, [dialog] { return dialog->property("opened").toBool(); });
-        QVERIFY2(ms < 1000, qPrintable(QStringLiteral("export open took %1 ms").arg(ms)));
+        QVERIFY2(ms < 200, qPrintable(QStringLiteral("export open took %1 ms").arg(ms)));
         QVERIFY(dialog->property("opened").toBool());
     }
 };
