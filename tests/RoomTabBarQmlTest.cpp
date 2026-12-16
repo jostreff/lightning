@@ -202,9 +202,9 @@ private Q_SLOTS:
         QVERIFY(changed.count() >= 1);
 
         tabs()->saveNow();
-        const QString json =
-            m_controller->settings()->workspaceJson(
-                m_controller->auth()->currentUserId());
+        QVERIFY2(!tabs()->dirtyForTest(),
+                 "the reorder was not handed to the workspace save");
+        const QString json = QString::fromUtf8(tabs()->state().toJson());
         QVERIFY2(!json.isEmpty(), "the reorder was never saved");
         const QJsonObject root =
             QJsonDocument::fromJson(json.toUtf8()).object();

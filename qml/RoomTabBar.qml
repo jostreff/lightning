@@ -11,7 +11,7 @@ Rectangle {
     property int dragTarget: -1
 
     function dragTargetIndex(from, sceneX) {
-        var x = tabList.contentItem.mapFromScene(sceneX, 0).x
+        var x = tabList.contentItem.mapFromScene(Qt.point(sceneX, 0)).x
         var insertion = 0
         var children = tabList.contentItem.childItems
         for (var i = 0; i < children.length; ++i) {
