@@ -1978,10 +1978,8 @@ Rectangle {
                 Layout.fillHeight: true
                 clip: true
                 spacing: 3
-                // Built only while shown: snapshots behind other tabs must not rebuild it.
+                reuseItems: true
                 model: {
-                    if (root.section !== "people")
-                        return []
                     var _t = memberSection.rosterTick
                     return app.roomInfo.memberRoleRows(root.memberFilter,
                                                        memberSection.membership,
