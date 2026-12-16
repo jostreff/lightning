@@ -9243,6 +9243,108 @@ Item {
                  "no QML surface may touch QSettings");
     }
 
+    void theCallMenuMicrophoneSliderIsReachedByKeyboard()
+    {
+        CameraSettingsStub settings;
+        settings.setMicrophoneGain(80);
+        CameraDevicesStub devices;
+        CameraUiApp app(&devices, &settings);
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("app", &app);
+        QQuickWindow window;
+        window.resize(400, 600);
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(R"(
+import QtQuick
+import MatrixClient
+Item {
+    width: 400
+    height: 600
+    CallDeviceChevron {
+        objectName: "fixtureMicChevron"
+        kind: "microphone"
+        x: 20
+        y: 20
+    }
+}
+)"), QUrl(QStringLiteral("qrc:/micmenukeyboard.qml")));
+        QVERIFY2(component.errors().isEmpty(),
+                 qPrintable(component.errorString()));
+        std::unique_ptr<QObject> owner(component.create());
+        auto *outer = qobject_cast<QQuickItem *>(owner.get());
+        QVERIFY2(outer != nullptr, "the keyboard fixture must instantiate");
+        outer->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        settle();
+
+        auto *chevron =
+            outer->findChild<QQuickItem *>(QStringLiteral("fixtureMicChevron"));
+        QVERIFY(chevron != nullptr);
+        chevron->forceActiveFocus();
+        settle();
+        QVERIFY(chevron->hasActiveFocus());
+
+        auto *menu =
+            chevron->findChild<QObject *>(QStringLiteral("callDeviceMenu"));
+        QVERIFY(menu != nullptr);
+        QMetaObject::invokeMethod(chevron, "openMenu");
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTRY_VERIFY(menu->property("activeFocus").toBool());
+
+        auto *slider = menu->findChild<QQuickItem *>(
+            QStringLiteral("callMenuMicGainSlider"));
+        QVERIFY2(slider != nullptr, "the menu lost its microphone slider");
+        auto *reset = menu->findChild<QQuickItem *>(
+            QStringLiteral("callMenuMicGainReset"));
+        QVERIFY(reset != nullptr);
+
+        for (int i = 0; i < 12 && !slider->hasActiveFocus(); ++i) {
+            QTest::keyClick(&window, Qt::Key_Down);
+            settle();
+        }
+        qInfo() << "after Down navigation: menu currentIndex ="
+                << menu->property("currentIndex").toInt()
+                << "slider activeFocusOnTab ="
+                << slider->property("activeFocusOnTab").toBool()
+                << "window activeFocusItem ="
+                << (window.activeFocusItem()
+                        ? window.activeFocusItem()->objectName()
+                        : QStringLiteral("(null)"));
+        QVERIFY2(slider->hasActiveFocus(),
+                 "Down navigation never reached the in-call microphone slider");
+        QCOMPARE(settings.microphoneGain(), 80);
+
+        auto press = [&](Qt::Key key, int expected) {
+            QTest::keyClick(&window, key);
+            settle();
+            QCOMPARE(settings.microphoneGain(), expected);
+            QVERIFY(slider->hasActiveFocus());
+        };
+        press(Qt::Key_Up, 81);
+        press(Qt::Key_Right, 82);
+        press(Qt::Key_Down, 81);
+        press(Qt::Key_Left, 80);
+        press(Qt::Key_PageUp, 90);
+        press(Qt::Key_PageDown, 80);
+
+        QTest::keyClick(&window, Qt::Key_Tab);
+        settle();
+        QVERIFY(!slider->hasActiveFocus());
+        QVERIFY2(reset->hasActiveFocus(),
+                 "Tab did not move on from the slider to the next menu item");
+        QVERIFY(menu->property("opened").toBool());
+
+        QTest::keyClick(&window, Qt::Key_Up);
+        settle();
+        QVERIFY2(slider->hasActiveFocus(),
+                 "Up from the next item did not return to the slider");
+
+        press(Qt::Key_Home, 0);
+        press(Qt::Key_End, 200);
+    }
+
     void theCallMenuPointsAtTheSoundSectionOfSettings()
     {
         const QString menu =
