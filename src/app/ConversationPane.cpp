@@ -20,6 +20,7 @@ ConversationPane::ConversationPane(QObject *parent)
     , m_richComposer(std::make_unique<RichComposerBridge>(this))
     , m_mentionSuggestions(std::make_unique<MentionSuggestionModel>(this))
     , m_pinned(std::make_unique<PinnedMessagesController>(this))
+    , m_roomPolls(std::make_unique<RoomPollsController>(this))
     , m_openRoomPermissions(std::make_unique<OpenRoomPermissions>(this))
     , m_thread(std::make_unique<ThreadController>(this))
     , m_pagination(std::make_unique<PaginationController>(this))
@@ -136,6 +137,7 @@ void ConversationPane::setTarget(const QString &roomId,
     m_composer->setRoomId(roomId);
     m_pagination->setRoomId(roomId);
     m_pinned->setRoomId(roomId);
+    m_roomPolls->setRoomId(roomId);
     m_openRoomPermissions->setRoomId(roomId);
     m_mentionSuggestions->setRoomId(QString());
 }

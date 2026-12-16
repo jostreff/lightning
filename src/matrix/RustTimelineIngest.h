@@ -86,6 +86,18 @@ QList<TimelineEvent> eventsFromItemArray(const QJsonArray &items,
 
 // The bridge's single decision for emitting eventEdited.
 bool shouldEmitEventEdited(const DiffOutcome &outcome);
+
+// Poll rows in a mirror, keyed by event id (item id when unset): the
+// before-state the room-polls live poke is judged against.
+struct PollFlags {
+    bool ended = false;
+    bool redacted = false;
+};
+QHash<QString, PollFlags> pollFlagsOf(const QList<TimelineEvent> &events);
+// True when a diff item is a poll the mirror did not hold, or one whose
+// ended/redacted flag turned true: tally-only updates do not count.
+bool pollDiffChangesRoomPolls(const QHash<QString, PollFlags> &before,
+                              const QList<TimelineEvent> &items);
 DiffOutcome applyTimelineDiff(QList<TimelineEvent> &mirror,
                               const QJsonObject &diff,
                               const QString &roomId);

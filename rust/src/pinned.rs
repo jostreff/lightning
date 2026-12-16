@@ -23,7 +23,7 @@ const PINNED_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 const PREVIEW_MAX_CHARS: usize = 140;
 
-fn one_line(body: &str) -> String {
+pub(crate) fn one_line(body: &str) -> String {
     let collapsed: String = body
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
