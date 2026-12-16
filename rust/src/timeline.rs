@@ -4993,14 +4993,14 @@ async fn ended_call_ids_in_cache(room: &matrix_sdk::Room) -> HashSet<String> {
         let raw = event.raw();
         let kind = raw.get_field::<String>("type").ok().flatten().unwrap_or_default();
         if kind == "m.call.hangup" || kind == "m.call.reject" {
-            if let Some(call_id) = raw
-                .get_field::<serde_json::Value>("content")
-                .ok()
-                .flatten()
-                .and_then(|content| content.get("call_id").and_then(|value| value.as_str()))
-                .map(str::to_owned)
+            if let Some(content) =
+                raw.get_field::<serde_json::Value>("content").ok().flatten()
             {
-                ended.insert(call_id);
+                if let Some(call_id) =
+                    content.get("call_id").and_then(|value| value.as_str())
+                {
+                    ended.insert(call_id.to_owned());
+                }
             }
         }
     }
