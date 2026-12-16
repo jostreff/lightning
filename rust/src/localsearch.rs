@@ -2580,46 +2580,48 @@ mod tests {
 
         crate::ensure_search_index(bridge).unwrap();
         {
+            // Bodies big enough that fetching and serialising the answer
+            // takes milliseconds, not microseconds (measured: 60k short
+            // rows search in well under a millisecond).
+            let filler = "x".repeat(200_000);
+            let rows: Vec<Indexable> = (0..300).map(|n| Indexable {
+                event_id: format!("$e{n}"),
+                sender: "@a:x".into(),
+                body: format!("commonword message number {n} {filler}"),
+                msgtype: "m.text".into(),
+                ts: 1_700_000_000_000 + n as i64,
+                filename: None,
+                edit_id: None,
+            }).collect();
             let mut guard = bridge.search_index.lock().unwrap();
             let ix = guard.as_mut().unwrap();
-            for chunk in 0..12 {
-                let rows: Vec<Indexable> = (0..5000).map(|i| {
-                    let n = chunk * 5000 + i;
-                    Indexable {
-                        event_id: format!("$e{n}"),
-                        sender: "@a:x".into(),
-                        body: format!("commonword message number {n} with some filler text"),
-                        msgtype: "m.text".into(),
-                        ts: 1_700_000_000_000 + n as i64,
-                        filename: None,
-                        edit_id: None,
-                    }
-                }).collect();
-                write_batch(ix, "!r:x", &edits_batch(rows, vec![])).unwrap();
-            }
+            write_batch(ix, "!r:x", &edits_batch(rows, vec![])).unwrap();
         }
 
-        // The query the dispatch must not run inline: a room with no hits,
-        // so the scan cannot stop at LIMIT.
+        // The query the dispatch must not run inline, measured directly.
         let direct = {
             let guard = bridge.search_index.lock().unwrap();
             let ix = guard.as_ref().unwrap();
             let started = Instant::now();
-            let hits = ix.search("commonword", "!empty:x", 50, 0).unwrap();
-            assert!(hits.is_empty());
+            let hits = ix.search("commonword", "", 500, 0).unwrap();
+            assert_eq!(hits.len(), 300);
             started.elapsed()
         };
+        assert!(
+            direct > Duration::from_millis(5),
+            "the seeded query is too cheap to judge dispatch by: {direct:?}"
+        );
 
         let query = CString::new("commonword").unwrap();
         let room = CString::new("").unwrap();
         let started = Instant::now();
         let err = take(unsafe {
-            crate::mx_rust_local_search(handle, query.as_ptr(), room.as_ptr(), 50, 0, 8101)
+            crate::mx_rust_local_search(handle, query.as_ptr(), room.as_ptr(), 500, 0, 8101)
         });
         let dispatch = started.elapsed();
         assert!(err.is_empty(), "a valid search was refused: {err}");
         assert!(
-            dispatch < direct / 2 && dispatch < Duration::from_secs(1),
+            dispatch < direct / 2 && dispatch < Duration::from_millis(10),
             "dispatch waited {dispatch:?} for a query that itself takes {direct:?}"
         );
 
@@ -2640,7 +2642,7 @@ mod tests {
         }
         let found = found.expect("local search terminal never arrived");
         assert_eq!(found["ok"], true);
-        assert_eq!(found["results"].as_array().map(Vec::len), Some(50));
+        assert_eq!(found["results"].as_array().map(Vec::len), Some(300));
 
         let _ = take(unsafe { crate::mx_rust_shutdown_tasks(handle) });
         unsafe { crate::mx_rust_destroy(handle) };
