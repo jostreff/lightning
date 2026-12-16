@@ -76,6 +76,40 @@ private:
         QVERIFY(screen);
         screen->setProperty("section", section);
         QCoreApplication::processEvents();
+        const char *marker = nullptr;
+        if (section == QLatin1String("appearance"))
+            marker = "matchSystemSwitch";
+        else if (section == QLatin1String("layout"))
+            marker = "layoutPresetControl";
+        else if (section == QLatin1String("chat"))
+            marker = "showRoomActivityCheck";
+        else if (section == QLatin1String("shortcuts"))
+            marker = "shortcutsHeading";
+        else if (section == QLatin1String("privacy"))
+            marker = "videoPrefetchCheck";
+        else if (section == QLatin1String("notifications"))
+            marker = "notificationsEnabledCheck";
+        else if (section == QLatin1String("sound"))
+            marker = "callDeviceSettings";
+        else if (section == QLatin1String("account"))
+            marker = "accountIdentityCard";
+        else if (section == QLatin1String("sessions"))
+            marker = "sessionsHeading";
+        else if (section == QLatin1String("labs"))
+            marker = "noiseSuppressionCard";
+        else if (section == QLatin1String("about"))
+            marker = "aboutAppLogo";
+        else if (section == QLatin1String("updates"))
+            marker = "updatesSection";
+        if (marker) {
+            QTest::qWaitFor(
+                [this, marker] {
+                    return findItem(m_window->contentItem(),
+                                    QLatin1String(marker)) != nullptr;
+                },
+                5000);
+            QCoreApplication::processEvents();
+        }
     }
 
 private slots:
@@ -131,9 +165,12 @@ private slots:
     void dialogShortcutCardExplainsScopeBeforeTheBindings()
     {
         openSection(QStringLiteral("shortcuts"));
+        QQuickItem *previous = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (previous = item("shortcutRow_dialog.previousItem")) != nullptr,
+            5000);
         auto *heading = item("shortcutDialogsHeading");
         auto *intro = item("shortcutDialogsScopeHelp");
-        auto *previous = item("shortcutRow_dialog.previousItem");
         QVERIFY(heading && intro && previous);
         QTRY_VERIFY(intro->isVisible());
         QCOMPARE(heading->property("text").toString(), QStringLiteral("Dialogs"));
@@ -151,8 +188,10 @@ private slots:
         QCOMPARE(QQmlProperty::read(intro, QStringLiteral("font.pixelSize")),
                  QQmlProperty::read(hint, QStringLiteral("font.pixelSize")));
         QVERIFY(heading->mapToScene(QPointF()).y() < intro->mapToScene(QPointF()).y());
-        QVERIFY(intro->mapToScene(QPointF(0, intro->height())).y()
-                <= previous->mapToScene(QPointF()).y());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            intro->mapToScene(QPointF(0, intro->height())).y()
+                <= previous->mapToScene(QPointF()).y(),
+            5000);
     }
 
     void shortcutOutlineRevealsTheActualCategoryCard()
