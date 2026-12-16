@@ -1017,15 +1017,67 @@ Item {
 
     property bool emojiPopupDismissed: false
     property bool emojiAutoConverting: false
+    property var richEmojiUndo: null
     function checkEmojiAutoConvert(editor) {
         if (root.emojiAutoConverting)
             return
+        var candidate = null
+        if (editor === richInput && editor.cursorPosition >= 4) {
+            var around = editor.getText(editor.cursorPosition - 2,
+                                          editor.cursorPosition)
+            if (around.charAt(0) === ':' && around.charAt(1) === ' ') {
+                var before = editor.getText(0, editor.length)
+                var closeColon = editor.cursorPosition - 2
+                var j = closeColon
+                while (j > 0 && /[A-Za-z0-9_+\-]/.test(before.charAt(j - 1)))
+                    j--
+                if (j > 0 && j < closeColon && before.charAt(j - 1) === ':'
+                        && (j - 1 === 0
+                            || /[\s(\[{]/.test(before.charAt(j - 2))))
+                    candidate = {
+                        start: j - 1,
+                        original: before.substring(j - 1,
+                                                     editor.cursorPosition - 1)
+                    }
+            }
+        }
         root.emojiAutoConverting = true
         var pos = pane.composer.maybeAutoConvertShortcodeBeforeCursor(
             editor.cursorPosition)
-        root.emojiAutoConverting = false
         if (pos >= 0)
             editor.cursorPosition = pos
+        root.emojiAutoConverting = false
+        if (pos >= 0 && candidate) {
+            var nowText = editor.getText(0, editor.length)
+            var emojiEnd = editor.cursorPosition
+            if (emojiEnd > candidate.start
+                    && nowText.charAt(emojiEnd - 1) === ' ')
+                emojiEnd--
+            var emoji = nowText.substring(candidate.start, emojiEnd)
+            if (emoji.length > 0)
+                root.richEmojiUndo = {
+                    start: candidate.start, emoji: emoji,
+                    original: candidate.original, cursor: editor.cursorPosition
+                }
+        }
+    }
+    // Backspace or Undo right after an auto-conversion puts the shortcode back for good.
+    function undoRichEmojiAutoConvert(editor, event) {
+        var u = root.richEmojiUndo
+        root.richEmojiUndo = null
+        if (!u || !((event.key === Qt.Key_Backspace && event.modifiers === Qt.NoModifier)
+                    || event.matches(StandardKey.Undo))
+                || editor.cursorPosition !== u.cursor
+                || editor.getText(u.start, u.start + u.emoji.length) !== u.emoji)
+            return false
+        pane.composer.keepShortcodeLiteral(u.original.slice(1, -1))
+        root.emojiAutoConverting = true
+        editor.remove(u.start, u.start + u.emoji.length)
+        editor.insert(u.start, u.original)
+        editor.cursorPosition = u.start + u.original.length + 1
+        root.emojiAutoConverting = false
+        event.accepted = true
+        return true
     }
     EmojiCompletionPopup {
         id: emojiPopup
@@ -3429,6 +3481,8 @@ Item {
                                     root.openEditMenuAtCaret(richInput)
                                     return
                                 }
+                                if (root.undoRichEmojiAutoConvert(richInput, event))
+                                    return
                                 if ((event.key === Qt.Key_Backspace
                                      && event.modifiers === Qt.NoModifier)
                                         || event.matches(StandardKey.Undo)) {

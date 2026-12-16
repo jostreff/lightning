@@ -4567,22 +4567,21 @@ private slots:
         QTest::keyClick(m_window, '1');
         QTest::keyClick(m_window, ':');
         QTest::keyClick(m_window, Qt::Key_Space);
-        QTRY_VERIFY(richText() == QStringLiteral("👍"));
+        QTRY_COMPARE(richText(), QStringLiteral("👍"));
         QTest::keyClick(m_window, Qt::Key_Backspace);
-        QTRY_VERIFY(richText() == QStringLiteral(":+1:"));
+        QTRY_COMPARE(richText(), QStringLiteral(":+1:"));
         QCOMPARE(m_controller->composer()->text().trimmed(),
                  QStringLiteral(":+1:"));
         QTest::keyClick(m_window, Qt::Key_Space);
         QTest::qWait(80);
         QCOMPARE(richText(), QStringLiteral(":+1:"));
-        QTest::keyClick(m_window, Qt::Key_Backspace);
 
         for (const char c : { ':', 't', 'h', 'u', 'm', 'b', 's', 'u', 'p', ':' })
             QTest::keyClick(m_window, c);
         QTest::keyClick(m_window, Qt::Key_Space);
-        QTRY_VERIFY(richText() == QStringLiteral(":+1: 👍"));
+        QTRY_COMPARE(richText(), QStringLiteral(":+1: 👍"));
         QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
-        QTRY_VERIFY(richText() == QStringLiteral(":+1: :thumbsup:"));
+        QTRY_COMPARE(richText(), QStringLiteral(":+1: :thumbsup:"));
     }
 
     void menuKeyAndShiftF10OpenTheComposerMenu_data() { modeColumn(); }
