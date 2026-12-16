@@ -912,7 +912,8 @@ fn a_decrypted_thread_reply_missing_from_the_open_thread_enters_it() {
             },
         );
 
-        let receiver = client.olm_machine_for_testing().await.expect("olm machine");
+        let receiver_guard = client.olm_machine_for_testing().await;
+        let receiver = receiver_guard.as_ref().expect("olm machine");
         let keys = sender.store().export_room_keys(|_| true).await.unwrap();
         receiver
             .store()
