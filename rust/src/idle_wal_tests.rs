@@ -102,9 +102,7 @@ async fn crypto_store_identical_next_batch_token_save_does_not_grow_wal() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// An empty sync response still carries a fresh next-batch token from the
-/// server; persisting it rewrites the kv page every poll for nothing. The
-/// token only advances (in the store) when a to-device event arrived.
+/// The persisted token only advances when a to-device event arrived.
 #[tokio::test]
 async fn empty_syncs_do_not_advance_the_persisted_next_batch_token() {
     use std::{collections::BTreeMap, sync::Arc};
