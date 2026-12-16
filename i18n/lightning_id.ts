@@ -5183,12 +5183,12 @@ Orientasi EXIF: %4</translation>
         <translation>Volume masukan</translation>
     </message>
     <message>
-        <location line="+56"/>
+        <location line="+63"/>
         <source>Above 100% amplifies and can clip.</source>
         <translation>Di atas 100% memperkuat dan dapat membuat suara terpotong.</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>Reset input volume</source>
         <translation>Atur ulang volume masukan</translation>
     </message>

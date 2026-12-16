@@ -407,20 +407,29 @@ AppMenu {
                 }
             }
 
-            Label {
+            Item {
                 Layout.fillWidth: true
-                Layout.preferredWidth: 1
-                visible: micGain.value > 100
-                wrapMode: Text.WordWrap
-                text: qsTr("Above 100% amplifies and can clip.")
-                color: AppTheme.stormTextMuted
-                font.pixelSize: AppTheme.textMeta
+                implicitHeight: clipWarning.implicitHeight
+
+                Label {
+                    id: clipWarning
+                    objectName: "callMenuMicGainClipWarning"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    visible: micGain.value > 100
+                    wrapMode: Text.WordWrap
+                    text: qsTr("Above 100% amplifies and can clip.")
+                    color: AppTheme.stormTextMuted
+                    font.pixelSize: AppTheme.textMeta
+                }
             }
         }
     }
 
     AppMenuItem {
         objectName: "callMenuMicGainReset"
+        implicitHeight: root.isMicrophone ? AppTheme.menuItemHeight : 0
         visible: root.isMicrophone && app.settings.microphoneGain !== 100
         text: qsTr("Reset input volume")
         // Written explicitly: moving the slider's value programmatically

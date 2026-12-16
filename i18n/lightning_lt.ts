@@ -5229,12 +5229,12 @@ EXIF orientacija: %4</translation>
         <translation>Įvesties garsumas</translation>
     </message>
     <message>
-        <location line="+56"/>
+        <location line="+63"/>
         <source>Above 100% amplifies and can clip.</source>
         <translation>Virš 100 % signalas stiprinamas ir gali iškraipyti garsą.</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>Reset input volume</source>
         <translation>Atkurti įvesties garsumą</translation>
     </message>

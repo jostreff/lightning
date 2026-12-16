@@ -5206,12 +5206,12 @@ EXIF ওরিয়েন্টেশন: %4</translation>
         <translation>ইনপুটের ভলিউম</translation>
     </message>
     <message>
-        <location line="+56"/>
+        <location line="+63"/>
         <source>Above 100% amplifies and can clip.</source>
         <translation>১০০%-এর বেশি হলে শব্দ বাড়ে এবং বিকৃত হতে পারে।</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>Reset input volume</source>
         <translation>ইনপুট ভলিউম রিসেট করুন</translation>
     </message>

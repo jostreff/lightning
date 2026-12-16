@@ -5206,12 +5206,12 @@ Orientation EXIF : %4</translation>
         <translation>Volume d&apos;entrée</translation>
     </message>
     <message>
-        <location line="+56"/>
+        <location line="+63"/>
         <source>Above 100% amplifies and can clip.</source>
         <translation>Au-delà de 100 % l&apos;amplification peut saturer le son.</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+12"/>
         <source>Reset input volume</source>
         <translation>Réinitialiser le volume d&apos;entrée</translation>
     </message>
