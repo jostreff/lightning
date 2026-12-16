@@ -5605,14 +5605,14 @@ Rectangle {
                     target: app
                     property: "activeRoomAtLatest"
                     value: timeline.visible && timeline.presentationReady
-                           && timeline.Window.active === true
+                           && pane.visible && timeline.Window.active === true
                            && timeline.stickToBottom
                 }
                 Binding {
                     target: app
                     property: "activeRoomHydrating"
                     value: timeline.visible && !timeline.presentationReady
-                           && timeline.Window.active === true
+                           && pane.visible && timeline.Window.active === true
                 }
 
                 readonly property bool viewportUsable: visible && height > 0

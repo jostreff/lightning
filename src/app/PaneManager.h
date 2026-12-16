@@ -96,7 +96,7 @@ public:
     void refreshAvailability();
     void noteMembershipLoss(const QString &roomId, const QString &loss);
     Q_INVOKABLE void setRenderedPanes(const QStringList &paneIds);
-    void setMainScreenShown(bool shown);
+    void setScreenVisibility(bool mainShown, bool settingsCovered);
     void setPaneAtLatest(const QString &paneId, bool atLatest);
     void setPaneHydrating(const QString &paneId, bool hydrating);
 
@@ -122,6 +122,7 @@ private:
         double size = 1.0;
         bool rendered = true;
         bool visible = false;
+        bool retained = false; // screen-hidden: timeline + backend view kept open
         bool atLatest = false;
         bool threadFailed = false;
         bool panelOwned = false;
@@ -137,6 +138,8 @@ private:
     void syncThread(Entry &entry);
     void hideEntry(Entry &entry);
     void showEntry(Entry &entry);
+    void coverEntry(Entry &entry);
+    void uncoverEntry(Entry &entry);
     void releaseAllViews();
     int indexOfEntry(const QString &paneId) const;
     QString focusedRoom() const;
@@ -158,6 +161,7 @@ private:
     int m_lastVisibleCount = 0;
     bool m_everVisible = false;
     bool m_mainScreenShown = true;
+    bool m_settingsCovered = false;
     bool m_singleTimelineReleased = false;
     bool m_refreshing = false;
     bool m_refreshAgain = false;

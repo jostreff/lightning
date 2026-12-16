@@ -16,7 +16,7 @@ use crate::timeline::TimelineRegistry;
 use crate::{
     advertised_verification_methods, cancel_flow_best_effort, classify_identity_lookup_error,
     classify_verification_error, classify_verification_request_error, drive_ready_request,
-    flow_slots_are_live, request_cancel_category, verification_cancelled_event, EventQueueRef,
+    flow_slots_are_live, peer_wait_terminal_event, request_cancel_category, EventQueueRef,
     FlowSlotGuard, RustClient, VerificationClaim, VerificationFailureCategory,
     SHUTDOWN_FLOW_CANCEL_MS, VERIFICATION_PEER_TICKS, VERIFICATION_POLL_MS,
 };
@@ -312,17 +312,15 @@ pub(crate) fn start(
             } else {
                 VerificationFailureCategory::Timeout
             };
-            if category != VerificationFailureCategory::CancelledLocal {
-                starts.publish(
-                    attempt,
-                    &timelines,
-                    lifecycle,
-                    &events,
-                    verification_cancelled_event(
-                        &flow_id, lifecycle, category, 0, request.we_started(),
-                    ),
-                );
-            }
+            starts.publish(
+                attempt,
+                &timelines,
+                lifecycle,
+                &events,
+                peer_wait_terminal_event(
+                    &flow_id, lifecycle, category, 0, request.we_started(),
+                ),
+            );
             return;
         }
 

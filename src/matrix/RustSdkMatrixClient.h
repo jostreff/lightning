@@ -214,6 +214,7 @@ public:
     void beginOAuthLogin(const QString &homeserver) override;
     void beginOAuthSignUp(const QString &homeserver) override;
     void cancelOAuthLogin() override;
+    void cancelPasswordLogin() override;
     bool supportsSsoLogin() const override { return true; }
     void requestSsoProviders(const QString &homeserver) override;
     void beginSsoLogin(const QString &homeserver, const QString &idpId) override;
@@ -347,6 +348,7 @@ public:
     /// The strict-trust policy this handle captured when it was built.
     bool strictDeviceTrustEffective() const;
     static void setKeepMediaOnDevice(bool enabled);
+    static void setEventCacheRetentionDays(int days);
     void setRoomMarkedUnread(const QString &roomId, bool unread) override;
     bool supportsRoomFavourites() const override { return true; }
     void setRoomFavourite(const QString &roomId, bool favourite) override;

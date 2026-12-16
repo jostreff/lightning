@@ -7,6 +7,7 @@
 #include <QKeySequence>
 #include <QLoggingCategory>
 #include <QRandomGenerator>
+#include <QVersionNumber>
 
 #ifdef HAVE_QT_DBUS
 #include "calls/PortalRequest.h"
@@ -345,6 +346,12 @@ void GlobalShortcutsPortal::registerApp(int generation)
     if (appId.endsWith(QLatin1String(".desktop")))
         appId.chop(8);
     if (appId.isEmpty() || QFile::exists(QStringLiteral("/.flatpak-info"))) {
+        createSession(generation);
+        return;
+    }
+    // Qt 6.10.1+ registered this connection itself during construction; a second Register is refused.
+    if (QVersionNumber::fromString(QLatin1String(qVersion())) >= QVersionNumber(6, 10, 1)
+        && qEnvironmentVariableIntValue("QT_NO_XDG_DESKTOP_PORTAL") == 0) {
         createSession(generation);
         return;
     }
