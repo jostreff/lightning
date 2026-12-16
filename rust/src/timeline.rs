@@ -1180,6 +1180,21 @@ impl TimelineRegistry {
     }
 
     #[cfg(test)]
+    pub(crate) fn set_active_thread_for_test(&self, room_id: &str, root_event_id: &str) {
+        self.reserve_thread_view(room_id, root_event_id).unwrap();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn poison_views_for_test(self: &Arc<Self>) {
+        let registry = Arc::clone(self);
+        let _ = std::thread::spawn(move || {
+            let _guard = registry.views.lock().unwrap();
+            panic!("poison views lock");
+        })
+        .join();
+    }
+
+    #[cfg(test)]
     pub(crate) fn set_active_timeline_for_test(&self, room_id: &str, timeline: Arc<Timeline>) {
         self.set_active_room_for_test(room_id);
         if let Some(view) = self.views.lock().unwrap().get_mut(room_id) {
@@ -1237,6 +1252,30 @@ impl TimelineRegistry {
                     .max_by_key(|view| view.room_gen)
                     .map(|view| view.room_id.clone())
             });
+    }
+
+    /// Rooms whose event cache a retention sweep must not clear: every open
+    /// room view, thread view, thread list and context target. `None` when a
+    /// lock cannot be read: the sweep must fail closed rather than guess.
+    pub(crate) fn protected_event_cache_room_ids(
+        &self,
+    ) -> Option<std::collections::HashSet<String>> {
+        let mut ids = std::collections::HashSet::new();
+        ids.extend(self.views.lock().ok()?.keys().cloned());
+        ids.extend(
+            self.thread_views
+                .lock()
+                .ok()?
+                .keys()
+                .map(|(room, _)| room.clone()),
+        );
+        if let Some(list) = self.active_thread_list.lock().ok()?.as_ref() {
+            ids.insert(list.room_id.clone());
+        }
+        if let Some(ctx) = self.active_context.lock().ok()?.as_ref() {
+            ids.insert(ctx.room_id.clone());
+        }
+        Some(ids)
     }
 
     pub(crate) fn any_view_open(&self) -> bool {
@@ -1660,6 +1699,7 @@ impl TimelineRegistry {
         let Ok(Some((room_gen, lifecycle))) = self.reserve_room_view(&room_id) else {
             return;
         };
+        crate::eventcachecap::record_room_opened(runtime.handle(), &client, &room_id);
         self.spawn_room_view_task(
             runtime, client.clone(), room_id.clone(), room_gen, lifecycle,
             previous_task,
@@ -1710,9 +1750,11 @@ impl TimelineRegistry {
         room_id: String,
     ) -> Result<(), String> {
         let Some((room_gen, lifecycle)) = self.reserve_room_view(&room_id)? else {
+            crate::eventcachecap::record_room_opened(runtime.handle(), &client, &room_id);
             self.focus_room_view(runtime, client, &room_id);
             return Ok(());
         };
+        crate::eventcachecap::record_room_opened(runtime.handle(), &client, &room_id);
         self.spawn_room_view_task(
             runtime, client.clone(), room_id.clone(), room_gen, lifecycle, None,
         );
@@ -1966,6 +2008,7 @@ impl TimelineRegistry {
         else {
             return Ok(());
         };
+        crate::eventcachecap::record_room_opened(runtime.handle(), &client, &room_id);
         self.spawn_thread_view_task(
             runtime, client, room_id, root_event_id, thread_gen, lifecycle,
         );
@@ -2093,6 +2136,7 @@ impl TimelineRegistry {
         }
         let registry = Arc::clone(self);
         let events = Arc::clone(&self.events);
+        crate::eventcachecap::record_room_opened(runtime.handle(), &client, &room_id);
         let handle = runtime.spawn(open_context_task(
             registry, client, room_id, event_id, context_gen, lifecycle, events,
         ));
@@ -2232,6 +2276,7 @@ impl TimelineRegistry {
 
         let registry = Arc::clone(self);
         let events = Arc::clone(&self.events);
+        crate::eventcachecap::record_room_opened(runtime.handle(), &client, &room_id);
         let handle = runtime.spawn(open_thread_list_task(
             registry, client, room_id, list_gen, lifecycle, events,
         ));
@@ -4717,6 +4762,119 @@ async fn await_event_cache_shrink(
     Some((before, false))
 }
 
+const HOLE_CHECK_PAGES: u32 = 3;
+const HOLE_CHECK_PAGE_SIZE: u32 = 50;
+const HOLE_REFILL_ATTEMPTS: u32 = 24;
+
+/// A shown window with a hole in it: the server lists a filter-shown event
+/// between two shown items that the event cache does not hold at all.
+async fn timeline_has_hole(room: &matrix_sdk::Room, shown: &[String]) -> bool {
+    use std::future::IntoFuture as _;
+    if shown.len() < 2 {
+        return false;
+    }
+    let Some(oldest) = shown.first() else { return false };
+    let shown_set: HashSet<String> = shown.iter().cloned().collect();
+    let rules = room.clone_info().room_version_rules_or_default();
+    let mut newest_first: Vec<crate::missingtrace::ServerEvent> = Vec::new();
+    let mut from: Option<String> = None;
+    let mut reached_oldest = false;
+    for _ in 0..HOLE_CHECK_PAGES {
+        let mut request = matrix_sdk::ruma::api::client::message::get_message_events::v3::Request::backward(room.room_id().to_owned());
+        request.from = from.clone();
+        request.limit = HOLE_CHECK_PAGE_SIZE.into();
+        let send = room
+            .client()
+            .send(request)
+            .with_request_config(
+                matrix_sdk::config::RequestConfig::new()
+                    .disable_retry()
+                    .timeout(std::time::Duration::from_secs(10)),
+            )
+            .into_future();
+        let Ok(response) = tokio::time::timeout(std::time::Duration::from_secs(10), send).await else {
+            return false;
+        };
+        let Ok(response) = response else { return false };
+        for raw in &response.chunk {
+            if let Some(event) = crate::missingtrace::event_from_json(raw.json(), &rules) {
+                if &event.event_id == oldest {
+                    reached_oldest = true;
+                }
+                newest_first.push(event);
+            }
+        }
+        match response.end {
+            Some(end) if !reached_oldest && !response.chunk.is_empty() => from = Some(end),
+            _ => break,
+        }
+    }
+    let Ok((cache, _handles)) = crate::sdk_room_cache(room).await else { return false };
+    for index in crate::missingtrace::sandwiched_missing(&newest_first, &shown_set) {
+        let server = &newest_first[index];
+        if crate::missingtrace::classify(server, None)
+            != crate::missingtrace::Missing::NotInRoomChunk
+        {
+            continue;
+        }
+        let Ok(id) = EventId::parse(&server.event_id) else { continue };
+        if cache.find_event(&id).await.ok().flatten().is_none() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Heal a holed cache by clearing the room and back-paginating a continuous
+/// window back from the server, until the oldest previously shown event is
+/// back in the timeline (or its start is reached).
+async fn heal_open_room_hole(
+    registry: Arc<TimelineRegistry>,
+    room: matrix_sdk::Room,
+    room_id: String,
+    room_gen: u64,
+    lifecycle: u64,
+    timeline: Arc<Timeline>,
+    shown_oldest: String,
+    events: EventQueue,
+) {
+    let current = || registry.view_current(&room_id, room_gen, lifecycle);
+    if !current() {
+        return;
+    }
+    let client = room.client();
+    let Some(cache) = client.event_cache() else { return };
+    if cache.clear_room(room.room_id()).await.is_err() {
+        return;
+    }
+    enqueue(&events, json!({
+        "type": "rust_trace",
+        "line": format!(
+            "timeline-trace room={} hole healed by refetch",
+            crate::redact_matrix_id(&room_id)
+        ),
+    }));
+    for _ in 0..HOLE_REFILL_ATTEMPTS {
+        if !current() {
+            return;
+        }
+        match timeline.paginate_backwards(PAGINATION_BATCH).await {
+            Ok(true) => break,
+            Ok(false) => {}
+            Err(_) => return,
+        }
+        let items = timeline.items().await;
+        if items.iter().any(|item| {
+            item.as_event()
+                .and_then(|event| event.event_id())
+                .map(|id| id.to_string())
+                == Some(shown_oldest.clone())
+        }) {
+            break;
+        }
+    }
+}
+
 async fn open_room_task(
     registry: Arc<TimelineRegistry>,
     client: Client,
@@ -4803,6 +4961,28 @@ async fn open_room_task(
             events.clone(),
             move || trace_registry.view_current(&trace_room, room_gen, lifecycle),
         ));
+    }
+
+    {
+        let heal_registry = Arc::clone(&registry);
+        let heal_room = room.clone();
+        let heal_timeline = Arc::clone(&timeline);
+        let heal_events = events.clone();
+        let heal_room_id = room_id.clone();
+        let shown: Vec<String> = items
+            .iter()
+            .filter_map(|item| item.as_event()?.event_id().map(|id| id.to_string()))
+            .collect();
+        tokio::spawn(async move {
+            if timeline_has_hole(&heal_room, &shown).await {
+                let Some(oldest) = shown.first().cloned() else { return };
+                heal_open_room_hole(
+                    heal_registry, heal_room, heal_room_id, room_gen, lifecycle,
+                    heal_timeline, oldest, heal_events,
+                )
+                .await;
+            }
+        });
     }
 
     if std::env::var_os("LIGHTNING_SEND_TRACE").is_some() {
@@ -8195,7 +8375,10 @@ fn event_item_to_json(
                     restore_raw_formatted_body(&mut out, event, message.is_edited());
                     if matches!(
                         message.msgtype(),
-                        MessageType::Image(_) | MessageType::Video(_) | MessageType::Audio(_)
+                        MessageType::Image(_)
+                            | MessageType::Video(_)
+                            | MessageType::Audio(_)
+                            | MessageType::File(_)
                     ) {
                         fill_spoiler(&mut out, event, primary_source.as_ref());
                     }
@@ -14435,6 +14618,311 @@ mod send_release_tests {
     #[test]
     fn cancel_releases_the_valid_send_held_behind_a_wedged_one() {
         released_by_action(Release::Cancel);
+    }
+
+    fn failed_events(events: &Mutex<VecDeque<String>>) -> Vec<serde_json::Value> {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|value| value["type"] == "timeline_send_failed")
+            .collect()
+    }
+
+    #[test]
+    fn cancel_sending_queued_behind_in_flight_removes_it_and_never_sends() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+        runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            let room_id = room_id!("!cancelq:localhost");
+            let room = server.sync_joined_room(&client, room_id).await;
+            server.mock_room_state_encryption().plain().mount().await;
+            room.latest_encryption_state().await.unwrap();
+            server.mock_room_send()
+                .body_matches_partial_json(json!({ "body": "a" }))
+                .with_delay(Duration::from_millis(1500))
+                .ok(event_id!("$a")).expect(1).mount().await;
+            server.mock_room_send()
+                .body_matches_partial_json(json!({ "body": "b" }))
+                .ok(event_id!("$b")).expect(0).mount().await;
+            server.mock_room_send()
+                .body_matches_partial_json(json!({ "body": "c" }))
+                .ok(event_id!("$c")).expect(1).mount().await;
+            server.mock_room_redact().ok(event_id!("$redaction")).expect(0).mount().await;
+            let timeline = Arc::new(TimelineBuilder::new(&room).build().await.unwrap());
+            let room_gen = registry.room_gen.load(Ordering::SeqCst);
+            registry.views.lock().unwrap().insert(
+                room_id.to_string(),
+                ActiveTimeline {
+                    hidden_reply_refresh: Vec::new(),
+                    hidden_reply_notify: Arc::new(tokio::sync::Notify::new()),
+                    room_id: room_id.to_string(),
+                    room_gen,
+                    timeline: Some(Arc::clone(&timeline)),
+                    task: None,
+                    pagination_busy: Arc::new(AtomicBool::new(false)),
+                    reached_start: Arc::new(AtomicBool::new(false)),
+                },
+            );
+
+            let queue = room.send_queue();
+            queue.set_enabled(true);
+            let (_, mut updates) = queue.subscribe().await.unwrap();
+            let first = queue
+                .send(RoomMessageEventContent::text_plain("a").into())
+                .await
+                .unwrap();
+            let second = queue
+                .send(RoomMessageEventContent::text_plain("b").into())
+                .await
+                .unwrap();
+            let third = queue
+                .send(RoomMessageEventContent::text_plain("c").into())
+                .await
+                .unwrap();
+
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                let dispatched = server
+                    .server()
+                    .received_requests()
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|request| request.url.path().ends_with(first.transaction_id().as_str()));
+                let items = timeline.items().await;
+                let shown = |txn: &matrix_sdk::ruma::TransactionId| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_event())
+                        .any(|event| event.transaction_id() == Some(txn))
+                };
+                if dispatched
+                    && shown(second.transaction_id())
+                    && shown(third.transaction_id())
+                {
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "the held sends never appeared as local echoes"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+
+            registry
+                .cancel_send(
+                    &runtime,
+                    room_id.to_string(),
+                    second.transaction_id().to_string(),
+                )
+                .unwrap();
+
+            loop {
+                let gone = !timeline
+                    .items()
+                    .await
+                    .iter()
+                    .filter_map(|item| item.as_event())
+                    .any(|event| event.transaction_id() == Some(second.transaction_id()));
+                if gone {
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "a cancelled queued send stayed in the timeline"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(
+                !queue
+                    .subscribe()
+                    .await
+                    .unwrap()
+                    .0
+                    .iter()
+                    .any(|echo| &*echo.transaction_id == second.transaction_id()),
+                "a cancelled queued send stayed in the send queue"
+            );
+
+            let deliver_deadline =
+                tokio::time::Instant::now() + Duration::from_secs(10);
+            let mut delivered = Vec::new();
+            while delivered.len() < 2 {
+                match tokio::time::timeout_at(deliver_deadline, updates.recv()).await {
+                    Ok(Ok(RoomSendQueueUpdate::SentEvent { transaction_id, event_id })) => {
+                        delivered.push((transaction_id.to_string(), event_id.to_string()));
+                    }
+                    Ok(Ok(RoomSendQueueUpdate::SendError { .. })) => {
+                        panic!("a held send failed after the cancel")
+                    }
+                    Ok(Ok(_)) | Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+                    _ => panic!("the held sends were not delivered after the cancel"),
+                }
+            }
+            assert_eq!(
+                delivered,
+                vec![
+                    (first.transaction_id().to_string(), "$a".to_owned()),
+                    (third.transaction_id().to_string(), "$c".to_owned()),
+                ]
+            );
+            assert!(
+                failed_events(&events)
+                    .iter()
+                    .all(|value| value["transaction_id"] != second.transaction_id().as_str()),
+                "a cancelled queued send was reported as a send failure"
+            );
+            server.server().verify().await;
+        });
+        registry.shutdown(&runtime);
+    }
+
+    #[test]
+    fn cancel_sending_in_flight_removes_it_without_redacting() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+        runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            let room_id = room_id!("!canceli:localhost");
+            let room = server.sync_joined_room(&client, room_id).await;
+            server.mock_room_state_encryption().plain().mount().await;
+            room.latest_encryption_state().await.unwrap();
+            server.mock_room_send()
+                .with_delay(Duration::from_millis(1500))
+                .ok(event_id!("$late")).expect(1).mount().await;
+            server.mock_room_redact().ok(event_id!("$redaction")).expect(0).mount().await;
+            let timeline = Arc::new(TimelineBuilder::new(&room).build().await.unwrap());
+            let room_gen = registry.room_gen.load(Ordering::SeqCst);
+            registry.views.lock().unwrap().insert(
+                room_id.to_string(),
+                ActiveTimeline {
+                    hidden_reply_refresh: Vec::new(),
+                    hidden_reply_notify: Arc::new(tokio::sync::Notify::new()),
+                    room_id: room_id.to_string(),
+                    room_gen,
+                    timeline: Some(Arc::clone(&timeline)),
+                    task: None,
+                    pagination_busy: Arc::new(AtomicBool::new(false)),
+                    reached_start: Arc::new(AtomicBool::new(false)),
+                },
+            );
+
+            let queue = room.send_queue();
+            queue.set_enabled(true);
+            let (_, mut updates) = queue.subscribe().await.unwrap();
+            let sent = queue
+                .send(RoomMessageEventContent::text_plain("late").into())
+                .await
+                .unwrap();
+            let txn = sent.transaction_id().to_owned();
+
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                let dispatched = server
+                    .server()
+                    .received_requests()
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|request| request.url.path().ends_with(txn.as_str()));
+                let shown = timeline
+                    .items()
+                    .await
+                    .iter()
+                    .filter_map(|item| item.as_event())
+                    .any(|event| event.transaction_id() == Some(&*txn));
+                if dispatched && shown {
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "the in-flight send never appeared as a local echo"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+
+            registry
+                .cancel_send(&runtime, room_id.to_string(), txn.to_string())
+                .unwrap();
+
+            loop {
+                let gone = !timeline
+                    .items()
+                    .await
+                    .iter()
+                    .filter_map(|item| item.as_event())
+                    .any(|event| event.transaction_id() == Some(&*txn));
+                if gone {
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "a cancelled in-flight send stayed in the timeline"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+
+            loop {
+                let reported = failed_events(&events)
+                    .iter()
+                    .any(|value| {
+                        value["transaction_id"] == txn.as_str()
+                            && value["category"] == "cancel_unknown_outcome"
+                            && value["event_id"].is_null()
+                    });
+                if reported {
+                    break;
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "the in-flight cancel outcome was never reported"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(
+                !queue
+                    .subscribe()
+                    .await
+                    .unwrap()
+                    .0
+                    .iter()
+                    .any(|echo| echo.transaction_id == txn),
+                "a cancelled in-flight send stayed in the send queue"
+            );
+
+            let drain_deadline =
+                tokio::time::Instant::now() + Duration::from_millis(2000);
+            loop {
+                match tokio::time::timeout_at(drain_deadline, updates.recv()).await {
+                    Ok(Ok(RoomSendQueueUpdate::SentEvent { transaction_id, .. }))
+                        if transaction_id == txn =>
+                    {
+                        panic!("a cancelled in-flight send was reported sent");
+                    }
+                    Ok(Ok(_)) | Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+                    Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) | Err(_) => {
+                        break;
+                    }
+                }
+            }
+            server.server().verify().await;
+        });
+        registry.shutdown(&runtime);
     }
 }
 

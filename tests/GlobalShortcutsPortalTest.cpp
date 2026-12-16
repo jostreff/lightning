@@ -26,6 +26,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
+#include <QVersionNumber>
 
 namespace {
 
@@ -35,6 +36,13 @@ const auto kInterface = QStringLiteral("org.freedesktop.portal.GlobalShortcuts")
 const auto kSessionInterface = QStringLiteral("org.freedesktop.portal.Session");
 const auto kSessionHandle =
     QStringLiteral("/org/freedesktop/portal/desktop/session/test/lightning");
+
+bool qtRegistersHostPortalItself()
+{
+    return QVersionNumber::fromString(QLatin1String(qVersion()))
+               >= QVersionNumber(6, 10, 1)
+        && qEnvironmentVariableIntValue("QT_NO_XDG_DESKTOP_PORTAL") == 0;
+}
 
 struct BoundShortcut
 {
@@ -242,7 +250,7 @@ private Q_SLOTS:
     void globalShortcutsAreOffByDefault();
     void theSettingPersistsAndSignalsOnlyOnChange();
     void appControllerDrivesThePortalFromTheSetting();
-    void theAppIdIsRegisteredBeforeTheSessionIsCreated();
+    void theAppIdRegistrationMatchesWhatQtOwns();
     void aPortalWithoutTheRegistryStillWorks();
     void aRestartedPortalIsNoticedAndTheSessionIsMadeAgain();
     void aBindThatBoundNothingIsNotActive();
@@ -432,12 +440,17 @@ void GlobalShortcutsPortalTest::appControllerDrivesThePortalFromTheSetting()
              2);
 }
 
-void GlobalShortcutsPortalTest::theAppIdIsRegisteredBeforeTheSessionIsCreated()
+void GlobalShortcutsPortalTest::theAppIdRegistrationMatchesWhatQtOwns()
 {
     SettingsManager settings;
     ShortcutRegistry registry(&settings);
     GlobalShortcutsPortal portal(&registry);
     enableAndWait(portal);
+    QCOMPARE(m_fake->count(QStringLiteral("CreateSession")), 1);
+    if (qtRegistersHostPortalItself()) {
+        QCOMPARE(m_fake->count(QStringLiteral("Register")), 0);
+        return;
+    }
     QCOMPARE(m_fake->count(QStringLiteral("Register")), 1);
     const QDBusMessage reg = m_fake->last(QStringLiteral("Register"));
     QCOMPARE(reg.interface(),
@@ -456,7 +469,8 @@ void GlobalShortcutsPortalTest::aPortalWithoutTheRegistryStillWorks()
     ShortcutRegistry registry(&settings);
     GlobalShortcutsPortal portal(&registry);
     enableAndWait(portal);
-    QCOMPARE(m_fake->count(QStringLiteral("Register")), 1);
+    QCOMPARE(m_fake->count(QStringLiteral("Register")),
+             qtRegistersHostPortalItself() ? 0 : 1);
     QCOMPARE(m_fake->count(QStringLiteral("CreateSession")), 1);
     QGuiApplication::setDesktopFileName(QString());
     m_fake->reset(FakePortal::Mode::Answer);

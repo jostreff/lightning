@@ -226,6 +226,15 @@ bool colorsClose(const QColor &a, const QColor &b, int tolerance = 12)
 
 const QColor kSurface(0, 160, 60);
 
+QStringList g_goneContextWarnings;
+
+void collectGoneContextWarning(QtMsgType type, const QMessageLogContext &,
+                               const QString &message)
+{
+    if (type == QtWarningMsg || type == QtCriticalMsg)
+        g_goneContextWarnings << message;
+}
+
 }
 
 class AvatarPipelineQmlTest : public QObject
@@ -966,6 +975,125 @@ private Q_SLOTS:
         for (const QString &w : std::as_const(h.warnings))
             QVERIFY2(!w.contains(QStringLiteral("Binding loop")),
                      qPrintable(w));
+        delete root;
+    }
+
+    void aPendingBannerApplyDoesNotRunInAContextThatIsGone()
+    {
+        Harness h;
+        QVERIFY(prepareCore(h, true));
+        QQmlComponent component(h.engine.get());
+        component.setData(QByteArrayLiteral(
+            "import QtQuick\n"
+            "import MatrixClient\n"
+            "Item {\n"
+            "    id: scene\n"
+            "    width: 240; height: 140\n"
+            "    property bool flipped: false\n"
+            "    property bool initialWants: true\n"
+            "    property bool ready: false\n"
+            "    Loader {\n"
+            "        id: host\n"
+            "        anchors.fill: parent\n"
+            "        onLoaded: scene.initialWants = item._wants\n"
+            "        sourceComponent: Component {\n"
+            "            BannerMotion {\n"
+            "                anchors.fill: parent\n"
+            "                mxc: \"mxc://x/banner\"\n"
+            "                stillReady: scene.ready\n"
+            "            }\n"
+            "        }\n"
+            "    }\n"
+            "    function flipAndUnload() {\n"
+            "        scene.ready = true\n"
+            "        flipped = host.item._wants\n"
+            "        host.active = false\n"
+            "    }\n"
+            "}\n"), QUrl(QStringLiteral("qrc:/test/BannerGone.qml")));
+        QObject *root = component.create(h.engine->rootContext());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *scene = qobject_cast<QQuickItem *>(root);
+        QVERIFY(scene);
+        scene->setParentItem(h.window->contentItem());
+        h.window->resize(280, 180);
+        h.window->show();
+        QCoreApplication::processEvents();
+        QVERIFY(!root->property("initialWants").toBool());
+
+        g_goneContextWarnings.clear();
+        const QtMessageHandler previous =
+            qInstallMessageHandler(collectGoneContextWarning);
+        QVERIFY(QMetaObject::invokeMethod(root, "flipAndUnload"));
+        QTest::qWait(50);
+        QCoreApplication::processEvents();
+        qInstallMessageHandler(previous);
+
+        QVERIFY(root->property("flipped").toBool());
+        QVERIFY2(g_goneContextWarnings.isEmpty(),
+                 qPrintable(g_goneContextWarnings.join(QLatin1Char('\n'))));
+        delete root;
+    }
+
+    void aPendingBackdropAskDoesNotRunInAContextThatIsGone()
+    {
+        Harness h;
+        QVERIFY(prepareCore(h, true));
+        const QString png = QString::fromLatin1(
+            solidPng(64, QColor(200, 200, 200)).toBase64());
+        const QString qml = QStringLiteral(
+            "import QtQuick\n"
+            "import MatrixClient\n"
+            "Item {\n"
+            "    id: scene\n"
+            "    width: 240; height: 140\n"
+            "    property bool flipped: false\n"
+            "    property bool initialWants: true\n"
+            "    property bool animateGate: true\n"
+            "    readonly property bool backdropWants: host.item\n"
+            "        ? host.item._wantsMotion : false\n"
+            "    Loader {\n"
+            "        id: host\n"
+            "        anchors.fill: parent\n"
+            "        onLoaded: scene.initialWants = item._wantsMotion\n"
+            "        sourceComponent: Component {\n"
+            "            ChatBackdrop {\n"
+            "                anchors.fill: parent\n"
+            "                spec: ({ kind: \"staged\",\n"
+            "                    imageUrl: \"data:image/png;base64,%1\",\n"
+            "                    animated: scene.animateGate, blur: 0 })\n"
+            "            }\n"
+            "        }\n"
+            "    }\n"
+            "    function flipAndUnload() {\n"
+            "        scene.animateGate = false\n"
+            "        flipped = !host.item._wantsMotion\n"
+            "        host.active = false\n"
+            "    }\n"
+            "}\n").arg(png);
+        QQmlComponent component(h.engine.get());
+        component.setData(qml.toUtf8(), QUrl(QStringLiteral("qrc:/test/BackdropGone.qml")));
+        QObject *root = component.create(h.engine->rootContext());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *scene = qobject_cast<QQuickItem *>(root);
+        QVERIFY(scene);
+        scene->setParentItem(h.window->contentItem());
+        h.window->resize(280, 180);
+        h.window->show();
+        QCoreApplication::processEvents();
+        QVERIFY(!root->property("initialWants").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(root->property("backdropWants").toBool(), 5000);
+
+        g_goneContextWarnings.clear();
+        const QtMessageHandler previous =
+            qInstallMessageHandler(collectGoneContextWarning);
+        QVERIFY(QMetaObject::invokeMethod(root, "flipAndUnload"));
+        QTest::qWait(50);
+        QCoreApplication::processEvents();
+        qInstallMessageHandler(previous);
+
+        QVERIFY(root->property("flipped").toBool());
+        QVERIFY2(g_goneContextWarnings.isEmpty(),
+                 qPrintable(g_goneContextWarnings.join(QLatin1Char('\n'))));
         delete root;
     }
 

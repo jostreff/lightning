@@ -186,7 +186,7 @@ QList<ConversationPane *> PaneManager::panes() const
 bool PaneManager::isPaneVisible(const QString &paneId) const
 {
     const int index = indexOfEntry(paneId);
-    return index >= 0 && m_entries.at(index).visible;
+    return index >= 0 && m_entries.at(index).visible && !m_settingsCovered;
 }
 
 bool PaneManager::isRendered(const QString &paneId) const
@@ -241,7 +241,7 @@ QStringList PaneManager::visibleRoomsAtLatest() const
 {
     QStringList out;
     for (const Entry &entry : m_entries) {
-        if (!entry.visible || !entry.atLatest || !entry.pane)
+        if (m_settingsCovered || !entry.visible || !entry.atLatest || !entry.pane)
             continue;
         const QString room = entry.pane->roomId();
         if (!room.isEmpty() && !out.contains(room))
@@ -263,7 +263,7 @@ void PaneManager::syncThread(Entry &entry)
     ThreadController *thread = entry.pane->thread();
     const RoomInfo info = m_client ? m_client->roomInfo(entry.pane->roomId())
                                    : RoomInfo{};
-    if (!thread || !entry.visible
+    if (!thread || !entry.visible || m_settingsCovered
         || entry.pane->availability() != ConversationPane::Available
         || info.id.isEmpty() || info.membership != RoomInfo::Joined) {
         if (thread && thread->active()) {
@@ -289,6 +289,7 @@ void PaneManager::hideEntry(Entry &entry)
     if (!entry.pane)
         return;
     entry.visible = false;
+    entry.retained = false;
     entry.pane->setVisible(false);
     if (entry.pane->readReceipts()) {
         if (entry.atLatest && !entry.pane->roomId().isEmpty())
@@ -309,6 +310,7 @@ void PaneManager::showEntry(Entry &entry)
         || entry.pane->availability() != ConversationPane::Available)
         return;
     entry.visible = true;
+    entry.retained = false;
     entry.pane->timeline()->setRoomId(entry.pane->roomId());
     entry.pane->setVisible(true);
     // Only the timeline's presentation gate can make it read-visible.
@@ -316,6 +318,30 @@ void PaneManager::showEntry(Entry &entry)
         const int mode = m_returnMode ? m_returnMode() : 0;
         entry.pane->pagination()->restoreConversation(entry.pane->roomId(), mode);
     }
+}
+
+// Settings covers panes without unloading model, scroll or backend views.
+void PaneManager::coverEntry(Entry &entry)
+{
+    if (!entry.pane)
+        return;
+    entry.pane->setVisible(false);
+    if (entry.pane->readReceipts()) {
+        if (entry.atLatest && !entry.pane->roomId().isEmpty())
+            entry.pane->pagination()->saveFollowingLatest(entry.pane->roomId());
+        entry.pane->readReceipts()->flushFullyReadMarker();
+        entry.pane->readReceipts()->setTimelineVisible(false);
+    }
+    if (entry.pane->thread() && entry.pane->thread()->active()) {
+        entry.pane->thread()->close();
+        entry.pane->advanceThreadComposerGeneration();
+    }
+}
+
+void PaneManager::uncoverEntry(Entry &entry)
+{
+    if (entry.pane)
+        entry.pane->setVisible(true);
 }
 
 void PaneManager::attachPane(ConversationPane *pane)
@@ -439,14 +465,45 @@ void PaneManager::rebuildVisibility()
         const bool wanted = m_mainScreenShown && entry.rendered && entry.pane
             && !entry.pane->roomId().isEmpty()
             && entry.pane->availability() == ConversationPane::Available;
+        const bool retainable = entry.rendered && entry.pane
+            && !entry.pane->roomId().isEmpty()
+            && entry.pane->availability() == ConversationPane::Available;
         if (wanted && !entry.visible)
             showEntry(entry);
-        else if (!wanted && entry.visible)
+        else if (entry.retained && !retainable)
             hideEntry(entry);
-        else if (!wanted && entry.pane && !entry.pane->roomId().isEmpty()) {
+        else if (!wanted && entry.visible) {
+            if (!m_mainScreenShown && entry.rendered && entry.pane
+                && !entry.pane->roomId().isEmpty()
+                && entry.pane->availability() == ConversationPane::Available) {
+                // Screen hidden only: presentation stops, timeline and
+                // backend view stay open until the main screen returns.
+                entry.visible = false;
+                entry.retained = true;
+                entry.pane->setVisible(false);
+                if (entry.pane->readReceipts()) {
+                    entry.pane->readReceipts()->flushFullyReadMarker();
+                    entry.pane->readReceipts()->setTimelineVisible(false);
+                }
+                if (entry.pane->thread() && entry.pane->thread()->active()) {
+                    entry.pane->thread()->close();
+                    entry.pane->advanceThreadComposerGeneration();
+                }
+            } else
+                hideEntry(entry);
+        }
+        else if (!wanted && !entry.retained && entry.pane
+                 && !entry.pane->roomId().isEmpty()) {
+            entry.retained = false;
             entry.pane->setVisible(false);
             entry.pane->readReceipts()->setTimelineVisible(false);
             entry.pane->timeline()->setRoomId(QString());
+        }
+        if (entry.visible && entry.pane) {
+            if (m_settingsCovered && entry.pane->isVisible())
+                coverEntry(entry);
+            else if (!m_settingsCovered && !entry.pane->isVisible())
+                uncoverEntry(entry);
         }
     }
     rebuildBackendViews();
@@ -461,7 +518,8 @@ void PaneManager::rebuildBackendViews()
     QHash<QString, int> desired;
     QString soleRoom;
     for (const Entry &entry : m_entries) {
-        if (!entry.visible || !entry.pane || entry.pane->roomId().isEmpty())
+        if ((!entry.visible && !entry.retained) || !entry.pane
+            || entry.pane->roomId().isEmpty())
             continue;
         ++desired[entry.pane->roomId()];
         soleRoom = entry.pane->roomId();
@@ -580,6 +638,7 @@ void PaneManager::applyWorkspace(const WorkspaceSet::Workspace &workspace)
         if (previous.contains(entry.pane)) {
             const Entry old = previous.value(entry.pane);
             entry.visible = old.visible;
+            entry.retained = old.retained;
             entry.rendered = old.rendered;
             entry.atLatest = old.atLatest;
             entry.hydrating = old.hydrating;
@@ -653,9 +712,9 @@ void PaneManager::applyWorkspace(const WorkspaceSet::Workspace &workspace)
         if (oldRooms.value(entry.pane) != record.room)
             entry.membershipLoss.clear();
         entry.pane->setTarget(record.room, nextThread);
-        if (!entry.visible) {
+        if (!entry.visible && !entry.retained) {
             entry.pane->timeline()->setRoomId(QString());
-        } else {
+        } else if (entry.visible) {
             const bool changed =
                 oldRooms.value(entry.pane, QString()) != record.room
                 || oldThreads.value(entry.pane, QString())
@@ -808,11 +867,12 @@ void PaneManager::setRenderedPanes(const QStringList &paneIds)
                            { RenderedRole });
 }
 
-void PaneManager::setMainScreenShown(bool shown)
+void PaneManager::setScreenVisibility(bool mainShown, bool settingsCovered)
 {
-    if (m_mainScreenShown == shown)
+    if (m_mainScreenShown == mainShown && m_settingsCovered == settingsCovered)
         return;
-    m_mainScreenShown = shown;
+    m_mainScreenShown = mainShown;
+    m_settingsCovered = settingsCovered;
     refreshAvailability();
 }
 
@@ -946,6 +1006,7 @@ QString PaneManager::paneLimitReason() const
 void PaneManager::clearForAccountSwitch()
 {
     m_offlineCachedRooms.clear();
+    m_settingsCovered = false;
     m_suppressRefresh = true;
     ConversationPane *oldFocused = focusedPane();
     for (Entry &entry : m_entries) {
