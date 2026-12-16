@@ -4557,9 +4557,14 @@ private Q_SLOTS:
         RtcParticipant peer = KeyLaneCall::participant(
             QStringLiteral("@peer:example.org"), QStringLiteral("PEER"),
             1000);
-        c.answerMembership(peer);
-        c.deliver(
-            { sfuParticipant(peer.rtcIdentity, QStringLiteral("PA_PEER"), {}) });
+        const RtcParticipant other = KeyLaneCall::participant(
+            QStringLiteral("@other:example.org"), QStringLiteral("OTHER"),
+            1000);
+        c.answerMembership({ peer, other });
+        c.deliver({
+            sfuParticipant(peer.rtcIdentity, QStringLiteral("PA_PEER"), {}),
+            sfuParticipant(other.rtcIdentity, QStringLiteral("PA_OTHER"), {}),
+        });
         c.call.startKeyLaneForTest();
         QCOMPARE(c.client.keySends.size(), 1);
         const KeyRecordingClient::KeySend oldSend = c.lastSend();
@@ -4567,15 +4572,16 @@ private Q_SLOTS:
 
         RtcParticipant replacement = peer;
         replacement.joinedAtMs = 2000;
-        c.answerMembership(replacement);
+        c.answerMembership({ replacement, other });
         QCOMPARE(c.client.keySends.size(), 2);
 
         c.call.setKeyTimingForTest(100, 0);
         replacement.joinedAtMs = 3000;
-        c.answerMembership(replacement);
+        c.answerMembership({ replacement, other });
         QCOMPARE(c.client.keySends.size(), 3);
         QVERIFY(c.call.pendingKeySwitchMsForTest() > 0);
         QCOMPARE(c.call.deliveredKeyIndexForTest(), -1);
+        c.sfuLeave(QStringLiteral("OTHER"));
 
         // The first instance's success must not report delivery for the key
         // the pending switch is waiting on.
@@ -4636,21 +4642,31 @@ private Q_SLOTS:
 
     void aRefusedReplacementResultCannotFeedThePendingKeySwitch()
     {
-        KeyLaneCall c({ QStringLiteral("ADEV") });
+        KeyLaneCall c({ QStringLiteral("ADEV"), QStringLiteral("BDEV") });
         c.call.setKeyTimingForTest(100, 0, 60000);
         c.sfuJoin(QStringLiteral("ADEV"), QStringLiteral("PA_A1"));
+        c.sfuJoin(QStringLiteral("BDEV"), QStringLiteral("PA_B1"));
         c.call.startKeyLaneForTest();
         const int first = c.newest();
         QCOMPARE(c.client.keySends.size(), 1);
 
-        c.answerMembership(KeyLaneCall::memberFor(QStringLiteral("ADEV"), 2000));
+        c.answerMembership({
+            KeyLaneCall::memberFor(QStringLiteral("ADEV"), 2000),
+            KeyLaneCall::memberFor(QStringLiteral("BDEV"), 1000),
+        });
         QCOMPARE(c.client.keySends.size(), 2);
         const KeyRecordingClient::KeySend oldSend = c.lastSend();
-        QCOMPARE(oldSend.devices, QStringList{ QStringLiteral("ADEV") });
+        QCOMPARE(oldSend.devices,
+                 (QStringList{ QStringLiteral("ADEV"),
+                               QStringLiteral("BDEV") }));
         QVERIFY(c.call.pendingKeySwitchMsForTest() > 0);
+        c.sfuLeave(QStringLiteral("BDEV"));
 
         c.client.refuseSends = true;
-        c.answerMembership(KeyLaneCall::memberFor(QStringLiteral("ADEV"), 3000));
+        c.answerMembership({
+            KeyLaneCall::memberFor(QStringLiteral("ADEV"), 3000),
+            KeyLaneCall::memberFor(QStringLiteral("BDEV"), 1000),
+        });
         QCOMPARE(c.client.keySends.size(), 2);
         QCOMPARE(c.call.deliveredKeyIndexForTest(), -1);
 
