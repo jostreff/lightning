@@ -36,6 +36,28 @@ QString appImageBundle()
     return named;
 }
 
+QString snapBundle()
+{
+    const QByteArray snap = qgetenv("SNAP");
+    if (snap.isEmpty())
+        return {};
+    return snapBundledPluginPath(
+        QFile::decodeName(snap),
+        QFile::decodeName(qgetenv("GST_PLUGIN_SYSTEM_PATH_1_0")),
+        QFile::decodeName(qgetenv("GST_PLUGIN_PATH_1_0")));
+}
+
+QString snapScanner()
+{
+    const QByteArray snap = qgetenv("SNAP");
+    if (snap.isEmpty())
+        return {};
+    return snapBundledScannerPath(
+        QFile::decodeName(snap),
+        QFile::decodeName(qgetenv("GST_PLUGIN_SCANNER_1_0")),
+        QFile::decodeName(qgetenv("GST_PLUGIN_SCANNER")));
+}
+
 QString appImageScanner()
 {
     const QByteArray appDir = qgetenv("APPDIR");
@@ -59,7 +81,11 @@ void applyBundledPluginPath()
                                 .absoluteFilePath(QStringLiteral("gstreamer-1.0"));
     if (!QFileInfo(bundled).isDir()) {
         g_bundledPath = appImageBundle();
+        if (g_bundledPath.isEmpty())
+            g_bundledPath = snapBundle();
         g_scannerPath = appImageScanner();
+        if (g_scannerPath.isEmpty())
+            g_scannerPath = snapScanner();
         return;
     }
     if (!qEnvironmentVariableIsEmpty("GST_PLUGIN_PATH"))
@@ -222,6 +248,31 @@ QString appImageBundledScannerPath(const QString &appDir,
             return wanted;
     }
     return {};
+}
+
+QString snapBundledPluginPath(const QString &snapDir,
+                              const QString &systemPath,
+                              const QString &pluginPath)
+{
+    const QString named =
+        appImageBundledPluginPath(snapDir, systemPath, pluginPath);
+    if (named.isEmpty() || !QFileInfo(named).isDir())
+        return {};
+    return named;
+}
+
+QString snapBundledScannerPath(const QString &snapDir,
+                               const QString &scannerVersioned,
+                               const QString &scannerPlain)
+{
+    const QString named =
+        appImageBundledScannerPath(snapDir, scannerVersioned, scannerPlain);
+    if (named.isEmpty())
+        return {};
+    const QFileInfo info(named);
+    if (!info.isFile() || !info.isExecutable())
+        return {};
+    return named;
 }
 
 }

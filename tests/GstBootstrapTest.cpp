@@ -3,6 +3,9 @@
 
 #include <QtTest/QtTest>
 
+#include <QDir>
+#include <QFileInfo>
+
 #include <gst/gst.h>
 
 class GstBootstrapTest : public QObject
@@ -44,6 +47,56 @@ private slots:
         QVERIFY2(lightning::gst::appImageBundledPluginPath(
                      appDir, bundle + QStringLiteral("-old"), QString{}).isEmpty(),
                  "a neighbouring directory was accepted as the bundle");
+    }
+
+    void theSnapsOwnGstreamerIsReportedAsBundled()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString snapDir = dir.path();
+        const QString bundle = snapDir + QStringLiteral("/usr/lib/gstreamer-1.0");
+        QVERIFY(QDir().mkpath(bundle));
+
+        QCOMPARE(lightning::gst::snapBundledPluginPath(snapDir, bundle,
+                                                       QString{}),
+                 bundle);
+        QCOMPARE(lightning::gst::snapBundledPluginPath(snapDir, QString{},
+                                                       bundle),
+                 bundle);
+        QCOMPARE(lightning::gst::snapBundledPluginPath(
+                     snapDir, QStringLiteral("/usr/lib/x86_64-linux-gnu/gstreamer-1.0:")
+                                  + bundle,
+                     QString{}),
+                 bundle);
+    }
+
+    void aBundleTheSnapLauncherNeverPointedAtIsNotReportedAsBundled()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString snapDir = dir.path();
+        const QString bundle = snapDir + QStringLiteral("/usr/lib/gstreamer-1.0");
+        QVERIFY(QDir().mkpath(bundle));
+
+        QVERIFY2(lightning::gst::snapBundledPluginPath(
+                     snapDir, QStringLiteral("/usr/lib/x86_64-linux-gnu/gstreamer-1.0"),
+                     QString{}).isEmpty(),
+                 "a bundle the snap launcher never pointed GStreamer at was "
+                 "reported as the loaded one");
+        QVERIFY(lightning::gst::snapBundledPluginPath(
+                    QString{}, bundle, bundle).isEmpty());
+        QVERIFY2(lightning::gst::snapBundledPluginPath(
+                     snapDir, bundle + QStringLiteral("-old"), QString{}).isEmpty(),
+                 "a neighbouring directory was accepted as the snap bundle");
+
+        QTemporaryDir missing;
+        QVERIFY(missing.isValid());
+        const QString absent =
+            missing.path() + QStringLiteral("/usr/lib/gstreamer-1.0");
+        QVERIFY2(lightning::gst::snapBundledPluginPath(missing.path(), absent,
+                                                       QString{}).isEmpty(),
+                 "a bundle named by the env but absent on disk was reported "
+                 "as the loaded one");
     }
 
     void theAppImagesOwnPluginScannerIsReported()
@@ -88,6 +141,56 @@ private slots:
                      QString{}).isEmpty(),
                  "a path LIST was accepted for a variable that names a single "
                  "executable");
+    }
+
+    void theSnapsOwnPluginScannerIsReported()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString snapDir = dir.path();
+        const QString scanner =
+            snapDir + QStringLiteral("/usr/libexec/gstreamer-1.0/gst-plugin-scanner");
+        QVERIFY(QDir().mkpath(QFileInfo(scanner).absolutePath()));
+        QVERIFY(writeExecutable(scanner));
+
+        QCOMPARE(lightning::gst::snapBundledScannerPath(snapDir, scanner,
+                                                        QString{}),
+                 scanner);
+        QCOMPARE(lightning::gst::snapBundledScannerPath(snapDir, QString{},
+                                                        scanner),
+                 scanner);
+    }
+
+    void aScannerTheSnapLauncherNeverPointedAtIsNotReported()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString snapDir = dir.path();
+        const QString scanner =
+            snapDir + QStringLiteral("/usr/libexec/gstreamer-1.0/gst-plugin-scanner");
+        QVERIFY(QDir().mkpath(QFileInfo(scanner).absolutePath()));
+        QVERIFY(writeExecutable(scanner));
+
+        QVERIFY2(lightning::gst::snapBundledScannerPath(
+                     snapDir,
+                     QStringLiteral("/usr/libexec/gstreamer-1.0/gst-plugin-scanner"),
+                     QString{}).isEmpty(),
+                 "a helper the snap launcher never pointed GStreamer at was "
+                 "reported as the one in use");
+        QVERIFY(lightning::gst::snapBundledScannerPath(
+                    QString{}, scanner, scanner).isEmpty());
+        QVERIFY(lightning::gst::snapBundledScannerPath(
+                    snapDir, QString{}, QString{}).isEmpty());
+
+        QTemporaryDir missing;
+        QVERIFY(missing.isValid());
+        const QString absent =
+            missing.path()
+            + QStringLiteral("/usr/libexec/gstreamer-1.0/gst-plugin-scanner");
+        QVERIFY2(lightning::gst::snapBundledScannerPath(missing.path(), absent,
+                                                        QString{}).isEmpty(),
+                 "a scanner named by the env but absent on disk was reported "
+                 "as the one in use");
     }
 
     // On macOS the registry helper is derived from the executable's own
