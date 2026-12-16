@@ -707,6 +707,9 @@ AppController::AppController(Backend backend, bool screenshotDemo,
     connect(m_settings.get(), &SettingsManager::keepMediaOnDeviceChanged, this,
             [this] { applyKeepMediaOnDevice(); });
     applyKeepMediaOnDevice();
+    connect(m_settings.get(), &SettingsManager::eventCacheRetentionDaysChanged, this,
+            [this] { applyEventCacheRetentionDays(); });
+    applyEventCacheRetentionDays();
     connect(m_settings.get(), &SettingsManager::labsProtectFreshStoresChanged, this,
             [this] {
                 applyStoreProtectionPreference();
@@ -5278,6 +5281,14 @@ void AppController::applyKeepMediaOnDevice()
 #endif
 }
 
+void AppController::applyEventCacheRetentionDays()
+{
+#ifdef ENABLE_RUST_SDK_BACKEND
+    RustSdkMatrixClient::setEventCacheRetentionDays(
+        m_settings->eventCacheRetentionDays());
+#endif
+}
+
 void AppController::applyStoreProtectionPreference()
 {
     // Request only: the next store open decides, toggling never reopens one.
@@ -9624,6 +9635,7 @@ bool AppController::focusBelongsToMainWindow(const QWindow *main,
 
 void AppController::refreshMainWindowState()
 {
+    refreshAnimationsSuspended();
     if (!primaryPane()->readReceipts())
         return;
     QQuickWindow *window = mainWindow();
@@ -11689,9 +11701,12 @@ void AppController::setCurrentScreen(Screen s)
         return;
     qCInfo(lcApp) << "screen change" << int(m_currentScreen) << "->" << int(s)
                   << "(0=Login, 1=Main, 2=Settings, 3=Boot)";
+    const Screen previous = m_currentScreen;
     m_currentScreen = s;
     if (m_panes)
-        m_panes->setMainScreenShown(s == MainScreen);
+        m_panes->setScreenVisibility(
+            s == MainScreen || (s == SettingsScreen && previous == MainScreen),
+            s == SettingsScreen);
     Q_EMIT currentScreenChanged();
     if (s == MainScreen)
         scheduleStartupComposerFocus();

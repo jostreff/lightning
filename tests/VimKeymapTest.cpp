@@ -160,6 +160,22 @@ private Q_SLOTS:
         QCOMPARE(e.marked(), QStringLiteral("a|b"));
     }
 
+    void aMappedLatinKeyWithCyrillicTextRunsThePhysicalCommand()
+    {
+        Editor e(QStringLiteral("12|3"), true);
+        const auto move = e.key(Qt::Key_H, Qt::NoModifier, QStringLiteral("\u0440"));
+        QVERIFY(move.accepted);
+        QCOMPARE(e.marked(), QStringLiteral("1|23"));
+        const auto del = e.key(Qt::Key_X, Qt::NoModifier, QStringLiteral("\u0447"));
+        QVERIFY(del.accepted);
+        QCOMPARE(e.text, QStringLiteral("13"));
+        Editor upper(QStringLiteral("a|bc\nde"), true);
+        QVERIFY(upper.key(Qt::Key_G, Qt::ShiftModifier,
+                          QStringLiteral("\u041f"))
+                    .accepted);
+        QCOMPARE(upper.marked(), QStringLiteral("abc\n|de"));
+    }
+
     void chordsPassThroughExceptRedo()
     {
         Editor e(QStringLiteral("a|b"), true);
