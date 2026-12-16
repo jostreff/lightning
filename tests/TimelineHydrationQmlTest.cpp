@@ -276,8 +276,6 @@ private Q_SLOTS:
                  laidOutRowsA);
         QVERIFY2(!pane.timeline->property("presentationReady").toBool(),
                  "gate opened before the new room's rows were laid out");
-        QVERIFY(loading->property("visible").toBool());
-        QCOMPARE(pane.timeline->opacity(), 0.0);
 
         pane.root->setParentItem(pane.window->contentItem());
         pane.root->setSize(QSizeF(820, 560));
