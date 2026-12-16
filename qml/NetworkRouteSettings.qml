@@ -66,26 +66,6 @@ ColumnLayout {
         }
     }
 
-    // Only the section Loader and the Settings screen gate this.
-    readonly property bool shown: {
-        if (!section.visible)
-            return false
-        var node = section.parent
-        while (node) {
-            if (node.objectName === "settingsScreenRoot")
-                return node.visible && (!Window.window || Window.window.visible)
-            if (typeof node.setSource === "function" && !node.visible)
-                return false
-            node = node.parent
-        }
-        return !Window.window || Window.window.visible
-    }
-    onShownChanged: if (!shown) {
-        passwordField.text = ""
-        section.result = ""
-        section.saved = false
-    }
-
     Component.onCompleted: load()
     Connections {
         target: section.ctl
