@@ -153,8 +153,7 @@ void ReverseListProxyModel::setSourceModel(QAbstractItemModel *model)
     QAbstractProxyModel::setSourceModel(model);
     setWindowSkip(0);
     m_windowCap = 0;
-    m_revealedRows = model ? std::min(model->rowCount(), kInitialRevealRows)
-                           : 0;
+    m_revealedRows = model ? model->rowCount() : 0;
 
     if (model) {
         m_sourceConnections.append(connect(
@@ -275,7 +274,6 @@ void ReverseListProxyModel::setSourceModel(QAbstractItemModel *model)
             }));
     }
     endResetModel();
-    scheduleReveal();
 }
 
 QModelIndex ReverseListProxyModel::mapToSource(

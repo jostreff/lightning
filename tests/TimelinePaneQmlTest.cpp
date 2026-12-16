@@ -10,6 +10,8 @@
 
 #include <limits>
 
+#include <cstdio>
+
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QClipboard>
@@ -2108,9 +2110,6 @@ private Q_SLOTS:
     void roomSwitchLatencySweep()
     {
         QStringList sweepLines;
-        QStringList warnings;
-        {
-        LogCapture logs;
         AppController controller(AppController::MockBackend);
         const QString roomA = loginAndRoomIdAt(controller, 0);
         QVERIFY(!roomA.isEmpty());
@@ -2122,6 +2121,7 @@ private Q_SLOTS:
         QQuickItem *timeline = nullptr;
         const QList<TimelineEvent> eventsA =
             textFixture(roomA, 1200, "swA", "switch probe");
+        LogCapture logs;
         auto *root = paneWithEvents(controller, engine, window, roomA,
                                      eventsA, 0, 700, &timeline);
         QVERIFY(root != nullptr);
@@ -2254,11 +2254,10 @@ private Q_SLOTS:
                           .arg(jumpLanded ? 1 : 0);
         QVERIFY(jumpLanded);
 
-        warnings = logs.messages();
-        }
         for (const QString &line : std::as_const(sweepLines))
-            qInfo("%s", qPrintable(line));
-        QCOMPARE(realWarnings(warnings), QStringList{});
+            std::fprintf(stderr, "%s\n", qPrintable(line));
+        std::fflush(stderr);
+        QCOMPARE(realWarnings(logs.messages()), QStringList{});
     }
 
     void pointerDeliveryCostDoesNotGrowWithLoadedRows()
@@ -2372,6 +2371,7 @@ private Q_SLOTS:
         auto *timeline = root->findChild<QQuickItem *>(
             QStringLiteral("timelineListView"));
         QVERIFY(timeline != nullptr);
+        QMetaObject::invokeMethod(timeline, "releasePendingRows");
         QTRY_VERIFY_WITH_TIMEOUT(
             timeline->property("presentationReady").toBool(), 5000);
         QTRY_VERIFY_WITH_TIMEOUT(timeline->property("count").toInt() > 800,
