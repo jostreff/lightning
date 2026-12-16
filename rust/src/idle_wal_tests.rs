@@ -509,6 +509,7 @@ async fn an_own_send_echo_does_not_rewrite_the_stores() {
         .build()
         .await
         .unwrap();
+    server.mock_room_state_encryption().plain().mount().await;
     server
         .mock_room_send()
         .ok(event_id!("$sent:localhost"))
