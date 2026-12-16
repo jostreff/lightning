@@ -1019,7 +1019,7 @@ Item {
     property bool emojiAutoConverting: false
     property var richEmojiUndo: null
     function checkEmojiAutoConvert(editor) {
-        if (root.emojiAutoConverting)
+        if (root.emojiAutoConverting || editor !== root.activeInput())
             return
         var candidate = null
         if (editor === richInput && editor.cursorPosition >= 4) {
@@ -1066,7 +1066,10 @@ Item {
         var u = root.richEmojiUndo
         root.richEmojiUndo = null
         if (!u || !((event.key === Qt.Key_Backspace && event.modifiers === Qt.NoModifier)
-                    || event.matches(StandardKey.Undo))
+                    || event.matches(StandardKey.Undo)
+                    || (event.key === Qt.Key_Z
+                        && (event.modifiers & Qt.ControlModifier) !== 0
+                        && (event.modifiers & (Qt.AltModifier | Qt.MetaModifier)) === 0))
                 || editor.cursorPosition !== u.cursor
                 || editor.getText(u.start, u.start + u.emoji.length) !== u.emoji)
             return false
