@@ -224,6 +224,8 @@ private Q_SLOTS:
     void strictDeviceTrustDefaultsOffAndPersists();
     void noiseSuppressionDefaultsToOffPersistsAndFallsBack();
     void keepMediaOnDeviceDefaultsOnAndPersists();
+    void eventCacheRetentionDefaultsToThirtyDaysPersistsAndClamps();
+    void theEventCacheRetentionComboLivesOutsideLabs();
     void developerToolsDefaultOffAndPersist();
     void theKeepMediaCheckboxSaysWhereEncryptedMediaIsKept();
     void switchingAccountsReAnnouncesEveryAccountScopedAppearanceValue();
@@ -2479,6 +2481,59 @@ void SettingsSessionTest::keepMediaOnDeviceDefaultsOnAndPersists()
     }
     SettingsManager reopened;
     QVERIFY(!reopened.keepMediaOnDevice());
+}
+
+void SettingsSessionTest::eventCacheRetentionDefaultsToThirtyDaysPersistsAndClamps()
+{
+    {
+        SettingsManager settings;
+        QCOMPARE(settings.eventCacheRetentionDays(), 30);
+
+        QSignalSpy spy(&settings, &SettingsManager::eventCacheRetentionDaysChanged);
+        settings.setEventCacheRetentionDays(90);
+        QCOMPARE(settings.eventCacheRetentionDays(), 90);
+        QCOMPARE(spy.count(), 1);
+        settings.setEventCacheRetentionDays(90);
+        QCOMPARE(spy.count(), 1);
+
+        settings.setEventCacheRetentionDays(0);
+        QCOMPARE(settings.eventCacheRetentionDays(), 1);
+        settings.setEventCacheRetentionDays(999999);
+        QCOMPARE(settings.eventCacheRetentionDays(), 3650);
+    }
+    SettingsManager reopened;
+    QCOMPARE(reopened.eventCacheRetentionDays(), 3650);
+
+    {
+        QSettings raw;
+        raw.setValue(QStringLiteral("privacy/eventCacheRetentionDays"),
+                     QStringLiteral("bogus"));
+        raw.sync();
+    }
+    SettingsManager fallback;
+    QCOMPARE(fallback.eventCacheRetentionDays(), 30);
+}
+
+void SettingsSessionTest::theEventCacheRetentionComboLivesOutsideLabs()
+{
+    QFile file(QStringLiteral(REPO_ROOT "/qml/SettingsScreen.qml"));
+    QVERIFY2(file.open(QIODevice::ReadOnly | QIODevice::Text),
+             qPrintable(file.errorString()));
+    const QString qml = QString::fromUtf8(file.readAll());
+    const qsizetype combo = qml.indexOf(
+        QLatin1String("objectName: \"eventCacheRetentionCombo\""));
+    QVERIFY2(combo >= 0, "the event cache retention combo is missing");
+    QVERIFY2(qml.contains(QLatin1String("id: eventCacheRetentionCombo")),
+             "the retention combo has no id for its settings connection");
+    QVERIFY(qml.contains(QLatin1String(
+        "app.settings.eventCacheRetentionDays = currentValue")));
+    QVERIFY(qml.contains(QLatin1String(
+        "{ label: qsTr(\"30 days\"), value: 30 }")));
+    const qsizetype labs = qml.indexOf(QLatin1String("root.sectionLive(\"labs\")"));
+    QVERIFY2(labs > combo, "the retention combo must not sit in the Labs section");
+    const qsizetype privacy = qml.lastIndexOf(
+        QLatin1String("root.sectionLive(\"privacy\")"), combo);
+    QVERIFY2(privacy >= 0, "the retention combo is not in a privacy loader");
 }
 
 void SettingsSessionTest::theKeepMediaCheckboxSaysWhereEncryptedMediaIsKept()

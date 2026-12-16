@@ -182,6 +182,7 @@ use oauth2::{
     StandardErrorResponse, StandardRevocableToken, TokenResponse, TokenUrl,
     basic::BasicClient as OAuthClient,
 };
+pub use http_client::RateLimitNotice;
 pub use oauth2::{ClientId, CsrfToken};
 use oauth2_reqwest::ReqwestClient;
 use ruma::{
@@ -245,12 +246,15 @@ pub(crate) struct OAuthCtx {
 
     /// Whether to allow HTTP issuer URLs.
     insecure_discover: bool,
+
+    pub(crate) rate_limit_cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl OAuthCtx {
     pub(crate) fn new(insecure_discover: bool) -> Self {
         Self {
             insecure_discover,
+            rate_limit_cancelled: Default::default(),
             #[cfg(feature = "e2e-encryption")]
             cross_process_token_refresh_manager: Default::default(),
             #[cfg(feature = "e2e-encryption")]
@@ -286,6 +290,10 @@ impl OAuth {
     pub(crate) fn new(client: Client) -> Self {
         let http_client = OAuthHttpClient {
             inner: ReqwestClient::from(client.inner.http_client.inner.clone()),
+            rate_limit_listener: Default::default(),
+            rate_limit_cancel: std::sync::Arc::clone(
+                &client.auth_ctx().oauth.rate_limit_cancelled,
+            ),
             #[cfg(test)]
             insecure_rewrite_https_to_http: false,
         };
@@ -308,6 +316,24 @@ impl OAuth {
 
     fn http_client(&self) -> &OAuthHttpClient {
         &self.http_client
+    }
+
+    pub fn set_rate_limit_listener(
+        &self,
+        listener: std::sync::Arc<dyn Fn(http_client::RateLimitNotice) + Send + Sync>,
+    ) {
+        self.ctx()
+            .rate_limit_cancelled
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        if let Ok(mut guard) = self.http_client.rate_limit_listener.lock() {
+            *guard = Some(listener);
+        }
+    }
+
+    pub fn cancel_rate_limit_retry(&self) {
+        self.ctx()
+            .rate_limit_cancelled
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Enable a cross-process store lock on the state store, to coordinate

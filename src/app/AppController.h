@@ -844,6 +844,7 @@ private:
     void applyStrictDeviceTrust();
     friend class PrivacySettingsQmlTest;
     void applyKeepMediaOnDevice();
+    void applyEventCacheRetentionDays();
     bool notificationActionIsForCurrentAccount(const QString &accountUserId);
     bool claimAccountBoundOpen(const QString &accountUserId,
                                const QString &roomId, const QString &eventId,

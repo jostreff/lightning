@@ -97,6 +97,9 @@ class SettingsManager : public QObject
     // SENDS are kept by matrix-sdk's send queue whatever this says.
     Q_PROPERTY(bool keepMediaOnDevice READ keepMediaOnDevice
                    WRITE setKeepMediaOnDevice NOTIFY keepMediaOnDeviceChanged)
+    Q_PROPERTY(int eventCacheRetentionDays READ eventCacheRetentionDays
+                   WRITE setEventCacheRetentionDays
+                   NOTIFY eventCacheRetentionDaysChanged)
     Q_PROPERTY(bool developerTools READ developerTools
                    WRITE setDeveloperTools NOTIFY developerToolsChanged)
     Q_PROPERTY(bool alwaysAskWhereToSave READ alwaysAskWhereToSave
@@ -579,6 +582,10 @@ public:
     bool labsMessageExpiry() const;
     void setLabsMessageExpiry(bool on);
     bool keepMediaOnDevice() const;
+    static constexpr int kDefaultEventCacheRetentionDays = 30;
+    static constexpr int kMaxEventCacheRetentionDays = 3650;
+    int eventCacheRetentionDays() const;
+    void setEventCacheRetentionDays(int days);
     bool developerTools() const;
     void setDeveloperTools(bool v);
     void setKeepMediaOnDevice(bool v);
@@ -1319,6 +1326,7 @@ Q_SIGNALS:
     void labsProtectFreshStoresChanged();
     void labsMessageExpiryChanged();
     void keepMediaOnDeviceChanged();
+    void eventCacheRetentionDaysChanged();
     void developerToolsChanged();
     void alwaysAskWhereToSaveChanged();
     void downloadFolderChanged();
