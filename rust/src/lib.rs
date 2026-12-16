@@ -38015,7 +38015,8 @@ mod sync_payload_tests {
 mod ignore_preview_wiring_tests {
     use super::{carry_previews_across_ignore_change, room_payload, spawn_preview_looks};
     use crate::previewbackfill::{
-        remembered, set_ignored, Backfill, IgnoreTouched, Remembered, RunGuard,
+        note_shown, remembered, set_ignored, Backfill, IgnoreTouched, LatestSnapshot, Remembered,
+        RunGuard,
     };
     use matrix_sdk::ruma::{owned_device_id, room_id, OwnedRoomId, OwnedUserId};
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
@@ -38152,6 +38153,47 @@ mod ignore_preview_wiring_tests {
         )
         .await;
         assert!(carried.1.is_empty(), "no change, no refresh: {carried:?}");
+        drop(run);
+    }
+
+    #[tokio::test]
+    async fn an_ignore_change_refreshes_a_room_whose_latest_event_shows_no_preview() {
+        let server = MatrixMockServer::new().await;
+        let client = client_as(&server, "@carry-noline:localhost").await;
+        let kept_room =
+            server.sync_joined_room(&client, room_id!("!carry-noline:localhost")).await;
+        let left_room =
+            server.sync_joined_room(&client, room_id!("!carry-noline-left:localhost")).await;
+        let own = client.user_id().unwrap().to_owned();
+        let run = RunGuard::new(own.clone());
+        // No timeline load: the SDK latest is our own join, so the last payload
+        // noted a snapshot with no preview line and no backfill ever looked.
+        // C++ keeps its previous preview on such payloads, so the ignored
+        // sender's cached line survives unless the room is refreshed.
+        note_shown(&own, kept_room.room_id(), LatestSnapshot {
+            preview: String::new(), ts: 40, sender: Some(own.clone()),
+        });
+        note_shown(&own, left_room.room_id(), LatestSnapshot {
+            preview: String::new(), ts: 0, sender: Some(own.clone()),
+        });
+
+        let carried = carry_previews_across_ignore_change(
+            &client,
+            &run,
+            &mut Backfill::default(),
+            &mut IgnoreTouched::default(),
+            &["@bob:localhost".to_string()],
+        )
+        .await;
+        assert!(
+            carried.1.iter().any(|id| id == kept_room.room_id().as_str()),
+            "a no-line latest event must be refreshed: {carried:?}"
+        );
+        assert!(
+            carried.1.iter().any(|id| id == left_room.room_id().as_str()),
+            "a blank latest event must be refreshed: {carried:?}"
+        );
+        assert_eq!(remembered(&own, kept_room.room_id()), Some(Remembered::Place(40)));
         drop(run);
     }
 }

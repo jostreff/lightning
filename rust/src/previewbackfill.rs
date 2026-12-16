@@ -459,12 +459,19 @@ pub(crate) fn across_ignore_change(
     if may_replace(remembered, &keep) { AcrossIgnore::Keep(keep) } else { AcrossIgnore::Leave }
 }
 
-/// A left room with no snapshot: what the UI shows for it may be anyone's.
+/// No snapshot, or one with no preview line: C++ keeps its previous preview
+/// on an empty payload line, so what the UI shows may be anyone's.
 pub(crate) fn unproven_preview(
     decision: &AcrossIgnore,
     latest: Option<&LatestSnapshot>,
 ) -> bool {
-    matches!(decision, AcrossIgnore::Leave) && latest.is_none()
+    match latest {
+        Some(latest) if latest.preview.is_empty() => {
+            matches!(decision, AcrossIgnore::Leave | AcrossIgnore::Keep(_))
+        }
+        Some(_) => false,
+        None => matches!(decision, AcrossIgnore::Leave),
+    }
 }
 
 /// What a refreshed room keeps until its look answers.
@@ -832,6 +839,15 @@ mod tests {
         assert!(!unproven_preview(&proven, Some(&eve)), "a snapshot names its author");
         let kept = across_ignore_change(&bob, Some(&eve), None, false);
         assert!(!unproven_preview(&kept, None), "only a left room can be unproven");
+        let no_line = snap("", 40, "@eve:hs");
+        let kept_empty = across_ignore_change(&bob, Some(&no_line), None, false);
+        assert!(matches!(kept_empty, AcrossIgnore::Keep(_)));
+        assert!(unproven_preview(&kept_empty, Some(&no_line)),
+                "a snapshot with no preview line proves nothing about the shown line");
+        let blank = snap("", 0, "@eve:hs");
+        let left_empty = across_ignore_change(&bob, Some(&blank), None, false);
+        assert_eq!(left_empty, AcrossIgnore::Leave);
+        assert!(unproven_preview(&left_empty, Some(&blank)));
     }
 
     #[test]
