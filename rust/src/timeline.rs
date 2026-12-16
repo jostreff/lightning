@@ -5141,8 +5141,8 @@ fn emit_late_call_invites<'a>(
 #[cfg(test)]
 mod late_call_invite_tests {
     use super::{
-        emit_late_call_invites, ended_call_ids_in_cache, lightning_event_filter,
-        TimelineRegistry,
+        cache_has_fresh_encrypted_candidate, emit_late_call_invites,
+        ended_call_ids_in_cache, lightning_event_filter, TimelineRegistry,
     };
     use matrix_sdk::ruma::api::client::sync::sync_events::msc4186 as v5;
     use matrix_sdk::ruma::events::{AnyMessageLikeEventContent, AnySyncTimelineEvent};
@@ -5578,6 +5578,160 @@ mod late_call_invite_tests {
         registry.shutdown(&runtime);
     }
 
+    async fn alice_invite_and_hangup(
+        room: &RoomId,
+        ts: u64,
+    ) -> (Vec<Value>, String, InboundGroupSession) {
+        use matrix_sdk::ruma::{OwnedDeviceId, OwnedUserId};
+        use matrix_sdk_base::crypto::Account;
+        let alice = OwnedUserId::try_from("@alice:localhost").unwrap();
+        let account =
+            Account::with_device_id(&alice, &OwnedDeviceId::from("ALICEDEVICE"));
+        let (outbound, inbound) =
+            account.create_group_session_pair_with_defaults(room).await;
+        let session_id = outbound.session_id().to_owned();
+        let mut wires = Vec::new();
+        for (event_id, event_type, content_json) in [
+            (
+                "$late:localhost",
+                "m.call.invite",
+                json!({
+                    "call_id": "fresh-call",
+                    "party_id": "party-1",
+                    "lifetime": 120_000,
+                    "version": "1",
+                    "offer": { "type": "offer", "sdp": "v=0\r\nm=audio 9 UDP\r\n" },
+                }),
+            ),
+            (
+                "$hangup:localhost",
+                "m.call.hangup",
+                json!({ "call_id": "fresh-call", "version": "1", "party_id": "party-1" }),
+            ),
+        ] {
+            let content = Raw::<AnyMessageLikeEventContent>::from_json_string(
+                content_json.to_string(),
+            )
+            .unwrap();
+            let encrypted = outbound.encrypt(event_type, &content).await;
+            wires.push(json!({
+                "event_id": event_id,
+                "origin_server_ts": ts,
+                "sender": "@alice:localhost",
+                "type": "m.room.encrypted",
+                "content": serde_json::from_str::<Value>(
+                    encrypted.content.json().get()
+                )
+                .expect("ciphertext json"),
+            }));
+        }
+        (wires, session_id, inbound)
+    }
+
+    #[test]
+    fn a_late_decrypted_invite_that_already_hung_up_does_not_ring_from_the_diff() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let registry = runtime.block_on(async {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            client
+                .encryption()
+                .wait_for_e2ee_initialization_tasks()
+                .await;
+            let room_id = room_id!("!lateinvite:localhost");
+            let now =
+                u64::from(matrix_sdk::ruma::MilliSecondsSinceUnixEpoch::now().get());
+            let (wires, session_id, inbound) =
+                alice_invite_and_hangup(room_id, now).await;
+            let encryption = server.mock_room_state_encryption();
+            let _scope = encryption.encrypted().mount_as_scoped().await;
+            server.sync_joined_room(&client, room_id).await;
+            sync_wires(&client, room_id, wires, "pos-1").await;
+
+            let events: Arc<Mutex<VecDeque<String>>> =
+                Arc::new(Mutex::new(VecDeque::new()));
+            let registry = Arc::new(TimelineRegistry::new(Arc::clone(&events)));
+            registry.set_call_media_capable(Arc::new(AtomicBool::new(true)));
+            registry
+                .open_room_view(&runtime, client.clone(), room_id.to_string())
+                .expect("open view");
+            wait_for_queue_text(&events, "\"type\":\"timeline_reset\"").await;
+            assert!(queued_call_invites(&events).is_empty());
+
+            import_inbound(&client, inbound).await;
+            registry
+                .retry_decryption_after_import(
+                    &client,
+                    &[(room_id.to_string(), vec![session_id])],
+                )
+                .await;
+
+            let room = client.get_room(room_id).expect("room known");
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                if ended_call_ids_in_cache(&room).await.contains("fresh-call") {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "the hangup never decrypted into the cache"
+                );
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(
+                queued_call_invites(&events).is_empty(),
+                "an invite whose hangup decrypted with it must not ring"
+            );
+            registry
+        });
+        registry.shutdown(&runtime);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_fresh_encrypted_invite_candidate_gates_the_unopened_transient_timeline() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        client
+            .encryption()
+            .wait_for_e2ee_initialization_tasks()
+            .await;
+        let now = u64::from(matrix_sdk::ruma::MilliSecondsSinceUnixEpoch::now().get());
+        let stale_room = room_id!("!staleinvite:localhost");
+        let fresh_room = room_id!("!freshinvite:localhost");
+        let (stale_wires, _, _) = alice_invites(
+            stale_room,
+            &[("$stale:localhost", now - 3_600_000, "stale-call")],
+        )
+        .await;
+        let (fresh_wires, _, _) = alice_invites(
+            fresh_room,
+            &[("$fresh:localhost", now, "fresh-call")],
+        )
+        .await;
+        let encryption = server.mock_room_state_encryption();
+        let _scope = encryption.encrypted().mount_as_scoped().await;
+        server.sync_joined_room(&client, stale_room).await;
+        server.sync_joined_room(&client, fresh_room).await;
+        sync_wires(&client, stale_room, stale_wires, "pos-1").await;
+        sync_wires(&client, fresh_room, fresh_wires, "pos-2").await;
+
+        let stale = client.get_room(stale_room).expect("stale room known");
+        let fresh = client.get_room(fresh_room).expect("fresh room known");
+        assert!(
+            !cache_has_fresh_encrypted_candidate(&stale).await,
+            "a stale-only encrypted cache has no fresh candidate"
+        );
+        assert!(
+            cache_has_fresh_encrypted_candidate(&fresh).await,
+            "a fresh encrypted invite is a candidate"
+        );
+    }
+
     #[test]
     fn late_invite_wiring_is_pinned_in_the_timeline_tasks() {
         let src = include_str!("timeline.rs");
@@ -5595,15 +5749,12 @@ mod late_call_invite_tests {
             "snapshot emission must force the rescue: {snapshot}"
         );
 
-        let diff = slice_after("let arrival = !matches!(&diff, VectorDiff::Set", 700);
+        let diff = slice_after("let arrival = !matches!(&diff, VectorDiff::Set", 1400);
         assert!(
-            diff.contains("decrypts_in_place") || diff.contains("emit_late_call_invites"),
-            "the diff condition must gate emission: {diff}"
-        );
-        assert!(
-            diff.contains("emit_late_call_invites")
+            diff.contains("ended_call_ids_in_cache")
+                && diff.contains("emit_late_call_invites")
                 && diff.contains("rescue_late_call_room"),
-            "a decrypted diff must emit and force the rescue: {diff}"
+            "a decrypted diff must scan for ended calls, emit, and force the rescue: {diff}"
         );
 
         let import_def = concat!("pub async fn ", "retry_decryption_after_import(");
@@ -5626,12 +5777,22 @@ mod late_call_invite_tests {
         let forced_at = calls
             .find("pub(crate) async fn subscribe_call_room_forced")
             .expect("forced rescue not found");
-        let forced = &calls[forced_at..(forced_at + 1200).min(calls.len())];
+        let forced = &calls[forced_at..(forced_at + 1400).min(calls.len())];
         assert!(
             forced.contains("forced_cycle")
+                && forced.contains("send_lock.lock().await")
                 && forced.contains("set_room_subscriptions(&without_refs).await")
                 && forced.contains("set_room_subscriptions(&with_refs).await"),
-            "the forced rescue must cycle the room out and back in: {forced}"
+            "the forced rescue must cycle the room out and back in under the send lock: {forced}"
+        );
+
+        let plain_at = calls
+            .find("pub(crate) async fn subscribe_call_room(")
+            .expect("plain rescue not found");
+        let plain = &calls[plain_at..(plain_at + 1100).min(calls.len())];
+        assert!(
+            plain.contains("send_lock.lock().await"),
+            "the plain rescue must send under the shared lock: {plain}"
         );
     }
 }
