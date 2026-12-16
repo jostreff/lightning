@@ -101,20 +101,23 @@ QtObject {
         return Qt.rgba(f.r * f.a + b.r * (1 - f.a), f.g * f.a + b.g * (1 - f.a),
                        f.b * f.a + b.b * (1 - f.a), 1)
     }
-    function _ratio(a, b) {
-        var la = relativeLuminance(_asColor(a)) + 0.05
-        var lb = relativeLuminance(_asColor(b)) + 0.05
-        return la > lb ? la / lb : lb / la
-    }
-    function _worstRatio(c, against) {
-        var worst = Infinity
-        for (var i = 0; i < against.length; ++i)
-            worst = Math.min(worst, _ratio(c, against[i]))
-        return worst
-    }
     function _lightnessFit(fill, against, minRatio) {
         var f = _asColor(fill)
-        var best = { color: f, shift: 0, ok: false, worst: _worstRatio(f, against) }
+        var lums = []
+        for (var s = 0; s < against.length; ++s)
+            lums.push(relativeLuminance(_asColor(against[s])) + 0.05)
+        function worst(c) {
+            var la = relativeLuminance(_asColor(c)) + 0.05
+            var w = Infinity
+            for (var i = 0; i < lums.length; ++i) {
+                var lb = lums[i]
+                var r = la > lb ? la / lb : lb / la
+                if (r < w)
+                    w = r
+            }
+            return w
+        }
+        var best = { color: f, shift: 0, ok: false, worst: worst(f) }
         if (best.worst >= minRatio) {
             best.ok = true
             return best
@@ -130,7 +133,7 @@ QtObject {
                 if (nl < 0 || nl > 1)
                     continue
                 var c = Qt.hsla(h, sat, nl, 1)
-                var w = _worstRatio(c, against)
+                var w = worst(c)
                 if (w >= minRatio)
                     return { color: c, shift: step, ok: true, worst: w }
                 if (w > best.worst)
@@ -883,7 +886,7 @@ QtObject {
         _p.channelHover !== undefined ? _p.channelHover : hover
     readonly property color channelUnreadMark:
         _p.channelUnreadMark !== undefined ? _p.channelUnreadMark
-                                           : _lightnessFit(accent, badgeDotSurfaces(root),
+                                           : _lightnessFit(accent, _dotSurfaces,
                                                            _badgeDotRatio).color
 
     readonly property color railFolderSurface:
@@ -1292,14 +1295,15 @@ QtObject {
                                                 ? _p.unreadDot : roomUnreadBadge
     readonly property color mentionDot:         _p.mentionDot !== undefined
                                                 ? _p.mentionDot : mentionBadge
+    readonly property var _dotSurfaces:         badgeDotSurfaces(root)
     readonly property color unreadDotRing:      _lightnessFit(unreadDot,
-                                                              badgeDotSurfaces(root),
+                                                              _dotSurfaces,
                                                               _badgeDotRatio).color
     readonly property color mentionDotRing:     _lightnessFit(mentionDot,
-                                                              badgeDotSurfaces(root),
+                                                              _dotSurfaces,
                                                               _badgeDotRatio).color
     readonly property color railUnreadDotRing:  _lightnessFit(railUnreadDot,
-                                                              badgeDotSurfaces(root),
+                                                              _dotSurfaces,
                                                               _badgeDotRatio).color
     readonly property color unreadDividerInk:   _lightnessFit(unreadBadge,
                                                               [timelineBackground],

@@ -234,17 +234,26 @@ private Q_SLOTS:
               b.timeline->property("count").toInt());
 
         // Micro-costs behind a theme switch, independent of relayout.
+        // Budgets are the 50 ms GUI-thread ceiling per call; the loop totals
+        // give >10x headroom over a single call at budget.
         {
             QElapsedTimer timer;
             timer.start();
             QVariant out;
-            for (int i = 0; i < 20; ++i) {
+            for (int i = 0; i < 100; ++i) {
                 QVERIFY(QMetaObject::invokeMethod(
                     b.theme, "paletteForTheme", Q_RETURN_ARG(QVariant, out),
                     Q_ARG(QVariant, 11)));
             }
-            qInfo("paletteForTheme(11) avgMs=%.2f",
-                  double(timer.elapsed()) / 20.0);
+            const qint64 paletteTotal = timer.elapsed();
+            qInfo("paletteForTheme(11) x100 totalMs=%lld avgMs=%.2f",
+                  static_cast<long long>(paletteTotal),
+                  double(paletteTotal) / 100.0);
+            QVERIFY2(paletteTotal < 5000,
+                     qPrintable(QStringLiteral(
+                                    "paletteForTheme(11) avg %1 ms over 100 "
+                                    "calls exceeds the 50 ms budget")
+                                    .arg(double(paletteTotal) / 100.0)));
             QElapsedTimer userTimer;
             userTimer.start();
             for (int i = 0; i < kEventCount; ++i) {
@@ -253,8 +262,14 @@ private Q_SLOTS:
                     Q_ARG(QVariant,
                           QStringLiteral("@alice:mock.local"))));
             }
+            const qint64 userTotal = userTimer.elapsed();
             qInfo("userColor x%d totalMs=%lld", kEventCount,
-                  static_cast<long long>(userTimer.elapsed()));
+                  static_cast<long long>(userTotal));
+            QVERIFY2(userTotal < 1000,
+                     qPrintable(QStringLiteral(
+                                    "userColor x%1 took %2 ms")
+                                    .arg(kEventCount)
+                                    .arg(userTotal)));
         }
 
         QStringList problems;
@@ -270,6 +285,13 @@ private Q_SLOTS:
             if (t.settleMs < 0 || t.settleMs >= kHangGuardMs)
                 problems << QStringLiteral("%1 never settled")
                                 .arg(QString::fromLatin1(label));
+            else if (t.settleMs >= 1000 || t.syncMs >= 1000)
+                problems << QStringLiteral(
+                                "%1 blocked the GUI thread too long "
+                                "(syncMs=%2 settleMs=%3, budget 1000 ms)")
+                                .arg(QString::fromLatin1(label))
+                                .arg(t.syncMs)
+                                .arg(t.settleMs);
             problems << checkNoTeardown(b, resetSpy, before, label);
             return t;
         };
