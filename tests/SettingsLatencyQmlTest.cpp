@@ -171,7 +171,7 @@ private slots:
         for (const SectionCase &section : sections) {
             timer.start();
             m_controller->showSettingsSection(
-                QStringLiteral(section.key));
+                QString::fromLatin1(section.key));
             const qint64 ms = settleMs(timer);
             logMs(qPrintable(QStringLiteral("visit-%1").arg(
                                  QLatin1String(section.key))),
