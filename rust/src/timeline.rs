@@ -278,8 +278,25 @@ pub(crate) fn shown_by_filter(
         || (show_hidden && is_unredacted_message_like(event))
 }
 
+/// Encrypted announcements reach the filter still encrypted; the C++ model hides those.
+fn is_ignored_call_announcement(event: &AnySyncTimelineEvent, own_user: &UserId) -> bool {
+    let kind = match event {
+        AnySyncTimelineEvent::MessageLike(msg) => msg.event_type().to_string(),
+        AnySyncTimelineEvent::State(state) => state.event_type().to_string(),
+    };
+    matches!(
+        kind.as_str(),
+        "m.call" | "m.call.video" | "m.call.invite" | "m.rtc.notification"
+            | "org.matrix.msc4075.rtc.notification"
+    ) && crate::previewbackfill::is_ignored(own_user, event.sender())
+}
+
 pub(crate) fn lightning_timeline_builder(room: &matrix_sdk::Room) -> TimelineBuilder {
-    TimelineBuilder::new(room).event_filter(lightning_event_filter)
+    let own_user_id = room.own_user_id().to_owned();
+    TimelineBuilder::new(room).event_filter(move |event, rules| {
+        !is_ignored_call_announcement(event, &own_user_id)
+            && lightning_event_filter(event, rules)
+    })
 }
 
 fn is_poll_response_or_end(event: &AnySyncTimelineEvent) -> bool {
@@ -17830,6 +17847,80 @@ mod hidden_event_tests {
         assert_eq!(name["msgtype"], "state");
         assert_eq!(name["state_kind"], "m.room.name");
         assert_eq!(name["state_sentence"], "room_name_removed");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_ignored_senders_call_announcement_is_not_a_timeline_row() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let room_id = room_id!("!ignoredcall:hidden.example");
+        let rtc = json!({
+            "notification_type": "notification", "sender_ts": 1_790_000_000_000u64,
+            "lifetime": 30_000, "m.mentions": {"user_ids": [], "room": true},
+        });
+        let mut ignored_announce =
+            wire("$ignored-call:hidden.example", "m.rtc.notification", rtc.clone());
+        ignored_announce["sender"] = json!("@carol:hidden.example");
+        let mut ignored_state =
+            wire("$ignored-state:hidden.example", "m.call", json!({}));
+        ignored_state["sender"] = json!("@carol:hidden.example");
+        ignored_state["state_key"] = json!("");
+        let kept_announce =
+            wire("$kept-call:hidden.example", "m.rtc.notification", rtc);
+        let mut ignored_text = wire("$ignored-text:hidden.example", "m.room.message",
+                                    json!({"msgtype": "m.text", "body": "still a row here"}));
+        ignored_text["sender"] = json!("@carol:hidden.example");
+        let events = vec![ignored_announce, ignored_state, kept_announce, ignored_text];
+        let mut response = v5::Response::new("pos-1".to_owned());
+        let mut entry = v5::response::Room::default();
+        entry.timeline = events
+            .iter()
+            .map(|v| Raw::from_json_string(v.to_string()).unwrap())
+            .collect();
+        response.rooms.insert(room_id.to_owned(), entry);
+        client
+            .process_sliding_sync_test_helper(&response, &RequestedRequiredStates::default())
+            .await
+            .expect("sync processed");
+        let room = client.get_room(room_id).expect("room known");
+        let own = room.own_user_id().to_owned();
+        let guard = crate::previewbackfill::RunGuard::new(own.clone());
+        crate::previewbackfill::set_ignored(&own, &["@carol:hidden.example".to_owned()]);
+        let timeline = super::lightning_timeline_builder(&room)
+            .with_focus(TimelineFocus::Live { hide_threaded_events: true })
+            .build()
+            .await
+            .expect("timeline");
+        let mut rows = Vec::new();
+        for _ in 0..100 {
+            let items = timeline.items().await;
+            rows = items
+                .iter()
+                .filter_map(|item| {
+                    let event = item.as_event()?;
+                    let registry = TimelineRegistry::new(Arc::new(Mutex::new(VecDeque::new())));
+                    let row = event_item_to_json(
+                        &item.unique_id().0, event, room.room_id().as_str(),
+                        own.as_str(), &registry,
+                    );
+                    Some((row["event_id"].as_str().unwrap_or_default().to_owned(), row))
+                })
+                .collect();
+            if rows.iter().any(|(id, _)| id == "$ignored-text:hidden.example") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        crate::previewbackfill::set_ignored(&own, &[]);
+        drop(guard);
+        let ids: Vec<&str> = rows.iter().map(|(id, _)| id.as_str()).collect();
+        assert!(!ids.contains(&"$ignored-call:hidden.example"), "{ids:?}");
+        assert!(!ids.contains(&"$ignored-state:hidden.example"), "{ids:?}");
+        let kept = &rows.iter().find(|(row_id, _)| row_id == "$kept-call:hidden.example")
+            .unwrap_or_else(|| panic!("the kept call announcement is missing: {ids:?}")).1;
+        assert_eq!(kept["msgtype"], "call");
+        assert_eq!(kept["call_kind"], "notification");
+        assert!(ids.contains(&"$ignored-text:hidden.example"), "{ids:?}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

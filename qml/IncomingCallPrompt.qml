@@ -225,7 +225,7 @@ Rectangle {
         function onActiveChanged() {
             if (root.Window.window && root.Window.window.active
                     && root.focusGrabPending
-                    && !root._insidePrompt(Window.activeFocusItem))
+                    && !root._insidePrompt(root.Window.window.activeFocusItem))
                 Qt.callLater(root.focusPromptPrimary)
         }
     }

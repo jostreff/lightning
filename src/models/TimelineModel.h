@@ -185,6 +185,7 @@ public:
         ImageGridItemsRole,
         RepliesCountRole,
         TimestampIncludesDateRole,
+        IgnoredCallRole,
     };
 
     explicit TimelineModel(QObject *parent = nullptr);
@@ -248,6 +249,7 @@ public:
     // `call` row or the legacy "state event with kind m.call" (older bridges,
     // mock/HTTP). Static and stateless so every reader asks one question.
     static bool isCallEventRow(const TimelineEvent &e);
+    bool isIgnoredCallRow(const TimelineEvent &e) const;
     bool isThreadReplyAwaitingKeys(const TimelineEvent &e) const;
     void refreshLatestCallEvent();
     static QString callEventDescription(const TimelineEvent &e,
@@ -624,6 +626,12 @@ private:
     QSet<QString> m_tooLateToCancel;
     QString m_selfUserId;
     QList<TimelineEvent> m_events;
+    QSet<QString> m_ignoredUsers;
+    void setIgnoredUsers(const QStringList &users);
+    void askIgnoredUsers();
+    quint64 m_ignoredAskOp = 0;
+    quint64 m_ignoredFloorOp = 0;
+    quint64 m_ignoredStaleOp = 0;
     QString m_latestCallEventId;
     QHash<QString, int> m_threadReplyCounts;
     void rebuildThreadReplyIndex();

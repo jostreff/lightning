@@ -49,4 +49,5 @@ private:
     SettingsManager *m_settings = nullptr;
     QSet<QString> m_hidden;
     QStringList m_order;
+    QSet<QString> m_startedAccounts;
 };

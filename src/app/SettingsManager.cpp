@@ -272,9 +272,18 @@ constexpr auto kKeyringInstallId    = "keyring/installId";
 constexpr auto kAccountKeyringItems  = "keyringItems";
 constexpr auto kAccountKeyringDevice = "keyringDevice";
 constexpr auto kAccountKeyringBackend = "keyringBackend";
+constexpr auto kAccountKeyringAdoptedAccessDigest  = "keyringAdoptedAccessDigest";
+constexpr auto kAccountKeyringAdoptedRefreshDigest = "keyringAdoptedRefreshDigest";
 constexpr auto kKeyringItemsOwn      = "own";
 constexpr auto kKeyringItemsAdopted  = "adopted-unverified";
 constexpr auto kKeyringItemsDeclined = "declined-other-install";
+
+QString secretDigest(const QString &value)
+{
+    return QString::fromLatin1(
+        QCryptographicHash::hash(value.toUtf8(), QCryptographicHash::Sha256)
+            .toHex());
+}
 
 QString insecureSecretsGroupName(const QString &userId)
 {
@@ -1586,6 +1595,32 @@ void SettingsManager::markKeyringItems(const QString &slug,
     m_store->sync();
 }
 
+// Digests only: sign-out must still recognise the shared pair after this
+// install's own copy has rotated away from it.
+void SettingsManager::rememberAdoptedLegacyDigests(
+    const QString &slug, const QHash<QString, QString> &legacy) const
+{
+    const QString access = legacy.value(QLatin1String(kSecretAccessToken));
+    if (access.isEmpty())
+        m_store->remove(accountKey(slug, kAccountKeyringAdoptedAccessDigest));
+    else
+        m_store->setValue(accountKey(slug, kAccountKeyringAdoptedAccessDigest),
+                          secretDigest(access));
+    const QString refresh = legacy.value(QLatin1String(kSecretRefreshToken));
+    if (refresh.isEmpty())
+        m_store->remove(accountKey(slug, kAccountKeyringAdoptedRefreshDigest));
+    else
+        m_store->setValue(accountKey(slug, kAccountKeyringAdoptedRefreshDigest),
+                          secretDigest(refresh));
+}
+
+void SettingsManager::forgetAdoptedLegacyDigests(const QString &slug) const
+{
+    m_store->remove(accountKey(slug, kAccountKeyringAdoptedAccessDigest));
+    m_store->remove(accountKey(slug, kAccountKeyringAdoptedRefreshDigest));
+    m_store->sync();
+}
+
 void SettingsManager::noteKeyringBackend(const QString &userId) const
 {
     const QString kind =
@@ -1633,6 +1668,7 @@ bool SettingsManager::declineAdoptedKeyringItems(const QString &userId,
                != checkedDeviceId)
         return false;
     markKeyringItems(slug, kKeyringItemsDeclined);
+    forgetAdoptedLegacyDigests(slug);
     const bool cleared = m_secretStore->clearAccountSecrets(uid);
     forgetTokenPresenceFor(uid);
     if (!cleared)
@@ -1828,6 +1864,7 @@ SettingsManager::LegacyAdoption SettingsManager::adoptLegacyKeyringSession(
     }
     if (legacyOut)
         *legacyOut = legacy;
+    rememberAdoptedLegacyDigests(slug, legacy);
 
     // A keyring that refused the copy is not asked again by this process.
     const auto refused = [&] {
@@ -6836,6 +6873,8 @@ bool SettingsManager::saveSession(const QString &homeserverUrl_,
         accountKey(slug, kAccountAddedAt), accountKey(slug, kAccountAuthType),
         accountKey(slug, kAccountSyncToken), accountKey(slug, kAccountKeyringItems),
         accountKey(slug, kAccountKeyringDevice), accountKey(slug, kAccountKeyringBackend),
+        accountKey(slug, kAccountKeyringAdoptedAccessDigest),
+        accountKey(slug, kAccountKeyringAdoptedRefreshDigest),
     };
     QHash<QString, QVariant> previousRecord;
     for (const QString &key : recordKeys) {
@@ -6914,6 +6953,7 @@ bool SettingsManager::saveSession(const QString &homeserverUrl_,
                                  : authType_.trimmed();
     m_store->setValue(accountKey(slug, kAccountAuthType), authType);
     markKeyringItems(slug, kKeyringItemsOwn);
+    forgetAdoptedLegacyDigests(slug);
 
     if (m_secretStore) {
         noteKeyringBackend(uidCanonical);
@@ -7416,6 +7456,16 @@ bool SettingsManager::clearSessionForAccount(const QString &uid,
 
     const bool activeAccount =
         !activeAccountUserId().isEmpty() && activeAccountUserId() == recordUserId;
+    const QString adoptedAccessDigest =
+        !slug.isEmpty() && keyringItemsAreCurrent(slug)
+            ? m_store->value(accountKey(slug, kAccountKeyringAdoptedAccessDigest))
+                  .toString()
+            : QString();
+    const QString adoptedRefreshDigest =
+        !slug.isEmpty() && keyringItemsAreCurrent(slug)
+            ? m_store->value(accountKey(slug, kAccountKeyringAdoptedRefreshDigest))
+                  .toString()
+            : QString();
     QString recordedBackend = keyringBackend;
     if (recordedBackend.isEmpty())
         recordedBackend = keyringBackendFor(recordUserId);
@@ -7449,8 +7499,13 @@ bool SettingsManager::clearSessionForAccount(const QString &uid,
             const bool ownRead = !m_secretStore->lastReadFailed();
             const QString shared = m_secretStore->readLegacySecret(
                 recordUserId, QLatin1String(kSecretAccessToken));
-            if (ownRead && !m_secretStore->lastReadFailed() && !own.isEmpty()
-                && shared == own) {
+            const bool sharedRead = !m_secretStore->lastReadFailed();
+            const bool sharedIsOurs =
+                sharedRead && !shared.isEmpty()
+                && ((ownRead && !own.isEmpty() && shared == own)
+                    || (!adoptedAccessDigest.isEmpty()
+                        && secretDigest(shared) == adoptedAccessDigest));
+            if (sharedIsOurs) {
                 for (const char *key : {kSecretRefreshToken,
                                         kSecretOAuthClientId,
                                         kSecretAccessToken}) {
@@ -7458,6 +7513,23 @@ bool SettingsManager::clearSessionForAccount(const QString &uid,
                                                            QLatin1String(key)))
                         sharedCopyCleared = false;
                 }
+            } else if (sharedRead) {
+                // The refresh copy can still prove itself after the access
+                // copy moved on.
+                const QString ownRefresh = m_secretStore->readSecret(
+                    recordUserId, QLatin1String(kSecretRefreshToken));
+                const bool ownRefreshRead = !m_secretStore->lastReadFailed();
+                const QString legacyRefresh = m_secretStore->readLegacySecret(
+                    recordUserId, QLatin1String(kSecretRefreshToken));
+                if (!m_secretStore->lastReadFailed() && !legacyRefresh.isEmpty()
+                    && ((ownRefreshRead && !ownRefresh.isEmpty()
+                         && legacyRefresh == ownRefresh)
+                        || (!adoptedRefreshDigest.isEmpty()
+                            && secretDigest(legacyRefresh)
+                                   == adoptedRefreshDigest))
+                    && !m_secretStore->deleteLegacySecret(
+                           recordUserId, QLatin1String(kSecretRefreshToken)))
+                    sharedCopyCleared = false;
             }
             // The protected-store keys live beside the tokens in the same
             // namespace; a legacy copy of this account's own key is removed

@@ -185,10 +185,12 @@ pub unsafe extern "C" fn mx_rust_sso_begin(
 pub unsafe extern "C" fn mx_rust_sso_finish(
     ptr: *mut c_void,
     login_token: *const c_char,
+    device_id: *const c_char,
 ) -> *mut c_char {
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
         let login_token = unsafe { cstr_arg(login_token) }?;
+        let device_id = unsafe { cstr_arg(device_id) }?;
         if login_token.trim().is_empty() {
             return Err("empty SSO login token".to_owned());
         }
@@ -216,11 +218,14 @@ pub unsafe extern "C" fn mx_rust_sso_finish(
                     }
                 };
 
-                let outcome = client
+                let mut login = client
                     .matrix_auth()
                     .login_token(&login_token)
-                    .initial_device_display_name(DEVICE_DISPLAY_NAME)
-                    .await;
+                    .initial_device_display_name(DEVICE_DISPLAY_NAME);
+                if !device_id.trim().is_empty() {
+                    login = login.device_id(device_id.trim());
+                }
+                let outcome = login.await;
                 if let Err(err) = outcome {
                     let reason = crate::route::failure_kind(&route_of, &err.to_string())
                         .map(str::to_owned)

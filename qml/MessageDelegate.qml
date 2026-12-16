@@ -382,6 +382,7 @@ Item {
     readonly property bool isStateActivity: model.isStateActivity === true
     readonly property bool isRoutineActivity: model.isRoutineActivity === true
     readonly property bool isCallEvent: model.isCallEvent === true
+    readonly property bool ignoredCallRow: model.ignoredCall === true
     readonly property bool isThreadKeyWait: model.threadReplyAwaitingKeys === true
     // One predictable reading for a screen reader: author, time, content,
     // status. It is the row's own accessible name; the interactive children
@@ -686,10 +687,10 @@ Item {
     }
     visible: roomActivityVisible && !suppressedAsThreadRoot && !dividerSuppressed
              && !deletedFollower && !imageGridFollower && threadFilterVisible
-             && threadSearchVisible
+             && threadSearchVisible && !ignoredCallRow
     readonly property real naturalImplicitHeight:
         (!roomActivityVisible || suppressedAsThreadRoot || dividerSuppressed
-         || deletedFollower || !threadSearchVisible) ? 0
+         || deletedFollower || !threadSearchVisible || ignoredCallRow) ? 0
         : imageGridFollower ? 0
         : !threadFilterVisible ? 0
         : isVirtualRow ? virtualRowLoader.implicitHeight
@@ -2003,7 +2004,7 @@ Item {
     Loader {
         id: callEventRow
         objectName: "callEventRow"
-        active: root.isCallEvent
+        active: root.isCallEvent && !root.ignoredCallRow
         visible: active
         y: AppTheme.spacingS
         width: parent.width

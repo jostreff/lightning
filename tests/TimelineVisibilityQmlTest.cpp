@@ -53,6 +53,7 @@ class TimelineVisibilityQmlTest : public QObject
         f.insert(QStringLiteral("isVirtual"), false);
         f.insert(QStringLiteral("isStateActivity"), false);
         f.insert(QStringLiteral("isCallEvent"), false);
+        f.insert(QStringLiteral("ignoredCall"), false);
         f.insert(QStringLiteral("stateGroupEntries"), QVariantList{});
         f.insert(QStringLiteral("showSenderIdentity"), true);
         f.insert(QStringLiteral("eventId"), QStringLiteral("$vis"));
@@ -779,6 +780,37 @@ private Q_SLOTS:
                                 .arg(smallSize).arg(bigSize)));
         QVERIFY2(small.root->implicitHeight() < bigHeight,
                  qPrintable(QStringLiteral("off: %1\non: %2").arg(diag(small), bigDiag)));
+    }
+
+    void anIgnoredCallRowIsHidden()
+    {
+        AppController app(AppController::MockBackend);
+        app.settings()->setMessageLayout(0);
+        QVariantMap f = baseFixture();
+        f.insert(QStringLiteral("isCallEvent"), true);
+        f.insert(QStringLiteral("ignoredCall"), true);
+        f.insert(QStringLiteral("callEventText"),
+                 QStringLiteral("Ada started a video call."));
+        f.insert(QStringLiteral("callIsVideo"), true);
+        f.insert(QStringLiteral("callDeclinedCount"), 0);
+        f.insert(QStringLiteral("senderAvatarMxc"), QString{});
+
+        Delegate ignored;
+        QVERIFY(build(app, f, ignored));
+        QVERIFY2(!ignored.root->isVisible(), qPrintable(diag(ignored)));
+        QCOMPARE(ignored.root->implicitHeight(), 0);
+        auto *loader = find(ignored, "callEventRow");
+        QVERIFY(loader);
+        QVERIFY(!loader->property("active").toBool());
+
+        f.insert(QStringLiteral("ignoredCall"), false);
+        Delegate shown;
+        QVERIFY(build(app, f, shown));
+        QVERIFY2(shown.root->isVisible(), qPrintable(diag(shown)));
+        QVERIFY(shown.root->implicitHeight() > 0);
+        auto *shownLoader = find(shown, "callEventRow");
+        QVERIFY(shownLoader);
+        QVERIFY(shownLoader->property("active").toBool());
     }
 };
 

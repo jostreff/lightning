@@ -1483,6 +1483,9 @@ private:
     void adoptLegacyKeyringSessions();
     bool keyringItemsAreCurrent(const QString &slug) const;
     void markKeyringItems(const QString &slug, const char *how) const;
+    void rememberAdoptedLegacyDigests(
+        const QString &slug, const QHash<QString, QString> &legacy) const;
+    void forgetAdoptedLegacyDigests(const QString &slug) const;
     void noteKeyringBackend(const QString &userId) const;
     mutable QSet<QString> m_keyringBackendChangeLogged;
     void forgetTokenPresence() const;

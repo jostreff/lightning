@@ -164,6 +164,7 @@ public:
     Q_INVOKABLE void beginReply(const QString &eventId);
     Q_INVOKABLE void cancelReply();
     Q_INVOKABLE void addAttachment(const QUrl &fileUrl);
+    Q_INVOKABLE void addAttachments(const QVariantList &fileUrls);
     Q_INVOKABLE void addDroppedAttachments(const QList<QUrl> &urls,
                                            const QString &portalKey);
     Q_INVOKABLE bool pasteFromClipboard();
@@ -290,6 +291,23 @@ private:
     QString m_roomId;
     QString m_rootEventId;
     quint64 m_dropGeneration = 0;
+    int m_pasteEncodePending = 0;
+    bool m_pasteSendPending = false;
+    // Reply target captured when send-pending was recorded: the send itself
+    // may cancel the live reply before the encode lands.
+    QString m_pasteReplyToEventId;
+    void clearPasteSendPending()
+    {
+        m_pasteSendPending = false;
+        m_pasteReplyToEventId.clear();
+    }
+    void recordPasteSendPending()
+    {
+        if (m_pasteEncodePending <= 0)
+            return;
+        m_pasteSendPending = true;
+        m_pasteReplyToEventId = m_replyToEventId;
+    }
     QString m_failureCategory;
     QString m_replyToEventId;
     QString m_replyToSender;

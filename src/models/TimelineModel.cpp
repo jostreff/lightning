@@ -338,11 +338,64 @@ bool TimelineModel::isCallEventRow(const TimelineEvent &e)
             || e.stateKind == QLatin1String("m.call.video"));
 }
 
+bool TimelineModel::isIgnoredCallRow(const TimelineEvent &e) const
+{
+    return isCallEventRow(e) && m_ignoredUsers.contains(e.sender);
+}
+
+void TimelineModel::setIgnoredUsers(const QStringList &users)
+{
+    QSet<QString> next(users.cbegin(), users.cend());
+    if (next == m_ignoredUsers)
+        return;
+    QSet<QString> flipped;
+    for (const QString &user : std::as_const(m_ignoredUsers))
+        if (!next.contains(user))
+            flipped.insert(user);
+    for (const QString &user : std::as_const(next))
+        if (!m_ignoredUsers.contains(user))
+            flipped.insert(user);
+    const bool unreadBefore = firstUnreadShown();
+    const QHash<QString, QString> receiptsBefore = receiptPositionsByEvent();
+    QList<int> flippedRows;
+    QList<bool> hostedBefore;
+    for (int row = 0; row < m_events.size(); ++row) {
+        const auto &e = m_events.at(row);
+        if (isCallEventRow(e) && flipped.contains(e.sender)) {
+            flippedRows.append(row);
+            hostedBefore.append(rowHostsReceipts(row));
+        }
+    }
+    m_ignoredUsers = next;
+    for (int i = 0; i < flippedRows.size(); ++i) {
+        const int row = flippedRows.at(i);
+        const auto idx = index(row);
+        Q_EMIT dataChanged(idx, idx, { IgnoredCallRole });
+        emitPresentationGroupingChanged(row - 1, row + 1);
+        announceReceiptHost(row, receiptsBefore,
+                            hostedBefore.at(i) != rowHostsReceipts(row), false);
+    }
+    if (firstUnreadShown() != unreadBefore)
+        Q_EMIT firstUnreadShownChanged();
+    refreshLatestCallEvent();
+}
+
+void TimelineModel::askIgnoredUsers()
+{
+    if (!m_client || !m_client->supportsIgnoredUsers())
+        return;
+    const quint64 op = m_client->requestIgnoredUsers();
+    if (op != 0) {
+        m_ignoredAskOp = op;
+        m_ignoredFloorOp = op;
+    }
+}
+
 void TimelineModel::refreshLatestCallEvent()
 {
     QString found;
     for (auto it = m_events.crbegin(); it != m_events.crend(); ++it) {
-        if (!isCallEventRow(*it))
+        if (!isCallEventRow(*it) || isIgnoredCallRow(*it))
             continue;
         found = it->eventId;
         break;
@@ -372,7 +425,7 @@ int TimelineModel::previousMessageRowForGrouping(int row) const
         const auto &candidate = m_events.at(probe);
         if (candidate.type == TimelineEvent::ReadMarker
             || isThreadReplyAwaitingKeys(candidate)
-            || isOmittedRedaction(candidate))
+            || isOmittedRedaction(candidate) || isIgnoredCallRow(candidate))
             continue;
         if (!isVisualMessage(candidate))
             return -1;
@@ -387,7 +440,7 @@ int TimelineModel::nextMessageRowForGrouping(int row) const
         const auto &candidate = m_events.at(probe);
         if (candidate.type == TimelineEvent::ReadMarker
             || isThreadReplyAwaitingKeys(candidate)
-            || isOmittedRedaction(candidate))
+            || isOmittedRedaction(candidate) || isIgnoredCallRow(candidate))
             continue;
         if (!isVisualMessage(candidate))
             return -1;
@@ -487,7 +540,8 @@ const QList<TimelineModel::ImageGridSlot> &TimelineModel::imageGridSlots() const
     int previous = -1;
     for (int row = 0; row < n; ++row) {
         const auto &e = m_events.at(row);
-        if (isThreadReplyAwaitingKeys(e) || isOmittedRedaction(e))
+        if (isThreadReplyAwaitingKeys(e) || isOmittedRedaction(e)
+            || isIgnoredCallRow(e))
             continue;
         if (!imageGridEligible(e)) {
             flush();
@@ -633,6 +687,10 @@ void TimelineModel::setClient(MatrixClient *client)
     if (m_client)
         m_client->disconnect(this);
     m_client = client;
+    m_ignoredUsers.clear();
+    m_ignoredAskOp = 0;
+    m_ignoredFloorOp = 0;
+    m_ignoredStaleOp = 0;
     ++m_viewGeneration;
     m_sharedSeekability.clear();
     m_selfUserId = m_client ? m_client->currentUserId() : QString{};
@@ -691,7 +749,34 @@ void TimelineModel::setClient(MatrixClient *client)
                 [this](const QString &userId) {
                     m_selfUserId = userId;
                     refreshSentReceipt();
+                    askIgnoredUsers();
                 });
+        connect(m_client, &MatrixClient::ignoredUsersChanged, this,
+                [this](const QStringList &users) {
+                    if (m_ignoredAskOp != 0) {
+                        m_ignoredStaleOp = m_ignoredAskOp;
+                        m_ignoredAskOp = 0;
+                    }
+                    setIgnoredUsers(users);
+                });
+        connect(m_client, &MatrixClient::ignoredUsersReceived, this,
+                [this](quint64 opId, bool ok, const QStringList &users) {
+                    if (opId != 0 && m_ignoredFloorOp != 0
+                        && opId < m_ignoredFloorOp)
+                        return;
+                    if (opId != 0 && m_ignoredStaleOp != 0
+                        && opId == m_ignoredStaleOp) {
+                        m_ignoredStaleOp = 0;
+                        return;
+                    }
+                    if (opId != 0 && m_ignoredAskOp != 0
+                        && opId == m_ignoredAskOp)
+                        m_ignoredAskOp = 0;
+                    if (ok)
+                        setIgnoredUsers(users);
+                });
+        if (m_client->isLoggedIn())
+            askIgnoredUsers();
     }
     reload();
     refreshTypingText();
@@ -1155,7 +1240,7 @@ int TimelineModel::stateGroupLeaderRow(int row) const
         }
         if (e.type == TimelineEvent::DateDivider && !dividerJoinsStateRun(probe))
             break;
-        if (e.isVirtual() || isOmittedRedaction(e)) {
+        if (e.isVirtual() || isOmittedRedaction(e) || isIgnoredCallRow(e)) {
             --probe;
             continue;
         }
@@ -1184,6 +1269,7 @@ bool TimelineModel::dividerJoinsStateRun(int dividerRow) const
             if (isVisibleStateEntry(e))
                 visible = true;
             else if (!e.isVirtual() && !isOmittedRedaction(e)
+                     && !isIgnoredCallRow(e)
                      && (e.type != TimelineEvent::StateChange || isCallEventRow(e)))
                 return visible && !needDivider;
         }
@@ -1299,8 +1385,13 @@ QVariantList TimelineModel::stateGroupEntriesFrom(int leaderRow) const
     QString collapseDescription;
     for (int i = leaderRow; i < m_events.size();) {
         const auto &e = m_events.at(i);
-        if (isCallEventRow(e))
+        if (isCallEventRow(e)) {
+            if (isIgnoredCallRow(e)) {
+                ++i;
+                continue;
+            }
             break;
+        }
         if (e.type == TimelineEvent::StateChange) {
             if (isOmittedStateRow(e)) {
                 ++i;
@@ -1373,7 +1464,8 @@ bool TimelineModel::rowHostsReceipts(int row) const
     const auto &e = m_events.at(row);
     if (e.isVirtual() || e.type == TimelineEvent::DateDivider)
         return false;
-    if (isThreadReplyAwaitingKeys(e) || isOmittedRedaction(e))
+    if (isThreadReplyAwaitingKeys(e) || isOmittedRedaction(e)
+        || isIgnoredCallRow(e))
         return false;
     if (isImageGridFollower(row))
         return false;
@@ -1705,7 +1797,7 @@ bool TimelineModel::dividerIntroducesVisibleContentIgnoringChronology(
         const auto &e = m_events.at(row);
         if (e.type == TimelineEvent::DateDivider && !readMarker)
             return false;
-        if (e.isVirtual() || isOmittedRedaction(e))
+        if (e.isVirtual() || isOmittedRedaction(e) || isIgnoredCallRow(e))
             continue;
         if (isCallEventRow(e))
             return true;
@@ -1730,7 +1822,7 @@ QDate TimelineModel::dividerDay(int dividerRow) const
         const auto &e = m_events.at(row);
         if (e.type == TimelineEvent::DateDivider)
             break;
-        if (e.isVirtual() || isOmittedRedaction(e))
+        if (e.isVirtual() || isOmittedRedaction(e) || isIgnoredCallRow(e))
             continue;
         if (isCallEventRow(e) || e.type != TimelineEvent::StateChange) {
             const QDate contentDay = e.timestamp.toLocalTime().date();
@@ -2369,6 +2461,7 @@ QVariant TimelineModel::data(const QModelIndex &index, int role) const
     case CallIsVideoRole: return isCallEventRow(e) && callRowIsVideo(e);
     case CallDeclinedCountRole:
         return isCallEventRow(e) ? e.callDeclinedCount : 0;
+    case IgnoredCallRole: return isIgnoredCallRow(e);
     case GalleryItemsRole: {
         QVariantList out;
         if (e.redacted)
@@ -2578,6 +2671,7 @@ QHash<int, QByteArray> TimelineModel::roleNames() const
         { ImageGridItemsRole,       "imageGridItems" },
         { RepliesCountRole,         "repliesCount" },
         { TimestampIncludesDateRole, "timestampIncludesDate" },
+        { IgnoredCallRole,           "ignoredCall" },
     };
 }
 
@@ -3389,6 +3483,10 @@ void TimelineModel::onLoggedOut()
     m_senderNameIndex.clear();
     m_cancelRequested.clear();
     m_tooLateToCancel.clear();
+    m_ignoredUsers.clear();
+    m_ignoredAskOp = 0;
+    m_ignoredFloorOp = 0;
+    m_ignoredStaleOp = 0;
     m_sharedSeekability.clear();
     ++m_viewGeneration;
     m_imageGridAnnounced.clear();

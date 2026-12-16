@@ -10090,10 +10090,20 @@ true);
         QSignalSpy failed(&engine, &SfuMediaEngine::failed);
         const QString third = answerTo(
             engine, subscriberOffer({all, all, QList<int>{99}}, 3));
-        QVERIFY2(third.isEmpty(), qPrintable(third));
-        QCOMPARE(failed.count(), 1);
-        QCOMPARE(failed.at(0).at(0).toString(),
-                 QStringLiteral("local_sdp_rejected"));
+        QVERIFY2(!third.isEmpty(),
+                 qPrintable(QStringLiteral(
+                                "the NOSUCH section killed the answer, failed=%1")
+                                .arg(failed.isEmpty()
+                                         ? QStringLiteral("<none>")
+                                         : failed.at(0).at(0).toString())));
+        QCOMPARE(admitted(third, 2), wanted);
+        QCOMPARE(admitted(third, 3), wanted);
+        const QStringList unknown = sdpSection(third, 4);
+        QVERIFY2(unknown.value(0).startsWith(QLatin1String("video 0 "))
+                     || unknown.contains(QStringLiteral("a=inactive")),
+                 qPrintable(third));
+        QTest::qWait(150);
+        QCOMPARE(failed.count(), 0);
         engine.stop();
     }
 

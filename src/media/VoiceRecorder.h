@@ -38,7 +38,7 @@ public:
     virtual bool processing() const { return m_state == State::Processing; }
     virtual bool paused() const { return m_paused; }
     bool endedByCap() const { return m_endedByCap; }
-    qint64 durationMs() const;
+    virtual qint64 durationMs() const;
 
     Q_INVOKABLE virtual bool pause();
     Q_INVOKABLE virtual bool resume();
@@ -46,7 +46,7 @@ public:
 
     Q_INVOKABLE virtual bool start();
     Q_INVOKABLE virtual void cancel();
-    Q_INVOKABLE void stop();
+    Q_INVOKABLE virtual void stop();
 
     static QList<int> bucketsFromPeaks(const QList<float> &peaks,
                                        int maxBuckets);

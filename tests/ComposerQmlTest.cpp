@@ -10,6 +10,7 @@
 #include <QtTest/QtTest>
 
 #include <QBuffer>
+#include <QClipboard>
 #include <QFile>
 #include <QFileInfo>
 #include <QFont>
@@ -45,6 +46,7 @@
 #include "app/SettingsManager.h"
 #include "app/ShortcutRegistry.h"
 #include "matrix/MockMatrixClient.h"
+#include "media/StagedImageProvider.h"
 #include "models/AttachmentQueueModel.h"
 #include "models/MessageComposer.h"
 #include "models/RichComposition.h"
@@ -571,6 +573,9 @@ private slots:
         QCoreApplication::setApplicationName(QStringLiteral("composer-qml-test"));
         m_controller = new AppController(AppController::MockBackend);
         m_engine = new QQmlEngine(this);
+        m_engine->addImageProvider(
+            QStringLiteral("lightning-staged"),
+            new StagedImageProvider(m_controller->stagedImages()));
         connect(m_engine, &QQmlEngine::warnings, this,
                 [this](const QList<QQmlError> &warnings) {
                     for (const auto &w : warnings)
@@ -2639,6 +2644,152 @@ private slots:
         m_controller->setCurrentRoomId(previousRoom);
     }
 
+    void largeClipboardImagePasteStagesOffTheGuiThread()
+    {
+        const QString previousRoom = m_controller->currentRoomId();
+        const auto restoreRoom = qScopeGuard([&] {
+            m_controller->setCurrentRoomId(previousRoom);
+        });
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        QTest::qWait(30);
+        auto *composer = m_controller->composer();
+        QVERIFY(composer);
+        QVERIFY(!composer->hasAttachments());
+
+        QImage image(2560, 2560, QImage::Format_RGB32);
+        quint32 state = 0x1234567u;
+        uchar *bits = image.bits();
+        for (int y = 0; y < image.height(); ++y) {
+            uchar *row = bits + y * image.bytesPerLine();
+            for (int x = 0; x < image.width(); ++x) {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                row[x * 4 + 0] = uchar(state);
+                row[x * 4 + 1] = uchar(state >> 8);
+                row[x * 4 + 2] = uchar(state >> 16);
+                row[x * 4 + 3] = 0xff;
+            }
+        }
+        QGuiApplication::clipboard()->setImage(image);
+
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(composer->pasteFromClipboard());
+        const qint64 returnedMs = timer.elapsed();
+        // The scale and PNG encode run on a worker: nothing is staged yet.
+        QCOMPARE(composer->attachments()->rowCount(), 0);
+        qInfo() << "paste large image: returned ms=" << returnedMs;
+        QTRY_COMPARE_WITH_TIMEOUT(composer->attachments()->rowCount(), 1,
+                                  15000);
+        composer->attachments()->removeAt(0);
+
+        // Send pressed while a second paste is still encoding: the text goes
+        // out now and the image follows once its row lands, instead of the
+        // row being staged after the send and left unsent in the tray.
+        auto *mock = m_controller->findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        composer->setText(QStringLiteral("caption words"));
+        QVERIFY(composer->pasteFromClipboard());
+        QCOMPARE(composer->attachments()->rowCount(), 0);
+        QSignalSpy counts(composer->attachments(),
+                          &AttachmentQueueModel::countChanged);
+        composer->send();
+        QTRY_COMPARE_WITH_TIMEOUT(mock->lastSentBodyForTest(),
+                                  QStringLiteral("caption words"), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            counts.count() >= 2 && composer->attachments()->rowCount() == 0,
+            15000);
+
+        // The send's reply target is captured when send-pending is recorded:
+        // the send itself clears the live reply before the encode lands.
+        composer->beginReply(QStringLiteral("$reply-target:mock.local"),
+                             QStringLiteral("Bob"),
+                             QStringLiteral("preview text"));
+        composer->setText(QStringLiteral("reply caption"));
+        QVERIFY(composer->pasteFromClipboard());
+        QCOMPARE(composer->attachments()->rowCount(), 0);
+        QSignalSpy replyCounts(composer->attachments(),
+                               &AttachmentQueueModel::countChanged);
+        composer->send();
+        QTRY_COMPARE_WITH_TIMEOUT(
+            mock->lastAttachmentReplyToForTest(),
+            QStringLiteral("$reply-target:mock.local"), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            replyCounts.count() >= 2
+                && composer->attachments()->rowCount() == 0,
+            15000);
+
+        // An explicit discard while the encode runs must not resurrect it.
+        QVERIFY(composer->pasteFromClipboard());
+        composer->discardAllAttachments();
+        QSignalSpy resurrected(composer->attachments(),
+                               &AttachmentQueueModel::countChanged);
+        QVERIFY2(!resurrected.wait(4000),
+                 "discarded paste staged a row after its encode finished");
+        QCOMPARE(composer->attachments()->rowCount(), 0);
+        QGuiApplication::clipboard()->setText(QStringLiteral(""));
+    }
+
+    // Measurement smoke bound only (60k wrapped draft); not a red-on-old proof.
+    void typingInALargeDraftStaysCheap()
+    {
+        const QString previousRoom = m_controller->currentRoomId();
+        const auto restoreRoom = qScopeGuard([&] {
+            m_controller->setCurrentRoomId(previousRoom);
+        });
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *settings = m_controller->settings();
+        ModeScope scope{settings, settings->composerMode(),
+                        m_controller->composer()};
+        auto *composer = m_controller->composer();
+        auto *editor = editorFor(QStringLiteral("markdown"));
+        QVERIFY(editor);
+
+        QString big;
+        big.reserve(60000);
+        for (int i = 0; i < 750; ++i)
+            big.append(QString(79, QLatin1Char('x')) + QLatin1Char('\n'));
+        big += QStringLiteral(" hello @ali and /ni and :smi");
+        composer->setText(big);
+        editor->setProperty("cursorPosition", big.size());
+        QTest::qWait(20);
+
+        QElapsedTimer timer;
+        timer.start();
+        int hits = 0;
+        for (int i = 0; i < 20; ++i)
+            hits += composer->emojiCompletionsAt(big.size()).size();
+        const qint64 emojiMs = timer.elapsed();
+
+        timer.restart();
+        for (int i = 0; i < 10; ++i)
+            QTest::keyClick(m_window, 'y');
+        const qint64 typingMs = timer.elapsed();
+
+        timer.restart();
+        for (int i = 0; i < 10; ++i) {
+            composer->beginReply(QStringLiteral("$ev:mock.local"),
+                                 QStringLiteral("Bob"),
+                                 QStringLiteral("preview"));
+            composer->cancelReplyOrEdit();
+            composer->beginEdit(
+                QStringLiteral("$ev:mock.local"),
+                QStringLiteral("some **bold** text with `code`"), QString());
+            composer->cancelReplyOrEdit();
+        }
+        const qint64 switchMs = timer.elapsed();
+
+        qInfo() << "composer perf: emojiScans20=" << emojiMs
+                << "ms typing10in60k=" << typingMs
+                << "ms replyEditSwitches10=" << switchMs << "ms";
+        QVERIFY(hits > 0);
+        QVERIFY(emojiMs < 5000);
+        QVERIFY(typingMs < 5000);
+        QVERIFY(switchMs < 5000);
+        composer->clear();
+    }
+
     // Scheduling is atomic: while a chosen copy prepares, the dialog refuses
     // the action without touching the text or tray, and a later retry
     // schedules every intended attachment.
@@ -4477,6 +4628,49 @@ private slots:
         QTest::keyClick(m_window, Qt::Key_Escape);
         QTest::qWait(40);
         QVERIFY(!emoji->property("visible").toBool());
+    }
+
+    void richEmojiPopupOpensAfterTheDeferredMirrorSettles()
+    {
+        const QString previousRoom = m_controller->currentRoomId();
+        const auto restoreRoom = qScopeGuard([&] {
+            m_controller->setCurrentRoomId(previousRoom);
+        });
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *settings = m_controller->settings();
+        ModeScope scope{settings, settings->composerMode(),
+                        m_controller->composer()};
+        auto *composer = m_controller->composer();
+        auto *editor = editorFor(QStringLiteral("rich"));
+        QVERIFY(editor);
+
+        QString big;
+        for (int i = 0; i < 40; ++i)
+            big.append(QString(79, QLatin1Char('x')) + QLatin1Char('\n'));
+        big += QStringLiteral("tail");
+        composer->setText(big);
+        editor->setProperty("cursorPosition",
+                            editor->property("length").toInt());
+        QTest::qWait(30);
+
+        // Past the mirror sync limit the mirror is deferred, so these caret
+        // scans run against the stale composer text and find no token.
+        for (const char c : { ' ', ':', 's', 'm', 'i' })
+            QTest::keyClick(m_window, c);
+        const int length = editor->property("length").toInt();
+        editor->setProperty("cursorPosition", length - 1);
+        editor->setProperty("cursorPosition", length);
+        auto *emoji = m_root->findChild<QObject *>(
+            QStringLiteral("emojiCompletionPopup"));
+        QVERIFY(emoji);
+        QVERIFY(!emoji->property("visible").toBool());
+
+        auto *bar = item("composerBar");
+        QVERIFY(bar);
+        QVERIFY(QMetaObject::invokeMethod(bar, "mirrorRichText"));
+        QTRY_VERIFY(emoji->property("visible").toBool());
+        QVERIFY(emoji->property("count").toInt() > 0);
+        composer->clear();
     }
 
     void sharedKeysOperateOnEmojiCompletionWithoutSending_data() { modeColumn(); }

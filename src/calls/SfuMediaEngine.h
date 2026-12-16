@@ -905,8 +905,8 @@ private:
         QString remoteIceUfrag;
         bool iceRestarting = false;
         QList<QString> restartCandidates;
-        // mid -> offered encodings of a video section answered inactive because
-        // this build knows the codecs but cannot decode any of them.
+        // mid -> offered encodings of a video section with nothing receivable:
+        // answered inactive (known codec) or rejected port 0 (unknown).
         QHash<QString, QStringList> declinedVideoSections;
     };
 

@@ -3299,10 +3299,9 @@ Rectangle {
 
                     onPositioningComplete: {
                         timeline.layoutRowsAtLastPass = timeline.count
-                        if (timeline.presentationGeometryStale) {
+                        if (timeline.presentationGeometryStale)
                             timeline.presentationGeometryStale = false
-                            timeline.recomputePresentationReady()
-                        }
+                        timeline.recomputePresentationReady()
                     }
 
                     Repeater {
@@ -3401,7 +3400,8 @@ Rectangle {
                     var fillsViewport = count > 0 && height > 0
                                         && !presentationGeometryStale
                                         && contentHeight >= height - 1
-                    if (fillsViewport || pane.pagination.initialContentSettled) {
+                    var laidOut = count === 0 || layoutRowsAtLastPass === count
+                    if ((fillsViewport || pane.pagination.initialContentSettled) && laidOut) {
                         presentationReady = true
                         presentationGuard.stop()
                         presentationGraceTimer.stop()
@@ -3433,6 +3433,12 @@ Rectangle {
                         if (timeline.restoreHoldsGate)
                             return
                         if (!timeline.presentationReady) {
+                            if (timeline.count > 0 && timeline.visible
+                                    && timeline.height > 0
+                                    && timeline.layoutRowsAtLastPass !== timeline.count) {
+                                presentationGuard.restart()
+                                return
+                            }
                             timeline.presentationReady = true
                             if (timeline.stickToBottom)
                                 scrollToEndTimer.restart()
@@ -6070,6 +6076,7 @@ Rectangle {
                         timeline.readerControlledSinceReset = false
                         timeline.wheelLeftNewest = false
                         timeline.presentationReady = false
+                        timeline.layoutRowsAtLastPass = -1
                         timeline.presentationResetPending = true
                         timeline.presentationGeometryStale =
                                 timeline.presentationResetHadRows

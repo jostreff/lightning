@@ -80,6 +80,10 @@ private:
         QString tone;
         QString searchKey;
         bool hasSkinTones = false;
+        // Folded forms for completionsForPrefix, built once at load.
+        QString foldedName;
+        QStringList foldedAliases;
+        QStringList foldedWords;
     };
 
     void load();

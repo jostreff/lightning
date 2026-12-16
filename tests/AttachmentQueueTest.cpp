@@ -6038,6 +6038,71 @@ private Q_SLOTS:
         QCOMPARE(queue->rowCount(), 2);
 #endif
     }
+
+    void setTextEmitsCompletionSignalsOnlyOnChange()
+    {
+        MessageComposer composer;
+        QSignalSpy completions(&composer,
+                               &MessageComposer::commandCompletionsChanged);
+        QSignalSpy ranges(&composer, &MessageComposer::mentionRangesChanged);
+        QVERIFY(completions.isValid() && ranges.isValid());
+
+        composer.setText(QStringLiteral("hello there"));
+        QCOMPARE(completions.count(), 0);
+        QCOMPARE(ranges.count(), 0);
+
+        composer.setText(QStringLiteral("/ni"));
+        QCOMPARE(completions.count(), 1);
+        composer.setText(QStringLiteral("/nic"));
+        QCOMPARE(completions.count(), 1);
+        composer.setText(QStringLiteral("/nick"));
+        QCOMPARE(completions.count(), 2);
+        composer.setText(QStringLiteral("/nick Bob"));
+        QCOMPARE(completions.count(), 3);
+
+        composer.insertMention(QStringLiteral("@bob:example.org"),
+                               QStringLiteral("Bob"), 0, 0);
+        ranges.clear();
+        composer.setText(composer.text() + QStringLiteral("!"));
+        QCOMPARE(ranges.count(), 0);
+        composer.setText(QStringLiteral("x") + composer.text());
+        QCOMPARE(ranges.count(), 1);
+    }
+
+    void batchStagingDefersCapture()
+    {
+        FakeClient client;
+        MessageComposer composer;
+        composer.setClient(&client);
+        composer.setRoomId(QStringLiteral("!room:example.org"));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVariantList urls;
+        for (int i = 0; i < 3; ++i) {
+            const QString path = writeFile(
+                dir, QStringLiteral("b%1.bin").arg(i),
+                QByteArray(4096, char('a' + i)));
+            urls.append(QUrl::fromLocalFile(path));
+        }
+        composer.addAttachments(urls);
+
+        auto *queue = composer.attachments();
+        QCOMPARE(queue->rowCount(), 3);
+        // Capture is deferred to the artifact worker: staging returns with
+        // the rows present but no file copied on this thread yet.
+        for (const auto &entry : queue->entries())
+            QVERIFY(entry.artifactPending);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&] {
+                for (const auto &entry : queue->entries()) {
+                    if (entry.artifactPending || entry.artifactPath.isEmpty())
+                        return false;
+                }
+                return true;
+            }(),
+            10000);
+    }
 };
 
 QTEST_GUILESS_MAIN(AttachmentQueueTest)

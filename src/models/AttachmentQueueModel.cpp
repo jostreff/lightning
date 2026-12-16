@@ -37,6 +37,22 @@
 #include <QThreadPool>
 #include <QTimer>
 
+void PasteEncodeRunnable::run()
+{
+    QImage scaled = image;
+    if (scaled.width() > AttachmentQueueModel::kPasteMaxEdge
+        || scaled.height() > AttachmentQueueModel::kPasteMaxEdge)
+        scaled = scaled.scaled(AttachmentQueueModel::kPasteMaxEdge,
+                               AttachmentQueueModel::kPasteMaxEdge,
+                               Qt::KeepAspectRatio,
+                               Qt::SmoothTransformation);
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    promise.addResult(scaled.save(&buffer, "PNG") ? bytes : QByteArray());
+    promise.finish();
+}
+
 #ifdef Q_OS_UNIX
 #include <sys/stat.h>
 #endif
@@ -467,7 +483,7 @@ void AttachmentQueueModel::resolveDroppedUrls(
         context);
 }
 
-QString AttachmentQueueModel::addFile(const QUrl &fileUrl)
+QString AttachmentQueueModel::addFile(const QUrl &fileUrl, bool deferCapture)
 {
     if (!fileUrl.isLocalFile()) {
         qCWarning(lcAttach) << "attachment refused reason=not_a_local_file";
@@ -529,7 +545,7 @@ QString AttachmentQueueModel::addFile(const QUrl &fileUrl)
     m_entries.append(entry);
     endInsertRows();
     Q_EMIT countChanged();
-    startArtifactCapture(row);
+    startArtifactCapture(row, deferCapture);
     return {};
 }
 
@@ -1221,7 +1237,8 @@ void AttachmentQueueModel::applyPoster(const QString &tag,
 
 QString AttachmentQueueModel::addImageData(const QByteArray &bytes,
                                            const QString &mime,
-                                           int width, int height)
+                                           int width, int height,
+                                           bool deferCapture)
 {
     if (bytes.isEmpty())
         return tr("The clipboard image is empty.");
@@ -1246,7 +1263,7 @@ QString AttachmentQueueModel::addImageData(const QByteArray &bytes,
     m_entries.append(entry);
     endInsertRows();
     Q_EMIT countChanged();
-    startArtifactCapture(row);
+    startArtifactCapture(row, deferCapture);
     return {};
 }
 
