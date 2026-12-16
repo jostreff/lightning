@@ -15418,6 +15418,58 @@ private Q_SLOTS:
         QTRY_COMPARE(context->state(), ContextController::Closed);
     }
 
+    void aContextRestorePlacedBeforeTheListHasItsFinalHeightStillLandsOnTheSavedOffset()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(!loginAndRoomIdAt(controller,0).isEmpty());
+        const QString roomId = QStringLiteral("!general:mock.local");
+        const auto events = textFixture(roomId, 120, QStringLiteral("rsth"),
+                                        QStringLiteral("body"));
+        const QString target = events.at(60).eventId;
+        QQmlApplicationEngine engine;
+        QQuickWindow window;
+        QQuickItem *timeline = nullptr;
+        QQuickItem *root = paneWithEvents(controller, engine, window, roomId,
+                                         events, 0, 600, &timeline);
+        QVERIFY(root != nullptr);
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        mock->setEventContextEnabled(true);
+        mock->setEventContextRadius(40);
+        auto *context = controller.eventContext();
+        auto *overlay = root->findChild<QQuickItem *>(QStringLiteral("contextView"));
+        QVERIFY(overlay != nullptr);
+        auto *list = overlay->findChild<QQuickItem *>(QStringLiteral("contextList"));
+        QVERIFY(list != nullptr);
+
+        const qreal savedOffset = -700.0;
+        QVERIFY(context->open(roomId, target));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            overlay->property("targetPositioned").toBool(), 5000);
+        window.resize(700, 200);
+        root->setSize(QSizeF(700, 200));
+        QTRY_VERIFY_WITH_TIMEOUT(list->height() < 250.0, 5000);
+        QVERIFY(context->open(roomId, events.at(61).eventId, savedOffset));
+        window.resize(700, 600);
+        root->setSize(QSizeF(700, 600));
+
+        QTRY_VERIFY_WITH_TIMEOUT(
+            overlay->property("targetPositioned").toBool(), 5000);
+        const auto offsetLanded = [&]() -> double {
+            QQuickItem *item = nullptr;
+            QMetaObject::invokeMethod(list, "itemAtIndex",
+                                      Q_RETURN_ARG(QQuickItem *, item),
+                                      Q_ARG(int, context->targetRow()));
+            return item ? item->y() - list->property("contentY").toDouble()
+                                - list->height()
+                        : 1e9;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(
+            qAbs(offsetLanded() - savedOffset) < 1.0, 5000);
+        QVERIFY(!overlay->property("restoreFillPending").toBool());
+        QVERIFY(context->active());
+    }
+
     void aRestoreWhoseContextFailsLandsOnTheLatestWithTheNotice()
     {
         AppController controller(AppController::MockBackend);
