@@ -10,15 +10,22 @@ Rectangle {
     property int dragFrom: -1
     property int dragTarget: -1
 
+    property var tabWidths: []
+
+    function noteTabWidth(index, width) {
+        var widths = tabWidths.slice()
+        widths[index] = width
+        tabWidths = widths
+    }
+
     function dragTargetIndex(from, contentX) {
         var insertion = 0
-        var children = tabList.contentItem.childItems
-        for (var i = 0; i < children.length; ++i) {
-            var child = children[i]
-            if (typeof child.index !== "number" || child.width <= 0)
-                continue
-            if (contentX > child.x + child.width / 2)
-                insertion = Math.max(insertion, child.index + 1)
+        var start = 0
+        for (var i = 0; i < tabs.length; ++i) {
+            var w = tabWidths[i] || 0
+            if (w > 0 && contentX > start + w / 2)
+                insertion = i + 1
+            start += w
         }
         return insertion > from ? insertion - 1 : insertion
     }
@@ -87,9 +94,11 @@ Rectangle {
                     root.focusedTabIndex = index
             }
             Component.onCompleted: {
+                root.noteTabWidth(index, width)
                 if (index === root.focusedTabIndex)
                     Qt.callLater(() => tabItem.forceActiveFocus(Qt.OtherFocusReason))
             }
+            onWidthChanged: root.noteTabWidth(index, width)
 
             Keys.onReturnPressed: app.roomTabs.activateTab(index)
             Keys.onEnterPressed: app.roomTabs.activateTab(index)
