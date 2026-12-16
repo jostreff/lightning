@@ -261,7 +261,10 @@ private Q_SLOTS:
         }
         mock->resetTimelineForTest(kRoomB, roomB, 0);
 
-        pane.root->setVisible(false);
+        // Detached from any window no polish or positioning pass can run,
+        // which is the state the new room's rows are in on a loaded machine
+        // between the model reset and the next layout.
+        pane.root->setParentItem(nullptr);
         controller.setCurrentRoomId(kRoomB);
         QTest::qWait(80);
 
@@ -276,7 +279,8 @@ private Q_SLOTS:
         QVERIFY(loading->property("visible").toBool());
         QCOMPARE(pane.timeline->opacity(), 0.0);
 
-        pane.root->setVisible(true);
+        pane.root->setParentItem(pane.window->contentItem());
+        pane.root->setSize(QSizeF(820, 560));
         QTRY_VERIFY_WITH_TIMEOUT(
             pane.timeline->property("presentationReady").toBool(), 1500);
         QTRY_VERIFY_WITH_TIMEOUT(
