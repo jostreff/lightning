@@ -320,6 +320,12 @@ impl SlidingSync {
     ) -> Result<UpdateSummary, crate::Error> {
         let pos = Some(sliding_sync_response.pos.clone());
 
+        let thread_subs_changed = {
+            let thread_subscriptions = &sliding_sync_response.extensions.thread_subscriptions;
+            !thread_subscriptions.subscribed.is_empty()
+                || !thread_subscriptions.unsubscribed.is_empty()
+        };
+
         let must_process_rooms_response = self.must_process_rooms_response().await;
 
         trace!(yes = must_process_rooms_response, "Must process rooms response?");
@@ -452,7 +458,20 @@ impl SlidingSync {
                 updated_lists
             };
 
-            UpdateSummary { lists: updated_lists, rooms: updated_rooms }
+            // An empty response still returns a fresh `pos` (the server
+            // stream moves under presence alone); persisting it every poll
+            // rewrites a store page each time for nothing.
+            let carried_changes = thread_subs_changed
+                || !updated_lists.is_empty()
+                || !updated_rooms.is_empty()
+                || !sync_response.to_device.is_empty()
+                || !sync_response.presence.is_empty()
+                || !sync_response.account_data.is_empty()
+                || !sync_response.rooms.left.is_empty()
+                || !sync_response.rooms.invited.is_empty()
+                || !sync_response.rooms.knocked.is_empty();
+
+            UpdateSummary { lists: updated_lists, rooms: updated_rooms, carried_changes }
         };
 
         // Everything went well, we can update the position markers.
@@ -703,7 +722,9 @@ impl SlidingSync {
                 .handle_response(response, &mut position_guard, requested_required_states)
                 .await?;
 
-            this.cache_to_storage(&position_guard).await?;
+            if updates.carried_changes {
+                this.cache_to_storage(&position_guard).await?;
+            }
 
             // Release the position guard lock. It means that other responses
             // can be generated and then handled later.
@@ -1040,6 +1061,8 @@ pub struct UpdateSummary {
     pub lists: Vec<String>,
     /// The rooms that have seen updates
     pub rooms: Vec<OwnedRoomId>,
+    /// Whether the response carried any state change worth persisting a `pos` for.
+    pub(crate) carried_changes: bool,
 }
 
 /// Define what kind of poll timeout [`SlidingSync`] must use.
@@ -1261,6 +1284,56 @@ mod tests {
 
             assert_eq!(request.set_presence, PresenceState::Offline);
         }
+
+        Ok(())
+    }
+
+    #[async_test]
+    async fn test_empty_responses_do_not_persist_the_pos() -> Result<()> {
+        let (server, sliding_sync) = new_sliding_sync(vec![]).await?;
+        let client = sliding_sync.inner.client.clone();
+        let storage_key = sliding_sync.inner.storage_key.clone();
+
+        for pos in ["1", "2"] {
+            {
+                let _mock_guard = Mock::given(SlidingSyncMatcher)
+                    .respond_with(
+                        ResponseTemplate::new(200)
+                            .set_body_json(json!({ "pos": pos, "lists": {}, "rooms": {} })),
+                    )
+                    .mount_as_scoped(&server)
+                    .await;
+
+                sliding_sync.sync_once().await?;
+            }
+
+            let restored = restore_sliding_sync_state(&client, &storage_key).await?;
+            assert_eq!(
+                restored.and_then(|fields| fields.pos),
+                None,
+                "an empty response persisted its pos",
+            );
+        }
+
+        {
+            let _mock_guard = Mock::given(SlidingSyncMatcher)
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "pos": "3",
+                    "lists": {},
+                    "rooms": { room_id!("!r0:bar.org"): { "name": "Room #0", "initial": true } },
+                })))
+                .mount_as_scoped(&server)
+                .await;
+
+            sliding_sync.sync_once().await?;
+        }
+
+        let restored = restore_sliding_sync_state(&client, &storage_key).await?;
+        assert_eq!(
+            restored.and_then(|fields| fields.pos).as_deref(),
+            Some("3"),
+            "a response carrying a room did not persist its pos",
+        );
 
         Ok(())
     }

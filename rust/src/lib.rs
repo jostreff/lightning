@@ -11879,8 +11879,8 @@ impl UpdateMarks {
     }
 
     /// True when the newest mark moved and wants persisting.
-    fn note(&mut self, now_ms: u64) -> bool {
-        if now_ms.saturating_sub(self.newest) < ROOM_UPDATE_MARK_MS {
+    fn note(&mut self, now_ms: u64, had_update: bool) -> bool {
+        if !had_update || now_ms.saturating_sub(self.newest) < ROOM_UPDATE_MARK_MS {
             return false;
         }
         self.since = self.newest;
@@ -12021,7 +12021,7 @@ fn spawn_unread_gap_watch_on(
             if !current() {
                 return;
             }
-            if marks.note(push_verdict::now_ms()) {
+            if marks.note(push_verdict::now_ms(), !rooms.is_empty()) {
                 let _ = client
                     .state_store()
                     .set_custom_value_no_read(LAST_ROOM_UPDATE_KEY, marks.newest.to_string().into_bytes())
@@ -23701,12 +23701,22 @@ mod tests {
     #[test]
     fn a_catch_up_keeps_the_update_mark_from_before_it() {
         let mut marks = super::UpdateMarks::starting(Some(1_000), 500_000);
-        assert!(marks.note(500_000));
-        assert!(!marks.note(500_500));
+        assert!(marks.note(500_000, true));
+        assert!(!marks.note(500_500, true));
         assert_eq!(marks.since, 1_000);
-        assert!(marks.note(560_000));
+        assert!(marks.note(560_000, true));
         assert_eq!((marks.since, marks.newest), (500_000, 560_000));
         assert_eq!(super::UpdateMarks::starting(None, 9_000).since, 9_000);
+    }
+
+    #[test]
+    fn an_empty_broadcast_never_advances_the_update_marks() {
+        let mut marks = super::UpdateMarks::starting(Some(1_000), 500_000);
+        assert!(!marks.note(560_000, false));
+        assert!(!marks.note(9_000_000, false));
+        assert_eq!((marks.since, marks.newest), (1_000, 1_000));
+        assert!(marks.note(9_000_001, true));
+        assert_eq!((marks.since, marks.newest), (1_000, 9_000_001));
     }
 
     #[test]
