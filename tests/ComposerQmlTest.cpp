@@ -4601,6 +4601,7 @@ private slots:
         QCOMPARE(undo.value(QStringLiteral("start")).toInt(), 0);
         QCOMPARE(undo.value(QStringLiteral("cursor")).toInt(),
                  editor->property("cursorPosition").toInt());
+        m_window->requestActivate();
         QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
         QTRY_COMPARE(richText(), QStringLiteral(":thumbsup:"));
         QCOMPARE(m_controller->composer()->text().trimmed(),

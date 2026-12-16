@@ -1068,12 +1068,10 @@ Item {
                 && (event.modifiers & (Qt.AltModifier | Qt.MetaModifier)) === 0)
     }
     // Backspace or Undo right after an auto-conversion puts the shortcode back for good.
-    function undoRichEmojiAutoConvert(editor, event) {
+    function revertRichEmojiAutoConvert(editor) {
         var u = root.richEmojiUndo
         root.richEmojiUndo = null
-        if (!u || !((event.key === Qt.Key_Backspace && event.modifiers === Qt.NoModifier)
-                    || root._isUndoKey(event))
-                || editor.cursorPosition !== u.cursor
+        if (!u || editor.cursorPosition !== u.cursor
                 || editor.getText(u.start, u.start + u.emoji.length) !== u.emoji)
             return false
         pane.composer.keepShortcodeLiteral(u.original.slice(1, -1))
@@ -1082,8 +1080,26 @@ Item {
         editor.insert(u.start, u.original)
         editor.cursorPosition = u.start + u.original.length + 1
         root.emojiAutoConverting = false
-        event.accepted = true
         return true
+    }
+    function undoRichEmojiAutoConvert(editor, event) {
+        if ((event.key === Qt.Key_Backspace && event.modifiers === Qt.NoModifier)
+                || root._isUndoKey(event)) {
+            if (root.revertRichEmojiAutoConvert(editor)) {
+                event.accepted = true
+                return true
+            }
+            return false
+        }
+        root.richEmojiUndo = null
+        return false
+    }
+    Shortcut {
+        sequence: "Ctrl+Z"
+        context: Qt.WindowShortcut
+        enabled: root.richMode && root.richEmojiUndo !== null && richInput.activeFocus
+        onActivated: if (!root.revertRichEmojiAutoConvert(richInput))
+                         richInput.undo()
     }
     EmojiCompletionPopup {
         id: emojiPopup
