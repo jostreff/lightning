@@ -18,6 +18,16 @@ Item {
             app.backup.dismissRecoveryKey()
         if (root.backupCardRef)
             root.backupCardRef.pendingConfirm = ""
+        if (root.changePasswordRef)
+            root.changePasswordRef.wipe()
+        if (root.crossSigningRef)
+            root.crossSigningRef.wipeSecrets()
+        if (root.roomKeyExportRef)
+            root.roomKeyExportRef.wipe()
+        if (root.recoveryEntryRef)
+            root.recoveryEntryRef.wipeSecrets()
+        if (root.deactivateRef)
+            root.deactivateRef.wipe()
     }
     readonly property string storeProtectionState:
         (typeof app !== "undefined" && app && app.storeProtectionState)
@@ -2019,6 +2029,11 @@ Item {
     property var nameColorPickerRef: null
     property var backupCardRef: null
     property var storeUnlockDialogRef: null
+    property var changePasswordRef: null
+    property var crossSigningRef: null
+    property var roomKeyExportRef: null
+    property var recoveryEntryRef: null
+    property var deactivateRef: null
 
     readonly property bool navNarrow: root.width < 720
     property bool navOpenAtNarrow: false
@@ -3673,6 +3688,7 @@ Item {
                             id: themeEditorLoader
                             objectName: "themeEditorLoader"
                             active: false
+                            // Synchronous: async incubation breaks the preview-walk cases (~250 ms to open).
                             sourceComponent: ThemeEditorDialog {
                                 initialRole: root.themeEditorStartRole
                             }
@@ -10494,7 +10510,10 @@ Item {
                             visible: !!app.passwordChange
                                      && app.passwordChange.available
                             ChangePasswordSection {
+                                id: changePasswordSectionItem
                                 width: parent.width
+                                Component.onCompleted: root.changePasswordRef = changePasswordSectionItem
+                                Component.onDestruction: root.changePasswordRef = null
                             }
                         }
 
@@ -10512,7 +10531,10 @@ Item {
                             visible: !!app.accountManagement
                                      && app.accountManagement.available
                             DeactivateAccountSection {
+                                id: deactivateSectionItem
                                 width: parent.width
+                                Component.onCompleted: root.deactivateRef = deactivateSectionItem
+                                Component.onDestruction: root.deactivateRef = null
                             }
                         }
 
@@ -12551,7 +12573,10 @@ Item {
                         spacing: AppTheme.spacing12
 
                         CrossSigningSetupCard {
+                            id: crossSigningCardItem
                             Layout.fillWidth: true
+                            Component.onCompleted: root.crossSigningRef = crossSigningCardItem
+                            Component.onDestruction: root.crossSigningRef = null
                         }
 
                         SettingsCard {
@@ -12591,14 +12616,19 @@ Item {
                                     Layout.fillWidth: true
                                     fieldObjectName: "recoveryInputField"
                                     buttonText: qsTr("Restore keys")
+                                    Component.onCompleted: root.recoveryEntryRef = recoveryEntry
+                                    Component.onDestruction: root.recoveryEntryRef = null
                                 }
 
                                 RoomKeyImportPanel {
                                     Layout.fillWidth: true
                                 }
                                 RoomKeyExportSection {
+                                    id: roomKeyExportItem
                                     Layout.fillWidth: true
                                     Layout.topMargin: AppTheme.spacing8
+                                    Component.onCompleted: root.roomKeyExportRef = roomKeyExportItem
+                                    Component.onDestruction: root.roomKeyExportRef = null
                                 }
 
                                 Label {

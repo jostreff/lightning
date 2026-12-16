@@ -318,6 +318,17 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(item("networkRoutePasswordField"), 5000);
         item("networkRoutePasswordField")->setProperty(
             "text", QStringLiteral("proxy-secret"));
+        QTRY_VERIFY_WITH_TIMEOUT(item("currentPasswordField"), 5000);
+        item("currentPasswordField")->setProperty(
+            "text", QStringLiteral("current-secret"));
+        item("newPasswordField")->setProperty(
+            "text", QStringLiteral("new-secret"));
+        item("confirmPasswordField")->setProperty(
+            "text", QStringLiteral("confirm-secret"));
+        QTRY_VERIFY_WITH_TIMEOUT(item("deactivateConfirmationField"), 5000);
+        item("deactivateConfirmationField")->setProperty(
+            "text", QStringLiteral("deactivate"));
+        item("eraseMessagesCheck")->setProperty("checked", true);
 
         m_controller->showSettingsSection(QStringLiteral("privacy"));
         QTRY_VERIFY_WITH_TIMEOUT(item("roomKeyImportPanel"), 5000);
@@ -330,6 +341,21 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(item("roomKeyImportPassphraseField"), 5000);
         item("roomKeyImportPassphraseField")->setProperty(
             "text", QStringLiteral("import-secret"));
+        QTRY_VERIFY_WITH_TIMEOUT(item("roomKeyExportPassphraseField"), 5000);
+        item("roomKeyExportPassphraseField")->setProperty(
+            "text", QStringLiteral("export-secret"));
+        item("roomKeyExportConfirmField")->setProperty(
+            "text", QStringLiteral("export-confirm-secret"));
+        QTRY_VERIFY_WITH_TIMEOUT(item("recoveryInputField"), 5000);
+        item("recoveryInputField")->setProperty(
+            "text", QStringLiteral("recovery-secret"));
+        QTRY_VERIFY_WITH_TIMEOUT(item("crossSigningSetupCard"), 5000);
+        item("crossSigningSetupCard")->setProperty(
+            "pendingConfirm", QStringLiteral("reset"));
+        item("crossSigningPasswordField")->setProperty(
+            "text", QStringLiteral("account-secret"));
+        item("crossSigningCurrentRecoveryKey")->setProperty(
+            "text", QStringLiteral("current-key-secret"));
 
         auto *closeButton = item("settingsCloseButton");
         QVERIFY(closeButton);
@@ -347,11 +373,32 @@ private slots:
                  QStringLiteral(""));
         QCOMPARE(item("roomKeyImportPanel")->property("selectedFileUrl").toString(),
                  QStringLiteral(""));
+        QCOMPARE(item("roomKeyExportPassphraseField")->property("text").toString(),
+                 QStringLiteral(""));
+        QCOMPARE(item("roomKeyExportConfirmField")->property("text").toString(),
+                 QStringLiteral(""));
+        QCOMPARE(item("recoveryInputField")->property("text").toString(),
+                 QStringLiteral(""));
+        QCOMPARE(item("crossSigningSetupCard")->property("pendingConfirm").toString(),
+                 QStringLiteral(""));
+        QCOMPARE(item("crossSigningPasswordField")->property("text").toString(),
+                 QStringLiteral(""));
+        QCOMPARE(item("crossSigningCurrentRecoveryKey")->property("text").toString(),
+                 QStringLiteral(""));
 
         m_controller->showSettingsSection(QStringLiteral("account"));
         QTRY_VERIFY_WITH_TIMEOUT(item("networkRoutePasswordField"), 5000);
         QCOMPARE(item("networkRoutePasswordField")->property("text").toString(),
                  QStringLiteral(""));
+        QCOMPARE(item("currentPasswordField")->property("text").toString(),
+                 QStringLiteral(""));
+        QCOMPARE(item("newPasswordField")->property("text").toString(),
+                 QStringLiteral(""));
+        QCOMPARE(item("confirmPasswordField")->property("text").toString(),
+                 QStringLiteral(""));
+        QCOMPARE(item("deactivateConfirmationField")->property("text").toString(),
+                 QStringLiteral(""));
+        QCOMPARE(item("eraseMessagesCheck")->property("checked").toBool(), false);
 
         m_controller->showMain();
         QCoreApplication::processEvents();
