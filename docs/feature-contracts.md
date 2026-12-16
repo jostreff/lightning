@@ -1809,28 +1809,30 @@ per-SHA evidence is at the top of `docs/matrixrtc.md`.
   icon's balloon — Windows shows it as a toast in the Action Centre, macOS
   as a user notification — which needs a visible icon, so there the icon
   shows while notifications are enabled (as well as with close-to-tray). Qt
-  reports a click on any balloon as one signal. **Windows only (2026-10-16):**
-  Windows QUEUES balloons (about 4-5 s each) and never delivers a click on
-  one it has superseded, and it is the one platform where a balloon can be
-  taken down (`TrayIcon::canWithdrawBalloon`, an empty `NIF_INFO`), so there
-  at most ONE balloon is on screen: it holds the screen for Windows'
-  notification duration plus a second (`TrayIcon::balloonHoldMs`,
-  `SPI_GETMESSAGEDURATION`, read per balloon), and what arrives meanwhile is
-  merged into one pending summary, one entry per room or thread, shown when
-  that time is up or after a click. The summary is the room's latest message
-  when every entry is one room's, otherwise "N new messages in M rooms",
-  whose click raises the window without choosing a room. A click therefore
-  always opens the balloon actually shown. A mention, or a notice with no
-  room, replaces the balloon on screen at once and the displaced balloon
-  goes back into the summary; the call's one balloon is never replaced. A
-  pending entry is dropped when its room is read, its card withdrawn or its
-  account cleared; a balloon whose time is up routes nowhere. **Elsewhere**
-  (macOS, a Linux tray without a daemon) nothing can take a balloon down and
-  old ones stay clickable, so every balloon is shown as it comes and a click
-  opens the room only when every balloon raised since the last click is for
-  that room; otherwise it raises the window without choosing a room
-  (2026-10-15). A balloon already shown cannot be withdrawn through Qt:
-  read-dismissal needs the native toast APIs and is a recorded follow-up.
+  reports a click on any balloon as one signal. No current delivery is
+  withdrawable (`TrayIcon::canWithdrawBalloon` is false everywhere): a
+  legacy Windows balloon promoted to the Action Centre ignores the empty
+  `NIF_INFO` withdrawal, icon hide/show and its own timeout. So every
+  balloon is shown as it comes, several may pile up, and a click opens the
+  room only when every balloon raised since the last click is for that
+  room; otherwise it raises the window without choosing a room. Each shown
+  balloon carries a tag/group record (bounded, keyed by account and
+  routable room/event/thread/group) in `NotificationManager`: withdrawing
+  it emits one history-remove through `TrayIcon::hideMessage(tag, group)`
+  and forgets its click payload. In the serialised mode a click on the
+  stale toast afterwards therefore opens no room; while the gate is false
+  such a click still resolves only by the multi-balloon rule above (the
+  latest room when every balloon since the last click is that room,
+  otherwise the window without a room), and a withdrawn non-latest
+  toast's click cannot be attributed to its room at all. Records survive
+  the balloon hold expiring, because the history entry does. The serialised one-balloon hold, pending summary,
+  mention displacement and call-balloon protection in `NotificationManager`
+  activate only where `canWithdrawBalloon` is true. Read-withdrawal of the
+  on-screen toast itself is NOT available until Windows delivery becomes a
+  WinRT toast removable by grouped tag (`RemoveGroupedTagWithId` over the
+  C ABI, with a registered AppUserModelID and ToastActivatorCLSID click
+  routing) — that replacement is a recorded follow-up, deliberately not
+  claimed by this interim.
 - **Notification sound (2026-10-06).** A delivered notification makes
   LIGHTNING's chime (`data/sounds/message.wav`, `mention.wav`, rendered by
   `scripts/generate-call-sounds.py` in the call set's voice) through
