@@ -9,7 +9,7 @@
 #include <QQmlContext>
 #include <QQmlExpression>
 #include <QQmlProperty>
-#include <QQuickControl>
+#include <QColor>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegularExpression>
@@ -4369,6 +4369,7 @@ import MatrixClient
 ApplicationWindow {
     width: 800; height: 600
     TextInput { objectName: "composer"; activeFocusOnTab: true; width: 200; height: 30 }
+    Item { objectName: "fillProbe"; property color fill: AppTheme.buttonPrimaryFill }
     Column {
         parent: Overlay.overlay
         anchors.right: parent.right
@@ -4422,10 +4423,10 @@ ApplicationWindow {
         const QColor ringInk =
             ring->property("border.color").value<QColor>();
         const QColor card = prompt->property("color").value<QColor>();
-        auto *control = qobject_cast<QQuickControl *>(accept);
-        QVERIFY(control && control->background());
-        const QColor fill =
-            control->background()->property("color").value<QColor>();
+        auto *probe = sceneObject->findChild<QQuickItem *>(
+            QStringLiteral("fillProbe"));
+        QVERIFY(probe);
+        const QColor fill = probe->property("fill").value<QColor>();
         const auto luminance = [](const QColor &c) {
             const auto lin = [](double v) {
                 return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
