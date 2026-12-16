@@ -198,9 +198,9 @@ async fn event_cache_identical_replace_does_not_grow_wal() {
         .unwrap()
         .expect("the event is stored");
     assert!(
-        stored.raw().get().contains("edited body"),
+        stored.raw().json().get().contains("edited body"),
         "a changed replace did not reach the store: {}",
-        stored.raw().get(),
+        stored.raw().json().get(),
     );
     assert!(ev_wal_len(&dir) > before, "a changed replace did not reach the WAL");
 
@@ -239,9 +239,9 @@ async fn event_cache_identical_save_event_does_not_grow_wal() {
         .unwrap()
         .expect("the event is stored");
     assert!(
-        stored.raw().get().contains("edited body"),
+        stored.raw().json().get().contains("edited body"),
         "a changed save did not reach the store: {}",
-        stored.raw().get(),
+        stored.raw().json().get(),
     );
     assert!(ev_wal_len(&dir) > before, "a changed save did not reach the WAL");
 
