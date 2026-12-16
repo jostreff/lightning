@@ -846,15 +846,19 @@ fn a_decrypted_thread_reply_missing_from_the_open_thread_enters_it() {
                 .encrypt_room_event_raw(&room_typed, "m.room.message", &raw_content)
                 .await
                 .unwrap();
+            let mut content: serde_json::Value =
+                serde_json::from_str(encrypted.content.json().get()).unwrap();
+            // The encryptor copies the thread relation into the cleartext;
+            // drop it so the reply arrives as a client that sends none does.
+            if let Some(object) = content.as_object_mut() {
+                object.remove("m.relates_to");
+            }
             timeline_events.push(
                 Raw::from_json_string(
                     json!({
                         "event_id": event_id, "type": "m.room.encrypted",
                         "sender": "@alice:localhost", "origin_server_ts": ts,
-                        "content": serde_json::from_str::<serde_json::Value>(
-                            encrypted.content.json().get(),
-                        )
-                        .unwrap(),
+                        "content": content,
                     })
                     .to_string(),
                 )
