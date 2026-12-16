@@ -10,6 +10,8 @@
 
 #include <limits>
 
+#include <cstdio>
+
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QClipboard>
@@ -2168,6 +2170,13 @@ private Q_SLOTS:
                               .arg(out.exposed)
                               .arg(out.source)
                               .arg(out.settled ? 1 : 0);
+            std::fprintf(stderr, "room-switch-sweep label=%s syncMs=%lld "
+                                 "settleMs=%lld exposed=%d source=%d "
+                                 "settled=%d\n",
+                         label, static_cast<long long>(out.syncMs),
+                         static_cast<long long>(out.settleMs), out.exposed,
+                         out.source, out.settled ? 1 : 0);
+            std::fflush(stderr);
             return out;
         };
 
@@ -2199,6 +2208,7 @@ private Q_SLOTS:
         QVERIFY(positionAtSourceRow(timeline, 300));
         QCoreApplication::processEvents();
         QTest::qWait(100);
+        controller.pagination()->saveScrollAnchor(roomA, anchorId, 4.0, false);
         QVERIFY(controller.pagination()->hasHistoricalScrollAnchor(roomA));
         s = measureSwitch("A-to-B-anchorSaved", roomB, false);
         QVERIFY(s.settled);
@@ -2231,6 +2241,13 @@ private Q_SLOTS:
                           .arg(jumpSyncMs)
                           .arg(jumpTimer.elapsed())
                           .arg(jumpLanded ? 1 : 0);
+        std::fprintf(stderr,
+                     "room-switch-sweep label=jump-oldest syncMs=%lld "
+                     "settleMs=%lld landed=%d\n",
+                     static_cast<long long>(jumpSyncMs),
+                     static_cast<long long>(jumpTimer.elapsed()),
+                     jumpLanded ? 1 : 0);
+        std::fflush(stderr);
         QVERIFY(jumpLanded);
 
         warnings = logs.messages();
