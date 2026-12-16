@@ -3307,7 +3307,6 @@ private Q_SLOTS:
                  kRoots);
         QVERIFY(controller.forumTags(listed).contains(
             QStringLiteral("topic3")));
-        QFAIL("PERF dump (perf-threads measurement run)");
     }
 };
 

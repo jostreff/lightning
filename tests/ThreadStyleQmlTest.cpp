@@ -2249,7 +2249,6 @@ ApplicationWindow {
             qInfo("PERF inlineStyleSwitch settleMs=%lld",
                   static_cast<long long>(timer.elapsed()));
         }
-        QFAIL("PERF dump (perf-threads measurement run)");
     }
 };
 
