@@ -508,11 +508,11 @@ check "expat's licence is in the bundle" \
 check "the staged expat text is its licence" \
     grep -q "Expat maintainers" \
         "$APP_DIR/Contents/Resources/licenses/expat/LICENSE.txt"
-check "gettext's licence is in the bundle" \
-    test -s "$APP_DIR/Contents/Resources/licenses/gettext/LICENSE.txt"
-check "the staged gettext text is the GPL" \
-    grep -q "GNU GENERAL PUBLIC LICENSE" \
-        "$APP_DIR/Contents/Resources/licenses/gettext/LICENSE.txt"
+check "libintl's licence is in the bundle" \
+    test -s "$APP_DIR/Contents/Resources/licenses/gettext/COPYING.LIB"
+check "the staged libintl text is the LGPL" \
+    grep -q "GNU LESSER GENERAL PUBLIC LICENSE" \
+        "$APP_DIR/Contents/Resources/licenses/gettext/COPYING.LIB"
 check "brotli's licence is in the bundle" \
     test -s "$APP_DIR/Contents/Resources/licenses/brotli/LICENSE.txt"
 check "the staged brotli text is its licence" \

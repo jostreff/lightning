@@ -513,7 +513,7 @@ install -m 0644 "$OPENSSL_LICENSE_SRC/PROVENANCE.txt" "$LICENSE_DIR/openssl/PROV
 # The brew dependencies below cannot be relied on to ship their text from
 # share/, so each is vendored like Qt's and OpenSSL's above.
 for vendored_lib in freetype harfbuzz hunspell icu4c pcre2 glib libpng \
-                    jpeg-turbo libtiff sqlite webp zstd expat gettext brotli; do
+                    jpeg-turbo libtiff sqlite webp zstd expat brotli; do
     vendored_src="$ROOT/packaging-ci/packaging/common/licenses/$vendored_lib"
     [[ -s "$vendored_src/LICENSE.txt" ]] \
         || die "the vendored $vendored_lib licence is missing at $vendored_src: the bundle stages its binaries and must carry its licence"
@@ -521,6 +521,14 @@ for vendored_lib in freetype harfbuzz hunspell icu4c pcre2 glib libpng \
     install -m 0644 "$vendored_src/LICENSE.txt" "$LICENSE_DIR/$vendored_lib/LICENSE.txt"
     install -m 0644 "$vendored_src/PROVENANCE.txt" "$LICENSE_DIR/$vendored_lib/PROVENANCE.txt"
 done
+
+# libintl is LGPL-2.1; the GPL-3 gettext tools are not bundled.
+GETTEXT_LICENSE_SRC="$ROOT/packaging-ci/packaging/common/licenses/gettext"
+[[ -s "$GETTEXT_LICENSE_SRC/COPYING.LIB" ]] \
+    || die "the vendored libintl licence is missing at $GETTEXT_LICENSE_SRC: the bundle stages libintl and must carry its licence"
+mkdir -p "$LICENSE_DIR/gettext"
+install -m 0644 "$GETTEXT_LICENSE_SRC/COPYING.LIB" "$LICENSE_DIR/gettext/COPYING.LIB"
+install -m 0644 "$GETTEXT_LICENSE_SRC/PROVENANCE.txt" "$LICENSE_DIR/gettext/PROVENANCE.txt"
 
 # Whatever licence text a bundled prefix ships. Reported in the counts.
 swept_licence_files=0

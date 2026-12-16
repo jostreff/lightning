@@ -1237,7 +1237,6 @@ for _lib, _header in (
         ("webp", "Copyright (c) 2010, Google Inc"),
         ("zstd", "For Zstandard software"),
         ("expat", "Expat maintainers"),
-        ("gettext", "GNU GENERAL PUBLIC LICENSE"),
         ("brotli", "Brotli Authors")):
     _lib_path = os.path.join(HERE, "..", "packaging", "common", "licenses",
                              _lib, "LICENSE.txt")
@@ -1253,6 +1252,21 @@ for _lib, _header in (
           f"the macOS validator asserts the {_lib} licence is in the BUNDLE")
     check(_header in _macos_validator,
           f"the macOS validator checks the staged {_lib} text, not just a file")
+_gettext_license = os.path.join(HERE, "..", "packaging", "common", "licenses",
+                                "gettext", "COPYING.LIB")
+check(os.path.isfile(_gettext_license),
+      "the libintl LGPL licence text is vendored in the repository")
+_gettext_text = ""
+if os.path.isfile(_gettext_license):
+    with open(_gettext_license, encoding="utf-8") as handle:
+        _gettext_text = handle.read()
+check("GNU LESSER GENERAL PUBLIC LICENSE" in _gettext_text
+      and "Version 2.1, February 1999" in _gettext_text,
+      "the vendored libintl text is the LGPL-2.1")
+check("gettext/COPYING.LIB" in _macos_build,
+      "the macOS build stages the vendored libintl LGPL text")
+check("licenses/gettext/COPYING.LIB" in _macos_validator,
+      "the macOS validator asserts the libintl LGPL text is in the BUNDLE")
 check("packaging/common/licenses/$vendored_lib" in _macos_build,
       "the macOS build stages each vendored brew-dependency licence")
 for _needle in ("LSMinimumSystemVersion", "macos_floor_audit_bundle"):

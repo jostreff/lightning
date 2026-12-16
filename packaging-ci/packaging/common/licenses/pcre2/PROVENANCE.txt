@@ -1,6 +1,6 @@
 PCRE2 is bundled in Lightning's packages (as a Homebrew dependency of the Qt
 or GStreamer runtime), and a Homebrew keg cannot be relied on to ship its
 licence text from share/, so the text is vendored HERE, in this repository,
-and staged by every package build from here.
+and staged by the macOS build from here.
 
 LICENSE.txt in this directory is PCRE2Project/pcre2's own LICENCE.md (the PCRE2 licence, BSD-style) verbatim. Taken from https://raw.githubusercontent.com/PCRE2Project/pcre2/master/LICENCE.md

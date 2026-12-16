@@ -1,6 +1,6 @@
 LibTIFF is bundled in Lightning's packages (as a Homebrew dependency of the Qt
 or GStreamer runtime), and a Homebrew keg cannot be relied on to ship its
 licence text from share/, so the text is vendored HERE, in this repository,
-and staged by every package build from here.
+and staged by the macOS build from here.
 
 LICENSE.txt in this directory is libtiff's own LICENSE.md (the LibTIFF licence) verbatim. Taken from https://gitlab.com/libtiff/libtiff/-/raw/master/LICENSE.md
