@@ -758,6 +758,39 @@ TestCase {
                   "a seek reverted the picked subtitle track")
     }
 
+    function test_aPickedTrackSticksWhilePlayingAndOnReopen() {
+        var card = tracksCard({ width: 480, height: 270, y: 300 })
+        var bar = barOf(card)
+        var player = playerOf(card)
+        tryCompare(player, "playbackState", MediaPlayer.PlayingState)
+        pickTrack(bar, "videoAudioTrack1")
+        pickTrack(bar, "videoSubtitleTrack1")
+        tryCompare(player, "activeAudioTrack", 1)
+        tryCompare(player, "activeSubtitleTrack", 1)
+        compare(tickedRows(bar), "videoAudioTrack1,videoSubtitleTrack1")
+
+        player.pause()
+        tryVerify(function() { return player.seekable && player.duration > 0 },
+                  10000)
+        player.position = Math.floor(player.duration / 2)
+        tryVerify(function() { return player.activeAudioTrack === 1 }, 5000,
+                  "a pause and a seek reverted the picked audio track")
+        compare(tickedRows(bar), "videoAudioTrack1,videoSubtitleTrack1")
+        bar.togglePlay()
+        tryCompare(player, "playbackState", MediaPlayer.PlayingState)
+        player.position = 0
+        tryVerify(function() { return player.activeSubtitleTrack === 1 }, 5000,
+                  "a seek reverted the picked subtitle track")
+        compare(tickedRows(bar), "videoAudioTrack1,videoSubtitleTrack1")
+
+        var again = tracksCard({ width: 480, height: 270, y: 300 })
+        tryCompare(playerOf(again), "activeAudioTrack", 1, 5000,
+                   "a new card for the same video lost the picked audio track")
+        tryCompare(playerOf(again), "activeSubtitleTrack", 1, 5000,
+                   "a new card for the same video lost the picked subtitle track")
+        compare(tickedRows(barOf(again)), "videoAudioTrack1,videoSubtitleTrack1")
+    }
+
     function test_anUnavailableRememberedTrackIsIgnored() {
         playback.tracks = { "$tracks": [5, 9] }
         var card = tracksCard({ width: 480, height: 270, y: 300 })
