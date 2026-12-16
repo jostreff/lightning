@@ -1535,6 +1535,10 @@ void SettingsManager::setSecretStore(SecretStore *store)
             });
     }
     migratePlaintextTokenIfPresent();
+    {
+        const QMutexLocker lock(&m_legacyCopyRefusedMutex);
+        m_legacyCopyRefused.clear();
+    }
     adoptLegacyKeyringSessions();
     Q_EMIT secretBackendChanged();
     Q_EMIT sessionChanged();
