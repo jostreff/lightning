@@ -72,6 +72,7 @@ void MediaVisibilityStore::setSettings(SettingsManager *settings)
     if (m_settings == settings)
         return;
     m_settings = settings;
+    m_startedAccounts.clear();
     reloadForAccount();
 }
 
@@ -82,14 +83,21 @@ void MediaVisibilityStore::reloadForAccount()
     m_order.clear();
 
     if (m_settings) {
-        const QStringList stored = m_settings->hiddenMediaKeys();
-        for (const QString &key : stored) {
-            if (key.isEmpty() || m_hidden.contains(key))
-                continue;
-            m_hidden.insert(key);
-            m_order.append(key);
-            if (m_order.size() >= kMaxHidden)
-                break;
+        const QString account = m_settings->activeAccountUserId();
+        if (!m_startedAccounts.contains(account)) {
+            // Session-only: a stored list from a previous process is discarded.
+            m_startedAccounts.insert(account);
+            m_settings->setHiddenMediaKeys({});
+        } else {
+            const QStringList stored = m_settings->hiddenMediaKeys();
+            for (const QString &key : stored) {
+                if (key.isEmpty() || m_hidden.contains(key))
+                    continue;
+                m_hidden.insert(key);
+                m_order.append(key);
+                if (m_order.size() >= kMaxHidden)
+                    break;
+            }
         }
     }
 
