@@ -9186,6 +9186,7 @@ Item {
         QVERIFY(menu != nullptr);
         QMetaObject::invokeMethod(chevron, "openMenu");
         QTRY_VERIFY(menu->property("opened").toBool());
+        QTRY_VERIFY(menu->property("activeFocus").toBool());
 
         auto *slider = menu->findChild<QQuickItem *>(
             QStringLiteral("callMenuMicGainSlider"));
@@ -9198,6 +9199,14 @@ Item {
             QTest::keyClick(&window, Qt::Key_Down);
             settle();
         }
+        qInfo() << "after Down navigation: menu currentIndex ="
+                << menu->property("currentIndex").toInt()
+                << "slider activeFocusOnTab ="
+                << slider->property("activeFocusOnTab").toBool()
+                << "window activeFocusItem ="
+                << (window.activeFocusItem()
+                        ? window.activeFocusItem()->objectName()
+                        : QStringLiteral("(null)"));
         QVERIFY2(slider->hasActiveFocus(),
                  "Down navigation never reached the in-call microphone slider");
         QCOMPARE(settings.microphoneGain(), 80);

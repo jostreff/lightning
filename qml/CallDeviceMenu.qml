@@ -302,34 +302,28 @@ AppMenu {
 
     AppMenuSeparator { visible: root.isMicrophone }
 
-    // Landing on a plain Item gives it no highlight or focus, so pass the
-    // focus on to its slider.
-    function gainRowIndex() {
-        for (var i = 0; i < root.count; ++i) {
-            if (root.itemAt(i) === gainRow)
-                return i
-        }
-        return -1
-    }
-
-    Connections {
-        target: root
-        function onCurrentIndexChanged() {
-            if (root.isMicrophone && root.currentIndex === root.gainRowIndex())
-                micGain.forceActiveFocus(Qt.ShortcutFocusReason)
-        }
-    }
-
-    Item {
+    // A MenuItem so menu navigation lands on this row; the focus it gains
+    // is passed straight to the slider, which is the row's only action.
+    AppMenuItem {
         id: gainRow
         objectName: "callMenuMicGainRow"
         visible: root.isMicrophone
         activeFocusOnTab: visible
+        leftPadding: 0
+        rightPadding: 0
+        onActiveFocusChanged: if (activeFocus)
+            micGain.forceActiveFocus(Qt.ShortcutFocusReason)
         implicitWidth: 200
         implicitHeight: visible
                         ? gainColumn.implicitHeight + AppTheme.spacing6 * 2 : 0
 
-        ColumnLayout {
+        MouseArea {
+            anchors.fill: parent
+            z: -1
+            onClicked: {}
+        }
+
+        contentItem: ColumnLayout {
             id: gainColumn
             anchors.left: parent.left
             anchors.right: parent.right
@@ -395,6 +389,11 @@ AppMenu {
                     }
                     if (event.key === Qt.Key_Tab) {
                         root.moveHighlight(1)
+                        event.accepted = true
+                        return
+                    }
+                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                            || event.key === Qt.Key_Space) {
                         event.accepted = true
                         return
                     }
