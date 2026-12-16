@@ -6290,7 +6290,7 @@ if(BUILD_TESTING)
     )
     target_include_directories(draft-store-test PRIVATE src)
     target_link_libraries(draft-store-test PRIVATE
-        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Test)
+        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Quick Qt6::Test)
     add_test(NAME draft-store COMMAND draft-store-test)
 
     # Workspaces: the pure pane layout model and its JSON form.
@@ -7550,7 +7550,7 @@ if(BUILD_TESTING)
     )
     target_include_directories(thread-controller-test PRIVATE src)
     target_link_libraries(thread-controller-test PRIVATE
-        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Test)
+        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Quick Qt6::Test)
     add_test(NAME thread-controller COMMAND thread-controller-test)
 
     # The experimental HTTP backend against a loopback homeserver: replacement
@@ -7619,7 +7619,7 @@ if(BUILD_TESTING)
     )
     target_include_directories(context-controller-test PRIVATE src)
     target_link_libraries(context-controller-test PRIVATE
-        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Test)
+        Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Qml Qt6::Quick Qt6::Test)
     add_test(NAME context-controller COMMAND context-controller-test)
 
     # Read-only E2EE health model: readiness, tri-state trust, backup/recovery
@@ -8839,7 +8839,7 @@ if(BUILD_TESTING)
         src/matrix/MatrixClient.cpp
     )
     target_include_directories(pagination-controller-test PRIVATE src)
-    target_link_libraries(pagination-controller-test PRIVATE Qt6::Core Qt6::Qml Qt6::Test)
+    target_link_libraries(pagination-controller-test PRIVATE Qt6::Core Qt6::Qml Qt6::Quick Qt6::Test)
     add_test(NAME pagination-controller COMMAND pagination-controller-test)
 
     # Reader mode extracts the loaded rows in message order with current edit
@@ -8858,7 +8858,7 @@ if(BUILD_TESTING)
         src/matrix/MatrixClient.cpp
     )
     target_include_directories(reader-mode-test PRIVATE src)
-    target_link_libraries(reader-mode-test PRIVATE Qt6::Core Qt6::Qml Qt6::Test)
+    target_link_libraries(reader-mode-test PRIVATE Qt6::Core Qt6::Qml Qt6::Quick Qt6::Test)
     add_test(NAME reader-mode COMMAND reader-mode-test)
 
     # Wheel-scroll math: per-notch distance, coalescing, partial deltas,
