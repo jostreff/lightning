@@ -795,7 +795,6 @@ Rectangle {
             // full screen so two tiles never compete for one routing key.
             Loader {
                 anchors.fill: parent
-                asynchronous: true
                 active: !root.collapsed && !root.fullScreenActive
                         && root.effectiveLayout === "grid"
                 visible: active
@@ -817,7 +816,6 @@ Rectangle {
 
             Loader {
                 anchors.fill: parent
-                asynchronous: true
                 active: !root.collapsed && !root.fullScreenActive
                         && root.effectiveLayout === "spotlight"
                 visible: active
@@ -847,7 +845,6 @@ Rectangle {
                         Loader {
                             anchors.fill: parent
                             anchors.margins: 1
-                            asynchronous: true
                             sourceComponent: focusedSurface
                         }
 
@@ -1171,7 +1168,6 @@ Rectangle {
 
             Loader {
                 anchors.fill: parent
-                asynchronous: true
                 // Only while shown: a hidden Window still instantiates
                 // children, and an unseen VideoOutput would hold a frame and a
                 // router key.
