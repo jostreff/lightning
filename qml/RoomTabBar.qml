@@ -7,6 +7,22 @@ Rectangle {
 
     readonly property var tabs: app.roomTabs ? app.roomTabs.tabs : []
     property int focusedTabIndex: -1
+    property int dragFrom: -1
+    property int dragTarget: -1
+
+    function dragTargetIndex(from, sceneX) {
+        var x = tabList.contentItem.mapFromScene(sceneX, 0).x
+        var insertion = 0
+        var children = tabList.contentItem.childItems
+        for (var i = 0; i < children.length; ++i) {
+            var child = children[i]
+            if (typeof child.index !== "number" || child.width <= 0)
+                continue
+            if (x > child.x + child.width / 2)
+                insertion = Math.max(insertion, child.index + 1)
+        }
+        return insertion > from ? insertion - 1 : insertion
+    }
     visible: app.settings.roomTabsEnabled && tabs.length > 0
              && app.currentScreen === 1
     implicitHeight: visible ? AppTheme.scaled(36) : 0
@@ -27,7 +43,14 @@ Rectangle {
         orientation: ListView.Horizontal
         boundsBehavior: Flickable.StopAtBounds
         clip: true
+        interactive: root.dragFrom < 0
         model: root.tabs
+        onCountChanged: {
+            if (root.dragFrom >= 0) {
+                root.dragFrom = -1
+                root.dragTarget = -1
+            }
+        }
 
         delegate: FocusScope {
             id: tabItem
@@ -42,6 +65,9 @@ Rectangle {
             readonly property bool unread: modelData.hasUnread === true
                 || modelData.unreadCount > 0
                 || modelData.highlightCount > 0
+            readonly property bool dragging: tabDrag.active
+            property real dragShift: 0
+            property real dragStartSceneX: 0
 
             objectName: "roomTab_" + index
             width: Math.max(AppTheme.scaled(150),
@@ -49,6 +75,9 @@ Rectangle {
                                      labelText.implicitWidth + AppTheme.spacing24 + AppTheme.spacing16))
             height: tabList.height
             activeFocusOnTab: true
+            z: dragging ? 2 : 0
+            opacity: dragging ? 0.85 : 1
+            transform: Translate { x: tabItem.dragging ? tabItem.dragShift : 0 }
             Accessible.role: Accessible.PageTab
             Accessible.name: label
             Accessible.selected: current
@@ -66,7 +95,12 @@ Rectangle {
             Keys.onEnterPressed: app.roomTabs.activateTab(index)
             Keys.onSpacePressed: app.roomTabs.activateTab(index)
             Keys.onLeftPressed: (event) => {
-                if (index > 0) {
+                if (event.modifiers & Qt.ControlModifier) {
+                    if (index > 0) {
+                        root.focusedTabIndex = index - 1
+                        app.roomTabs.moveTab(index, index - 1)
+                    }
+                } else if (index > 0) {
                     tabList.currentIndex = index - 1
                     root.focusedTabIndex = index - 1
                     app.roomTabs.activateTab(index - 1)
@@ -74,7 +108,12 @@ Rectangle {
                 event.accepted = true
             }
             Keys.onRightPressed: (event) => {
-                if (index + 1 < tabList.count) {
+                if (event.modifiers & Qt.ControlModifier) {
+                    if (index + 1 < tabList.count) {
+                        root.focusedTabIndex = index + 1
+                        app.roomTabs.moveTab(index, index + 1)
+                    }
+                } else if (index + 1 < tabList.count) {
                     tabList.currentIndex = index + 1
                     root.focusedTabIndex = index + 1
                     app.roomTabs.activateTab(index + 1)
@@ -82,7 +121,18 @@ Rectangle {
                 event.accepted = true
             }
             Keys.onPressed: (event) => {
-                if (event.key === Qt.Key_Delete) {
+                if ((event.modifiers & Qt.ControlModifier)
+                    && event.key === Qt.Key_Left && index > 0) {
+                    root.focusedTabIndex = index - 1
+                    app.roomTabs.moveTab(index, index - 1)
+                    event.accepted = true
+                } else if ((event.modifiers & Qt.ControlModifier)
+                           && event.key === Qt.Key_Right
+                           && index + 1 < tabList.count) {
+                    root.focusedTabIndex = index + 1
+                    app.roomTabs.moveTab(index, index + 1)
+                    event.accepted = true
+                } else if (event.key === Qt.Key_Delete) {
                     app.roomTabs.closeTab(index)
                     event.accepted = true
                 }
@@ -105,6 +155,7 @@ Rectangle {
             }
 
             TapHandler {
+                enabled: root.dragFrom < 0
                 acceptedButtons: Qt.LeftButton | Qt.MiddleButton
                 onTapped: (eventPoint, button) => {
                     tabItem.forceActiveFocus(Qt.MouseFocusReason)
@@ -112,6 +163,38 @@ Rectangle {
                         app.roomTabs.closeTab(tabItem.index)
                     else
                         app.roomTabs.activateTab(tabItem.index)
+                }
+            }
+
+            DragHandler {
+                id: tabDrag
+                acceptedButtons: Qt.LeftButton
+                target: null
+                yAxis.enabled: false
+                onActiveChanged: {
+                    if (active) {
+                        root.dragFrom = tabItem.index
+                        root.dragTarget = tabItem.index
+                        tabItem.dragShift = 0
+                        tabItem.dragStartSceneX = centroid.scenePosition.x
+                        tabItem.forceActiveFocus(Qt.MouseFocusReason)
+                    } else {
+                        root.focusedTabIndex = root.dragTarget
+                        if (root.dragFrom >= 0 && root.dragTarget >= 0
+                            && root.dragTarget !== root.dragFrom)
+                            app.roomTabs.moveTab(root.dragFrom, root.dragTarget)
+                        root.dragFrom = -1
+                        root.dragTarget = -1
+                        tabItem.dragShift = 0
+                    }
+                }
+                onCentroidChanged: {
+                    if (!active)
+                        return
+                    tabItem.dragShift = centroid.scenePosition.x
+                                       - tabItem.dragStartSceneX
+                    root.dragTarget = root.dragTargetIndex(tabItem.index,
+                                                           centroid.scenePosition.x)
                 }
             }
 
@@ -195,6 +278,19 @@ Rectangle {
                 ToolTip.text: Accessible.name
                 ToolTip.visible: hovered
                 onClicked: app.roomTabs.closeTab(tabItem.index)
+            }
+
+            Rectangle {
+                objectName: "roomTabDropEdge_" + tabItem.index
+                visible: root.dragFrom >= 0
+                         && root.dragTarget === tabItem.index
+                         && root.dragFrom !== tabItem.index
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                x: root.dragTarget > root.dragFrom ? tabItem.width - width : 0
+                width: AppTheme.scaled(3)
+                color: AppTheme.accent
+                z: 3
             }
         }
     }

@@ -85,6 +85,22 @@ void WorkspaceState::select(int index)
         m_active = index;
 }
 
+bool WorkspaceState::move(int from, int to)
+{
+    if (from < 0 || from >= m_tabs.size() || to < 0 || to >= m_tabs.size()
+        || from == to)
+        return false;
+    const Tab tab = m_tabs.takeAt(from);
+    m_tabs.insert(to, tab);
+    if (m_active == from)
+        m_active = to;
+    else if (from < m_active && to >= m_active)
+        --m_active;
+    else if (from > m_active && to <= m_active)
+        ++m_active;
+    return true;
+}
+
 int WorkspaceState::close(int index)
 {
     if (index < 0 || index >= m_tabs.size())

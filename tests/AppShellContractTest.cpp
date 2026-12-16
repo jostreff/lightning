@@ -87,6 +87,8 @@ private slots:
         QVERIFY(bar.contains(QStringLiteral("app.settings.roomTabsEnabled")));
         QVERIFY(bar.contains(QStringLiteral("app.roomTabs.tabs")));
         QVERIFY(bar.contains(QStringLiteral("app.roomTabs.activateTab")));
+        QVERIFY(bar.contains(QStringLiteral("app.roomTabs.moveTab")));
+        QVERIFY(bar.contains(QStringLiteral("DragHandler {")));
         QVERIFY(bar.contains(QStringLiteral("app.roomTabs.closeTab")));
         QVERIFY(bar.contains(QStringLiteral("Keys.onLeftPressed")));
         QVERIFY(bar.contains(QStringLiteral("Keys.onRightPressed")));
