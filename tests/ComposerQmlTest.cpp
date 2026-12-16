@@ -4577,6 +4577,39 @@ private slots:
         QCOMPARE(richText(), QStringLiteral(":+1:"));
     }
 
+    void ctrlZRevertsARichShortcodeAutoConversion()
+    {
+        m_controller->setCurrentRoomId(QStringLiteral("!general:mock.local"));
+        auto *settings = m_controller->findChild<SettingsManager *>();
+        ModeScope scope{ settings, settings->composerMode(), m_controller->composer() };
+        auto *editor = editorFor(QStringLiteral("rich"));
+        QVERIFY(editor);
+        const auto richText = [&] {
+            return editorText(editor, QStringLiteral("rich")).trimmed();
+        };
+        for (const char c : { ':', 't', 'h', 'u', 'm', 'b', 's', 'u', 'p', ':' })
+            QTest::keyClick(m_window, c);
+        QTest::keyClick(m_window, Qt::Key_Space);
+        QTRY_COMPARE(richText(), QStringLiteral("👍"));
+        auto *bar = item("composerBar");
+        QVERIFY(bar);
+        const QVariantMap undo = bar->property("richEmojiUndo").toMap();
+        QCOMPARE(undo.value(QStringLiteral("original")).toString(),
+                 QStringLiteral(":thumbsup:"));
+        QCOMPARE(undo.value(QStringLiteral("emoji")).toString(),
+                 QStringLiteral("👍"));
+        QCOMPARE(undo.value(QStringLiteral("start")).toInt(), 0);
+        QCOMPARE(undo.value(QStringLiteral("cursor")).toInt(),
+                 editor->property("cursorPosition").toInt());
+        QTest::keyClick(m_window, Qt::Key_Z, Qt::ControlModifier);
+        QTRY_COMPARE(richText(), QStringLiteral(":thumbsup:"));
+        QCOMPARE(m_controller->composer()->text().trimmed(),
+                 QStringLiteral(":thumbsup:"));
+        QTest::keyClick(m_window, Qt::Key_Space);
+        QTest::qWait(80);
+        QCOMPARE(richText(), QStringLiteral(":thumbsup:"));
+    }
+
     void menuKeyAndShiftF10OpenTheComposerMenu_data() { modeColumn(); }
     void menuKeyAndShiftF10OpenTheComposerMenu()
     {

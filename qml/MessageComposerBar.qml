@@ -4489,6 +4489,7 @@ Item {
             Qt.callLater(function () { root.focusEditor() })
         }
         function onRoomIdChanged() {
+            root.richEmojiUndo = null
             Qt.callLater(root.placeDraftCaret)
         }
     }
