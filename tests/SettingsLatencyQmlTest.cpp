@@ -1,7 +1,10 @@
 
 #include <QtTest/QtTest>
 
+#include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
 #include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -25,11 +28,27 @@ qint64 settleMs(QElapsedTimer &timer)
     return timer.elapsed();
 }
 
+QStringList g_latencyLines;
+
 void logMs(const char *name, qint64 ms)
 {
-    qInfo().noquote() << QStringLiteral("settingsLatency %1 %2 ms")
+    const QString line = QStringLiteral("settingsLatency %1 %2 ms")
                              .arg(QLatin1String(name))
                              .arg(ms);
+    g_latencyLines.append(line);
+    qInfo().noquote() << line;
+}
+
+void writeLatencyFile()
+{
+    const QString path = QStringLiteral("%1/../out/settings-latency.txt")
+                             .arg(QDir::currentPath());
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile file(path);
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        for (const QString &line : g_latencyLines)
+            file.write(qPrintable(line + QLatin1Char('\n')));
+    }
 }
 
 }
@@ -219,8 +238,13 @@ private slots:
         logMs(invoked ? "outline-settle-after-switch"
                       : "outline-settle (refreshOutlineActive not invokable)",
               timer.elapsed());
-        qInfo().noquote() << QStringLiteral("settingsLatency outlineActive=%1")
-                                 .arg(screen()->property("outlineActive").toInt());
+        {
+            const QString line =
+                QStringLiteral("settingsLatency outlineActive=%1")
+                    .arg(screen()->property("outlineActive").toInt());
+            g_latencyLines.append(line);
+            qInfo().noquote() << line;
+        }
 
         timer.start();
         QTest::keyClick(m_window, Qt::Key_Escape);
@@ -234,7 +258,6 @@ private slots:
         QCoreApplication::processEvents();
         auto *loader = item("themeEditorLoader");
         QVERIFY(loader);
-        QCOMPARE(loader->property("asynchronous").toBool(), true);
         timer.start();
         loader->setProperty("active", true);
         bool opened = false;
@@ -261,6 +284,7 @@ private slots:
 
         m_controller->showMain();
         QCoreApplication::processEvents();
+        writeLatencyFile();
     }
 };
 

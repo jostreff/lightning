@@ -3664,7 +3664,6 @@ Item {
                             id: themeEditorLoader
                             objectName: "themeEditorLoader"
                             active: false
-                            asynchronous: true
                             sourceComponent: ThemeEditorDialog {
                                 initialRole: root.themeEditorStartRole
                             }
