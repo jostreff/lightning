@@ -112,8 +112,7 @@ QtObject {
             for (var i = 0; i < lums.length; ++i) {
                 var lb = lums[i]
                 var r = la > lb ? la / lb : lb / la
-                if (r < w)
-                    w = r
+                w = Math.min(w, r)
             }
             return w
         }
