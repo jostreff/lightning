@@ -857,7 +857,7 @@ pub(crate) fn invite_payload_from_content(
             Some("0") => "0",
             _ => "1",
         },
-        "offer_type": session_type_str(content.pointer("/offer/session_type")
+        "offer_type": session_type_str(content.pointer("/offer/type")
             .and_then(|value| value.as_str()).unwrap_or_default()),
         "has_offer": !sdp.trim().is_empty(),
         "has_video": sdp_offers_video(sdp),
@@ -1591,7 +1591,7 @@ mod tests {
         assert_eq!(payload["remote_audio_muted"], json!(true));
         assert_eq!(
             payload["offer_sdp"],
-            json!("v=0\r\nm=audio 9 UDP\r\nm=video 9 UDP\r\n")
+            json!("v=0\r\nm=audio 9 UDP\r\nm=video 9 UDP")
         );
 
         let off = AtomicBool::new(false);

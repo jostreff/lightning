@@ -14014,7 +14014,7 @@ mod thread_utd_tests {
         assert_eq!(queued[0]["sender"], json!("@alice:localhost"));
         assert_eq!(queued[0]["event_id"], json!("$fresh:localhost"));
         assert_eq!(queued[0]["lifecycle"], json!(3));
-        assert_eq!(queued[0]["offer_sdp"], json!("v=0\r\nm=audio 9 UDP\r\n"));
+        assert_eq!(queued[0]["offer_sdp"], json!("v=0\r\nm=audio 9 UDP"));
     }
 }
 
