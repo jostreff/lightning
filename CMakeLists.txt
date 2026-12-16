@@ -4684,6 +4684,18 @@ if(BUILD_TESTING)
     set_tests_properties(startup-session PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # Startup latency sweep: restore timings (1 and 3 accounts), async page
+    # switch, tray restore without timeline teardown.
+    qt_add_executable(startup-perf-test
+        tests/StartupPerfTest.cpp
+        ${APP_LIB_SOURCES}
+    )
+    lightning_configure_qml_test(startup-perf-test)
+    target_link_libraries(startup-perf-test PRIVATE Qt6::Test)
+    add_test(NAME startup-perf COMMAND startup-perf-test)
+    set_tests_properties(startup-perf PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # Account-switch lifecycle on a real AppController (mock backend).
     qt_add_executable(account-switch-test
         tests/AccountSwitchTest.cpp

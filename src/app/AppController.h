@@ -1087,6 +1087,7 @@ public Q_SLOTS:
     Q_INVOKABLE void requestComposerFocus(const QString &roomId);
     // Clears the launch focus request once QML has acted on it.
     Q_INVOKABLE void consumeStartupComposerFocus(const QString &roomId);
+    Q_INVOKABLE void redriveStartupComposerFocus();
     // Creates a paused shared-playback invitation for a validated media row.
     // The timeline model re-resolves the account, room and source identity.
     Q_INVOKABLE quint64 startSharedPlayback(QObject *timelineModel,

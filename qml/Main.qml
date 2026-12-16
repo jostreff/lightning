@@ -517,6 +517,9 @@ ApplicationWindow {
         Connections {
             target: app
             function onCurrentScreenChanged() {
+                // Async for real pages; the boot splash loads synchronously
+                // so it still appears when restore finishes quickly.
+                pageLoader.asynchronous = (app.currentScreen !== 3)
                 pageLoader.sourceComponent = pageLoader.pickComponent()
             }
         }
@@ -658,6 +661,8 @@ ApplicationWindow {
         function onLoaded() {
             window.voicePane = null
             window.refreshVoicePane()
+            if (app.currentScreen === 1)
+                app.redriveStartupComposerFocus()
         }
     }
     VoicePlayerBar {
