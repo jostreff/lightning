@@ -6,6 +6,7 @@
 
 #include <QCoreApplication>
 #include <QLoggingCategory>
+#include <QQuickWindow>
 #include <QSet>
 
 #include <algorithm>
