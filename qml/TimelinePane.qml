@@ -4975,9 +4975,11 @@ Rectangle {
                         return
                     }
                     if (totalNow > pendingWindowTotal) {
-                        // Older prepends shift every source index; skip counts from the live end.
+                        // Unexplained growth is appends at the live end, shifting both window ends.
+                        const grown = totalNow - pendingWindowTotal
+                        pendingWindowSkip += grown
                         pendingWindowOldest = Math.min(totalNow,
-                            pendingWindowOldest + (totalNow - pendingWindowTotal))
+                            pendingWindowOldest + grown)
                         pendingWindowTotal = totalNow
                     }
                     const skip = rowWindowSkip
@@ -6026,6 +6028,10 @@ Rectangle {
                         timeline.viewportFillEmptyPages = 0
                         timeline.viewportFillLastHeight = -1
                         timeline.viewportFillLastRows = -1
+                        timeline.pendingWindowSkip = -1
+                        timeline.pendingWindowOldest = -1
+                        timeline.pendingWindowTotal = -1
+                        rowWindowTrimTimer.stop()
                         viewportFillRetryTimer.stop()
                         timeline.navigationPendingRow = -1
                         timeline.navigationPendingId = ""
@@ -6051,6 +6057,13 @@ Rectangle {
                         resetRestoreTimer.restart()
                         resetFillTimer.restart()
                         presentationResetSettledTimer.restart()
+                    }
+                }
+                Connections {
+                    target: pane.timeline
+                    function onOlderPrepended(count) {
+                        if (timeline.pendingWindowSkip >= 0)
+                            timeline.pendingWindowTotal += count
                     }
                 }
 
