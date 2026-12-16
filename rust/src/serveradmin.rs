@@ -101,8 +101,7 @@ async fn record_deleted_room(client: &Client, room_id: &str) {
 pub(crate) const PENDING_ADMIN_DELETES_TYPE: &str = "org.lightning_matrix.pending_admin_deletes";
 const PENDING_ADMIN_DELETES_CAP: usize = 100;
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, EventContent, PartialEq, Eq)]
-#[ruma_event(type = "org.lightning_matrix.pending_admin_deletes", kind = GlobalAccountData)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct PendingAdminDelete {
     pub room_id: String,
     pub delete_id: String,
