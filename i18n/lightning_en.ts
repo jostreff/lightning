@@ -19311,12 +19311,7 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+3"/>
-        <source>%1 • not sent: unsupported encryption in this room</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location line="+2"/>
+        <location line="+5"/>
         <source>%1 • not sent: an unknown error occurred</source>
         <translation type="unfinished"></translation>
     </message>
@@ -20182,7 +20177,12 @@ Signing out and signing in again is the only fix.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="-5274"/>
+        <source>%1 • not sent: could not be encrypted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location line="+5299"/>
         <source>Open file</source>
         <translation type="unfinished"></translation>
     </message>
@@ -31266,7 +31266,7 @@ These links remain in room state. Open the successor from the room&apos;s replac
 <context>
     <name>RustTimeline</name>
     <message>
-        <location filename="../src/matrix/RustTimelineIngest.cpp" line="+586"/>
+        <location filename="../src/matrix/RustTimelineIngest.cpp" line="+626"/>
         <source>[unable to decrypt yet]</source>
         <translation type="unfinished"></translation>
     </message>
