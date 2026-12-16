@@ -164,6 +164,23 @@ void EmojiCatalog::setSearchText(const QString &text)
     rebuild();
 }
 
+void EmojiCatalog::prepareForPickerOpen(const QString &category)
+{
+    const bool clearSearch = !m_searchText.isEmpty();
+    const bool switchCategory = !category.isEmpty()
+        && kCategories.contains(category) && m_category != category;
+    if (!clearSearch && !switchCategory)
+        return;
+    m_searchText.clear();
+    if (switchCategory)
+        m_category = category;
+    if (clearSearch)
+        Q_EMIT searchTextChanged();
+    if (switchCategory)
+        Q_EMIT categoryChanged();
+    rebuild();
+}
+
 void EmojiCatalog::setCategory(const QString &category)
 {
     if (!kCategories.contains(category) || m_category == category)

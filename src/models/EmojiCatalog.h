@@ -41,6 +41,9 @@ public:
     void setSearchText(const QString &text);
     QString category() const { return m_category; }
     void setCategory(const QString &category);
+    // Picker-open reset (clear search, optionally switch category) as ONE
+    // model reset; the two setters would rebuild twice between frames.
+    Q_INVOKABLE void prepareForPickerOpen(const QString &category);
     QString dataVersion() const { return QStringLiteral("Unicode Emoji 17.0"); }
     QStringList categories() const;
     QString preferredTone() const;
