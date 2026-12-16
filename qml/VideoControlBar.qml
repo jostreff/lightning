@@ -83,40 +83,6 @@ FocusScope {
                ? player.activeSubtitleTrack : -1)
     }
     property int trackRevision: 0
-    property int reapplyBudget: 0
-    function reapplyTracks() {
-        if (!player || player.mediaStatus === MediaPlayer.NoMedia
-                || player.mediaStatus === MediaPlayer.LoadingMedia
-                || player.mediaStatus === MediaPlayer.InvalidMedia)
-            return
-        var want = trackIntent
-        // Before the tracks are known a pick cannot land and only spends the budget.
-        if (want.audio >= 0 && want.audio < audioTracks.length
-                && player.activeAudioTrack !== want.audio
-                && reapplyBudget < 8) {
-            ++reapplyBudget
-            console.log("video track pick reverted audio want=" + want.audio
-                        + " got=" + player.activeAudioTrack)
-            player.activeAudioTrack = want.audio
-        }
-        if (want.subtitle >= -1 && want.subtitle < subtitleTracks.length
-                && player.activeSubtitleTrack !== want.subtitle
-                && reapplyBudget < 8) {
-            ++reapplyBudget
-            console.log("video track pick reverted subtitle want="
-                        + want.subtitle + " got=" + player.activeSubtitleTrack)
-            player.activeSubtitleTrack = want.subtitle
-        }
-    }
-    Connections {
-        target: bar.player
-        ignoreUnknownSignals: true
-        function onActiveTracksChanged() { bar.reapplyTracks() }
-        function onTracksChanged() { bar.reapplyTracks() }
-        function onPlaybackStateChanged() { bar.reapplyTracks() }
-        function onMediaStatusChanged() { bar.reapplyTracks() }
-        function onSourceChanged() { bar.reapplyBudget = 0 }
-    }
     function trackLabel(meta, index) {
         var parts = []
         if (meta) {
@@ -609,7 +575,6 @@ FocusScope {
                 }
                 onTriggered: {
                     if (!bar.player) return
-                    bar.reapplyBudget = 0
                     if (modelData.kind === "audio") {
                         bar.trackIntent.audio = modelData.index
                         bar.player.activeAudioTrack = modelData.index
@@ -631,7 +596,6 @@ FocusScope {
                         bar.player.activeSubtitleTrack = -1
                         ++bar.trackRevision
                     }
-                    bar.reapplyTracks()
                 }
             }
         }

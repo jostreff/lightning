@@ -252,6 +252,31 @@ private Q_SLOTS:
         QVERIFY(m_actions.isEmpty());
     }
 
+    void cyrillicPhysicalKeysRunVimCommandsInNormalMode()
+    {
+        m_controller->settings()->setVimComposer(true);
+        auto *registry = m_controller->shortcuts();
+        registry->setKeyboardPlatformForTesting(ShortcutRegistry::KeyboardPlatform::Xkb);
+        QCoreApplication::instance()->installEventFilter(registry);
+        focusFresh(QStringLiteral("123"));
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        QVERIFY(vim()->normal());
+        QCOMPARE(cursor(), 2);
+        const auto sendRu = [this](int key, quint32 scan) {
+            const QString text = QChar(ushort(key));
+            QKeyEvent override(QEvent::ShortcutOverride, key, Qt::NoModifier, scan,
+                               quint32(key), 0, text);
+            QCoreApplication::sendEvent(m_window, &override);
+            QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, scan, quint32(key), 0, text);
+            QCoreApplication::sendEvent(m_window, &press);
+        };
+        sendRu(0x0440, 43);
+        QCOMPARE(cursor(), 1);
+        sendRu(0x0447, 53);
+        QCOMPARE(text(), QStringLiteral("13"));
+        QVERIFY(vim()->normal());
+    }
+
     void escapeEntersNormalBeforeCancellingAReply()
     {
         m_controller->settings()->setVimComposer(true);

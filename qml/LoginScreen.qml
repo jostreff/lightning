@@ -908,6 +908,20 @@ Item {
                         }
                     }
 
+                    Label {
+                        objectName: "loginRateLimitLabel"
+                        visible: app.auth.loginRateLimitedSeconds >= 0
+                        Layout.fillWidth: true
+                        text: qsTr("The server is limiting sign-ins; retrying in %1 s")
+                              .arg(app.auth.loginRateLimitedSeconds)
+                        textFormat: Text.PlainText
+                        color: AppTheme.textMuted
+                        font.family: AppTheme.uiFont
+                        font.pixelSize: AppTheme.textBody
+                        wrapMode: Text.WordWrap
+                        Accessible.name: text
+                    }
+
                     AppButton {
                         id: loginBtn
                         objectName: "loginSubmitButton"
@@ -1146,6 +1160,19 @@ Item {
                         color: AppTheme.textMuted
                         font.family: AppTheme.uiFont
                         font.pixelSize: AppTheme.textMeta
+                    }
+                    Label {
+                        objectName: "oauthRateLimitLabel"
+                        visible: app.auth.loginRateLimitedSeconds >= 0
+                        Layout.fillWidth: true
+                        text: qsTr("The server is limiting sign-ins; retrying in %1 s")
+                              .arg(app.auth.loginRateLimitedSeconds)
+                        textFormat: Text.PlainText
+                        color: AppTheme.textMuted
+                        font.family: AppTheme.uiFont
+                        font.pixelSize: AppTheme.textBody
+                        wrapMode: Text.WordWrap
+                        Accessible.name: text
                     }
                     AppButton {
                         objectName: "browserLoginCancelButton"
