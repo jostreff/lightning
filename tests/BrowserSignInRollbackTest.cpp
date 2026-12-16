@@ -1185,6 +1185,104 @@ private slots:
 #endif
     }
 
+    void aBrowserSignInTheKeyringLostResumesTheRecordedDevice_data()
+    {
+        QTest::addColumn<QString>("authType");
+        QTest::newRow("oauth") << QStringLiteral("oauth");
+        QTest::newRow("sso") << QStringLiteral("sso");
+    }
+
+    void aBrowserSignInTheKeyringLostResumesTheRecordedDevice()
+    {
+#ifndef ENABLE_RUST_SDK_BACKEND
+        QSKIP("Browser sign-in exists on the Rust backend only.");
+#else
+        QFETCH(QString, authType);
+        InMemorySecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        const QString server = QStringLiteral("https://localhost:1");
+        const QString user = QStringLiteral("@mia:localhost:1");
+        const bool oauth = authType == QLatin1String("oauth");
+        QVERIFY(settings.saveSession(server, user, QStringLiteral("OLDDEVICE"),
+                                     QStringLiteral("old-token"), QString(), authType,
+                                     oauth ? QStringLiteral("client-id") : QString()));
+        const QString store = storeOf(user, server);
+        const QString keys = seedStore(store);
+        QVERIFY(!keys.isEmpty());
+        QVERIFY(secrets.clearAccountSecrets(user));
+        QVERIFY(settings.accessTokenFor(user).isEmpty());
+        QVERIFY(settings.secretsWrittenHereForRecordedDevice(user));
+
+        RustSdkMatrixClient client(&settings);
+        QCOMPARE(client.recordedBrowserResumeDevice(server, authType),
+                 QStringLiteral("OLDDEVICE"));
+        QCOMPARE(client.recordedBrowserResumeDevice(
+                     server, oauth ? QStringLiteral("sso") : QStringLiteral("oauth")),
+                 QString{});
+
+        QSignalSpy failed(&client, &MatrixClient::loginFailed);
+        QSignalSpy blocked(&client, &RustSdkMatrixClient::localSessionBlocked);
+        Restore restore;
+        client.adoptBrowserSession(server, user, QStringLiteral("OLDDEVICE"),
+                                   oauth ? QStringLiteral("client-id") : QString(),
+                                   QStringLiteral("new-token"), QString(), authType,
+                                   restore.fn());
+        QCOMPARE(restore.calls, 1);
+        QCOMPARE(failed.count(), 0);
+        QCOMPARE(blocked.count(), 0);
+        QVERIFY(quarantinesOf(store).isEmpty());
+        QVERIFY(QFileInfo::exists(keys));
+        QCOMPARE(settings.accountRecord(user).value(QStringLiteral("deviceId")).toString(),
+                 QStringLiteral("OLDDEVICE"));
+#endif
+    }
+
+    void aBrowserSignInTheKeyringLostStillRefusesAnotherDevice()
+    {
+#ifndef ENABLE_RUST_SDK_BACKEND
+        QSKIP("Browser sign-in exists on the Rust backend only.");
+#else
+        InMemorySecretStore secrets;
+        SettingsManager settings;
+        settings.setSecretStore(&secrets);
+        const QString server = QStringLiteral("https://localhost:1");
+        const QString user = QStringLiteral("@nia:localhost:1");
+        QVERIFY(settings.saveSession(server, user, QStringLiteral("OLDDEVICE"),
+                                     QStringLiteral("old-token"), QString(),
+                                     QStringLiteral("oauth"),
+                                     QStringLiteral("client-id")));
+        const QString store = storeOf(user, server);
+        const QString keys = seedStore(store);
+        QVERIFY(!keys.isEmpty());
+
+        RustSdkMatrixClient client(&settings);
+        QCOMPARE(client.recordedBrowserResumeDevice(server, QStringLiteral("oauth")),
+                 QString{});
+        QVERIFY(secrets.clearAccountSecrets(user));
+        QCOMPARE(client.recordedBrowserResumeDevice(server, QStringLiteral("oauth")),
+                 QStringLiteral("OLDDEVICE"));
+
+        QSignalSpy failed(&client, &MatrixClient::loginFailed);
+        QSignalSpy blocked(&client, &RustSdkMatrixClient::localSessionBlocked);
+        Restore restore;
+        client.adoptBrowserSession(server, user, QStringLiteral("NEWDEVICE"),
+                                   QStringLiteral("client-id"),
+                                   QStringLiteral("new-token"), QString(),
+                                   QStringLiteral("oauth"), restore.fn());
+        QCOMPARE(restore.calls, 0);
+        QCOMPARE(failed.count(), 1);
+        QCOMPARE(blocked.count(), 1);
+        QCOMPARE(blocked.last().at(0).toString(),
+                 QStringLiteral("existing_store_requires_restore"));
+        QCOMPARE(blocked.last().at(1).toString(), user);
+        QVERIFY(quarantinesOf(store).isEmpty());
+        QVERIFY(QFileInfo::exists(keys));
+        QCOMPARE(settings.accountRecord(user).value(QStringLiteral("deviceId")).toString(),
+                 QStringLiteral("OLDDEVICE"));
+#endif
+    }
+
     void aSignInTheKeyringDoesNotTakeIsNotKept_data()
     {
         QTest::addColumn<bool>("locked");

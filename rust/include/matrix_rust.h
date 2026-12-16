@@ -161,11 +161,14 @@ char *mx_rust_oauth_discover(void *client, const char *homeserver);
 /* Enqueues `oauth_url` (open it in the system browser) or `oauth_failed`.
  * redirect_uri must be a loopback address; anything else is refused.
  * prompt_create non-zero asks the server's page to create an account
- * (prompt=create); only offered when discovery reported oauth_can_create. */
+ * (prompt=create); only offered when discovery reported oauth_can_create.
+ * device_id "" asks the server for a new device; otherwise the sign-in
+ * resumes that device, whose store the caller must already hold. */
 char *mx_rust_oauth_begin(void *client,
                           const char *homeserver,
                           const char *redirect_uri,
-                          int prompt_create);
+                          int prompt_create,
+                          const char *device_id);
 /* `callback` is the full redirect URI the loopback listener received. It
  * carries the authorization code — never log it. Enqueues `oauth_ok` (with
  * the canonical user/device and the session material) or `oauth_failed`. */
@@ -231,8 +234,11 @@ char *mx_rust_sso_begin(void *client,
                         const char *idp_id);
 /* Exchanges the loginToken for a session. THE TOKEN IS A CREDENTIAL: it is
  * never logged, never echoed into an error, and never returned. Enqueues
- * sso_ok (user_id, device_id, access_token, refresh_token) or sso_failed. */
-char *mx_rust_sso_finish(void *client, const char *login_token);
+ * sso_ok (user_id, device_id, access_token, refresh_token) or sso_failed.
+ * device_id "" asks the server for a new device; otherwise the sign-in
+ * resumes that device, whose store the caller must already hold. */
+char *mx_rust_sso_finish(void *client, const char *login_token,
+                         const char *device_id);
 /* Cancellation/timeout: releases the bootstrap client so a late callback
  * cannot complete an abandoned sign-in. */
 char *mx_rust_sso_abort(void *client);

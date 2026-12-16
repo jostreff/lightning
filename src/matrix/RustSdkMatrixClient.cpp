@@ -2078,11 +2078,45 @@ void RustSdkMatrixClient::endOAuthAttempt()
 {
     m_oauthInFlight = false;
     m_oauthHomeserver.clear();
+    m_browserResumeDeviceId.clear();
     if (m_oauthCallback) {
         m_oauthCallback->stop();
         m_oauthCallback->deleteLater();
         m_oauthCallback = nullptr;
     }
+}
+
+// The user id is unknown until the browser answers, so the device to ask
+// for is the unique saved account on this homeserver whose sign-in this
+// install wrote and the keyring no longer returns; ambiguous means none.
+QString RustSdkMatrixClient::recordedBrowserResumeDevice(
+    const QString &homeserver, const QString &authType) const
+{
+    if (!m_settings)
+        return {};
+    QString found;
+    for (const QString &userId : m_settings->savedAccountUserIds()) {
+        if (m_settings->authTypeFor(userId) != authType)
+            continue;
+        matrix::app_data::AccountIdentity saved;
+        matrix::app_data::AccountIdentity typed;
+        if (!m_settings->resolveSavedIdentity(userId, &saved)
+            || !matrix::app_data::resolveAccountIdentity(homeserver, userId, &typed)
+            || typed.homeserver != saved.homeserver)
+            continue;
+        const QString device = m_settings->accountRecord(userId)
+                                   .value(QStringLiteral("deviceId"))
+                                   .toString()
+                                   .trimmed();
+        if (device.isEmpty() || !QFileInfo::exists(saved.rustStorePath)
+            || !m_settings->accessTokenFor(userId).isEmpty()
+            || !m_settings->secretsWrittenHereForRecordedDevice(userId))
+            continue;
+        if (!found.isEmpty())
+            return {};
+        found = device;
+    }
+    return found;
 }
 
 void RustSdkMatrixClient::discoverAuthMethods(const QString &homeserver)
@@ -2185,12 +2219,16 @@ void RustSdkMatrixClient::startOAuthAttempt(const QString &homeserver,
 
     m_oauthInFlight = true;
     m_oauthHomeserver = hs;
+    m_browserResumeDeviceId = createAccount
+        ? QString{}
+        : recordedBrowserResumeDevice(hs, QStringLiteral("oauth"));
 
     const QByteArray hsBytes = hs.toUtf8();
     const QByteArray redirectBytes = m_oauthCallback->redirectUri().toUtf8();
+    const QByteArray deviceBytes = m_browserResumeDeviceId.toUtf8();
     const QString result = takeRustString(
         mx_rust_oauth_begin(m_authHandle, hsBytes.constData(), redirectBytes.constData(),
-                            createAccount ? 1 : 0));
+                            createAccount ? 1 : 0, deviceBytes.constData()));
     if (!result.isEmpty()) {
         endOAuthAttempt();
         releaseAuthHandle();
@@ -2311,8 +2349,9 @@ void RustSdkMatrixClient::beginSsoLogin(const QString &homeserver,
         if (!m_ssoInFlight || !m_authHandle)
             return;
         const QByteArray tokenBytes = loginToken.toUtf8();
-        const QString result =
-            takeRustString(mx_rust_sso_finish(m_authHandle, tokenBytes.constData()));
+        const QByteArray deviceBytes = m_browserResumeDeviceId.toUtf8();
+        const QString result = takeRustString(mx_rust_sso_finish(
+            m_authHandle, tokenBytes.constData(), deviceBytes.constData()));
         if (!result.isEmpty()) {
             endSsoAttempt();
             releaseAuthHandle();
@@ -2346,6 +2385,7 @@ void RustSdkMatrixClient::beginSsoLogin(const QString &homeserver,
 
     m_ssoInFlight = true;
     m_ssoHomeserver = hs;
+    m_browserResumeDeviceId = recordedBrowserResumeDevice(hs, QStringLiteral("sso"));
 
     const QByteArray hsBytes = hs.toUtf8();
     const QByteArray redirectBytes = m_ssoCallback->redirectUri().toUtf8();
@@ -2377,6 +2417,7 @@ void RustSdkMatrixClient::endSsoAttempt()
 {
     m_ssoInFlight = false;
     m_ssoHomeserver.clear();
+    m_browserResumeDeviceId.clear();
     if (m_ssoCallback) {
         m_ssoCallback->stop();
         m_ssoCallback->deleteLater();
@@ -2922,6 +2963,11 @@ void RustSdkMatrixClient::adoptBrowserSession(
         failWithBlockReason(reason, identity);
         return;
     }
+    if (storeExists && m_settings && m_settings->accessTokenFor(identity.userId).isEmpty()
+        && m_settings->secretsWrittenHereForRecordedDevice(identity.userId))
+        qCInfo(lcRust) << "browser sign-in resumes the device whose saved sign-in "
+                          "the keyring lost"
+                       << "slug=" << identity.effectiveStoreSlug();
 
     // Must be set before anything can emit login_failed: the failure handler
     // keys its store-slug rewrite and local-reset prompt on m_openingIdentity,

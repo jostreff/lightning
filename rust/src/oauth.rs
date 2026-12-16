@@ -535,17 +535,24 @@ pub unsafe extern "C" fn mx_rust_oauth_discover(
     })
 }
 
+fn requested_device_id(raw: &str) -> Option<OwnedDeviceId> {
+    let device = raw.trim();
+    (!device.is_empty()).then(|| OwnedDeviceId::from(device))
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn mx_rust_oauth_begin(
     ptr: *mut c_void,
     homeserver: *const c_char,
     redirect_uri: *const c_char,
     prompt_create: c_int,
+    device_id: *const c_char,
 ) -> *mut c_char {
     ffi_string(|| {
         let bridge = unsafe { bridge(ptr)? };
         let homeserver = unsafe { cstr_arg(homeserver) }?;
         let redirect_uri = unsafe { cstr_arg(redirect_uri) }?;
+        let device_id = requested_device_id(&unsafe { cstr_arg(device_id) }?);
 
         let redirect = Url::parse(&redirect_uri)
             .map_err(|err| format!("invalid OAuth redirect URI: {err}"))?;
@@ -605,7 +612,7 @@ pub unsafe extern "C" fn mx_rust_oauth_begin(
                 };
                 let mut built = with_prompt(client.oauth().login(
                     redirect.clone(),
-                    None,
+                    device_id.clone(),
                     Some(metadata.into()),
                     None,
                 ))
@@ -626,7 +633,7 @@ pub unsafe extern "C" fn mx_rust_oauth_begin(
                     }));
                     built = with_prompt(client.oauth().login(
                         request_redirect,
-                        None,
+                        device_id.clone(),
                         Some(retry_metadata.into()),
                         None,
                     ))
@@ -1744,12 +1751,14 @@ mod tests {
     fn oauth_ffi_begin(
         handle: *mut std::ffi::c_void,
         homeserver: &str,
+        device_id: &str,
     ) -> String {
         use std::ffi::CString;
         let hs = CString::new(homeserver).unwrap();
         let redirect = CString::new("http://127.0.0.1:18099/callback/abc").unwrap();
+        let device = CString::new(device_id).unwrap();
         let r = take_ffi_str(unsafe {
-            mx_rust_oauth_begin(handle, hs.as_ptr(), redirect.as_ptr(), 0)
+            mx_rust_oauth_begin(handle, hs.as_ptr(), redirect.as_ptr(), 0, device.as_ptr())
         });
         assert!(r.is_empty(), "oauth begin dispatch: {r}");
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
@@ -1836,7 +1845,7 @@ mod tests {
         let (homeserver, posts) = fake_oauth_server(true);
         let handle = mx_rust_oauth_bootstrap_create();
         assert!(!handle.is_null(), "bootstrap handle");
-        let auth_url = oauth_ffi_begin(handle, &homeserver);
+        let auth_url = oauth_ffi_begin(handle, &homeserver, "");
         let seen = oauth_ffi_finish(handle, &auth_url, false);
         unsafe { crate::mx_rust_destroy(handle) };
         let limited: Vec<&Value> =
@@ -1853,7 +1862,7 @@ mod tests {
         let (homeserver, posts) = fake_oauth_server(false);
         let handle = mx_rust_oauth_bootstrap_create();
         assert!(!handle.is_null(), "bootstrap handle");
-        let auth_url = oauth_ffi_begin(handle, &homeserver);
+        let auth_url = oauth_ffi_begin(handle, &homeserver, "");
         let started = std::time::Instant::now();
         let seen = oauth_ffi_finish(handle, &auth_url, true);
         let elapsed = started.elapsed();
@@ -1870,6 +1879,27 @@ mod tests {
             "no second token POST after the abort"
         );
         assert!(elapsed < Duration::from_secs(20), "abort took {elapsed:?}");
+    }
+
+    #[test]
+    fn oauth_begin_requests_the_recorded_device() {
+        let (homeserver, _posts) = fake_oauth_server(false);
+        let handle = mx_rust_oauth_bootstrap_create();
+        assert!(!handle.is_null(), "bootstrap handle");
+        let auth_url = oauth_ffi_begin(handle, &homeserver, " OLDDEVICE ");
+        unsafe { crate::mx_rust_destroy(handle) };
+        let url = Url::parse(&auth_url).expect("authorization URL");
+        let scope = url
+            .query_pairs()
+            .find(|(key, _)| key == "scope")
+            .map(|(_, value)| value.into_owned())
+            .unwrap_or_default();
+        assert!(
+            scope.split(' ').any(|s| s == "urn:matrix:client:device:OLDDEVICE"),
+            "authorization URL must request the recorded device: {scope} in {auth_url}"
+        );
+        assert_eq!(requested_device_id(""), None);
+        assert_eq!(requested_device_id("  "), None);
     }
 
     #[test]
