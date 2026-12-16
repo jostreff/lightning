@@ -72,6 +72,21 @@ mod keys {
 /// The database name.
 pub const DATABASE_NAME: &str = "matrix-sdk-event-cache.sqlite3";
 
+const UPSERT_EVENT_SQL: &str = "INSERT INTO events(room_id, event_id, event_type, session_id, content, relates_to, rel_type, timestamp, state_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) \
+     ON CONFLICT (event_id) DO UPDATE SET \
+         room_id = excluded.room_id, event_type = excluded.event_type, \
+         session_id = excluded.session_id, content = excluded.content, \
+         relates_to = excluded.relates_to, rel_type = excluded.rel_type, \
+         timestamp = excluded.timestamp, state_key = excluded.state_key \
+     WHERE events.room_id IS NOT excluded.room_id \
+        OR events.event_type IS NOT excluded.event_type \
+        OR events.session_id IS NOT excluded.session_id \
+        OR events.content IS NOT excluded.content \
+        OR events.relates_to IS NOT excluded.relates_to \
+        OR events.rel_type IS NOT excluded.rel_type \
+        OR events.timestamp IS NOT excluded.timestamp \
+        OR events.state_key IS NOT excluded.state_key";
+
 /// The string used to identify a chunk of type events, in the `type` field in
 /// the database.
 const CHUNK_TYPE_EVENT_TYPE_STRING: &str = "E";
@@ -880,15 +895,14 @@ impl EventCacheStore for SqliteEventCacheStore {
                             "INSERT INTO event_chunks(chunk_id, linked_chunk_id, event_id, position) VALUES (?, ?, ?, ?)"
                         )?;
 
-                        // Note: we use `OR REPLACE` here, because the event
-                        // might have been already inserted in the database.
+                        // Note: the upsert tolerates an already-inserted event
+                        // here, because the event might have been already
+                        // inserted in the database.
                         // This is the case when an event is deduplicated and
                         // moved to another position; or because it was inserted
                         // outside the context of a linked chunk (e.g. pinned
                         // event).
-                        let mut content_statement = txn.prepare(
-                            "INSERT OR REPLACE INTO events(room_id, event_id, event_type, session_id, content, relates_to, rel_type, timestamp, state_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-                        )?;
+                        let mut content_statement = txn.prepare(UPSERT_EVENT_SQL)?;
 
                         let invalid_event = |event: TimelineEvent| {
                             let Some(event_id) = event.event_id() else {
@@ -977,7 +991,7 @@ impl EventCacheStore for SqliteEventCacheStore {
 
                             let timestamp = event.timestamp.map(|ts| u64::from(ts.get()));
                             txn.execute(
-                                "INSERT OR REPLACE INTO events(room_id, event_id, event_type, session_id, content, relates_to, rel_type, timestamp, state_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                UPSERT_EVENT_SQL,
                                 (
                                     &hashed_room_id,
                                     &hashed_event_id,
@@ -996,7 +1010,7 @@ impl EventCacheStore for SqliteEventCacheStore {
                         {
                             // Replace the event at position `index` in chunk `chunk_id` by updating the event ID.
                             txn.execute(
-                                r#"UPDATE event_chunks SET event_id = ? WHERE linked_chunk_id = ? AND chunk_id = ? AND position = ?"#,
+                                r#"UPDATE event_chunks SET event_id = ?1 WHERE linked_chunk_id = ?2 AND chunk_id = ?3 AND position = ?4 AND event_id IS NOT ?1"#,
                                 (&hashed_event_id, &hashed_linked_chunk_id, chunk_id, index)
                             )?;
                         }
@@ -1916,7 +1930,7 @@ impl EventCacheStore for SqliteEventCacheStore {
             .with_immediate_transaction(move |txn| -> Result<_> {
                 let timestamp = event.timestamp.map(|ts| u64::from(ts.get()));
                 txn.execute(
-                    "INSERT OR REPLACE INTO events(room_id, event_id, event_type, session_id, content, relates_to, rel_type, timestamp, state_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    UPSERT_EVENT_SQL,
                     (
                         &hashed_room_id,
                         hashed_event_id,
