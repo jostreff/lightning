@@ -2257,6 +2257,9 @@ private Q_SLOTS:
         for (const QString &line : std::as_const(sweepLines))
             std::fprintf(stderr, "%s\n", qPrintable(line));
         std::fflush(stderr);
+        for (const QString &w : realWarnings(logs.messages()))
+            std::fprintf(stderr, "room-switch-warning: %s\n", qPrintable(w));
+        std::fflush(stderr);
         QCOMPARE(realWarnings(logs.messages()), QStringList{});
     }
 
