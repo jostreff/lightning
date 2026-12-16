@@ -165,6 +165,12 @@ private Q_SLOTS:
         settings.sync();
     }
 
+    void cleanup()
+    {
+        lightning::switchtrace::setEnabledForTest(false);
+        lightning::switchtrace::resetForTest();
+    }
+
     void largeAccountSwitchTimings()
     {
         AppController app(AppController::MockBackend);
@@ -239,8 +245,19 @@ private Q_SLOTS:
         qint64 secondS6Runs = -1;
         qint64 firstSyncMs = -1;
         qint64 secondSyncMs = -1;
+        qint64 firstSettledMs = -1;
+        qint64 secondSettledMs = -1;
+        qint64 firstS10Ms = -1;
+        qint64 secondS10Ms = -1;
+        int firstTimelineCloses = -1;
+        int secondTimelineCloses = -1;
+        int firstViewCloses = -1;
+        int secondViewCloses = -1;
         const auto runSwitch = [&](const QString &target, const char *label,
-                                   qint64 *s6RunsOut, qint64 *syncMsOut) {
+                                   qint64 *s6RunsOut, qint64 *syncMsOut,
+                                   qint64 *settledMsOut, qint64 *s10MsOut,
+                                   int *timelineClosesOut,
+                                   int *viewClosesOut) -> bool {
             lightning::switchtrace::resetForTest();
             mock->clearViewCallLogForTest();
             const int tokenReadsBefore = secrets.accessTokenReads();
@@ -254,18 +271,20 @@ private Q_SLOTS:
             drainGuard.start();
             while (app.accountSwitching() && drainGuard.elapsed() < 10000)
                 QTest::qWait(1);
-            QVERIFY(!app.accountSwitching());
-            QCOMPARE(app.auth()->currentUserId(), target);
             const qint64 settledMs = timer.elapsed();
+            const bool settled = !app.accountSwitching()
+                && app.auth()->currentUserId() == target;
             QTest::qWait(50);
             const auto rec = lightning::switchtrace::currentRecordForTest();
+            const int timelineCloses = mock->roomTimelineClosesForTest();
+            const int viewCloses = mock->roomViewClosesForTest();
             qInfo() << "ACCTSWITCH_MEASURE" << label
                     << "syncMs=" << syncMs
                     << "loginHookMs=" << hookMs
                     << "settledMs=" << settledMs
                     << "tokenReads=" << (secrets.accessTokenReads() - tokenReadsBefore)
-                    << "timelineCloses=" << mock->roomTimelineClosesForTest()
-                    << "viewCloses=" << mock->roomViewClosesForTest()
+                    << "timelineCloses=" << timelineCloses
+                    << "viewCloses=" << viewCloses
                     << "viewOpens=" << mock->roomViewOpensForTest()
                     << "s6Runs=" << rec.s6Runs
                     << "s1=" << rec.step(lightning::switchtrace::Step::S1)
@@ -276,6 +295,10 @@ private Q_SLOTS:
                     << "s10=" << rec.step(lightning::switchtrace::Step::S10);
             *s6RunsOut = rec.s6Runs;
             *syncMsOut = syncMs;
+            *settledMsOut = settledMs;
+            *s10MsOut = rec.step(lightning::switchtrace::Step::S10);
+            *timelineClosesOut = timelineCloses;
+            *viewClosesOut = viewCloses;
             measured.append(QStringLiteral(
                                 "%1 sync=%2 hook=%3 settled=%4 tokenReads=%5 "
                                 "timelineCloses=%6 viewCloses=%7 viewOpens=%8 "
@@ -283,8 +306,8 @@ private Q_SLOTS:
                                 .arg(QLatin1String(label))
                                 .arg(syncMs).arg(hookMs).arg(settledMs)
                                 .arg(secrets.accessTokenReads() - tokenReadsBefore)
-                                .arg(mock->roomTimelineClosesForTest())
-                                .arg(mock->roomViewClosesForTest())
+                                .arg(timelineCloses)
+                                .arg(viewCloses)
                                 .arg(mock->roomViewOpensForTest())
                                 .arg(rec.s6Runs)
                                 .arg(rec.step(lightning::switchtrace::Step::S1))
@@ -293,11 +316,16 @@ private Q_SLOTS:
                                 .arg(rec.step(lightning::switchtrace::Step::S4))
                                 .arg(rec.step(lightning::switchtrace::Step::S6))
                                 .arg(rec.step(lightning::switchtrace::Step::S10)));
+            return settled;
         };
 
         lightning::switchtrace::setEnabledForTest(true);
-        runSwitch(kBob, "A-to-B", &firstS6Runs, &firstSyncMs);
-        runSwitch(kAlice, "B-to-A", &secondS6Runs, &secondSyncMs);
+        QVERIFY(runSwitch(kBob, "A-to-B", &firstS6Runs, &firstSyncMs,
+                          &firstSettledMs, &firstS10Ms, &firstTimelineCloses,
+                          &firstViewCloses));
+        QVERIFY(runSwitch(kAlice, "B-to-A", &secondS6Runs, &secondSyncMs,
+                          &secondSettledMs, &secondS10Ms,
+                          &secondTimelineCloses, &secondViewCloses));
 
         {
             QElapsedTimer timer;
@@ -341,6 +369,15 @@ private Q_SLOTS:
                  measuredText.constData());
         QVERIFY2(firstSyncMs >= 0 && firstSyncMs < 500
                      && secondSyncMs >= 0 && secondSyncMs < 500,
+                 measuredText.constData());
+        QVERIFY2(firstTimelineCloses == 0 && secondTimelineCloses == 0
+                     && firstViewCloses == 0 && secondViewCloses == 0,
+                 measuredText.constData());
+        QVERIFY2(firstS10Ms >= 0 && firstS10Ms < 500
+                     && secondS10Ms >= 0 && secondS10Ms < 500,
+                 measuredText.constData());
+        QVERIFY2(firstSettledMs >= 0 && firstSettledMs < 1000
+                     && secondSettledMs >= 0 && secondSettledMs < 1000,
                  measuredText.constData());
     }
 
