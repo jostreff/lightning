@@ -95,11 +95,10 @@ QtObject {
         property string lastOpened: ""
         property int openCalls: 0
         property int threadActivityRevision: 0
-        property int catchUpCalls: 0
-        property int threadActivityCalls: 0
+        property var callCounts: ({ catchUp: 0, threadActivity: 0 })
         property var digest: ({ total: 0 })
-        function catchUp() { catchUpCalls += 1; return digest }
-        function threadActivity(scope) { threadActivityCalls += 1; return [] }
+        function catchUp() { callCounts.catchUp += 1; return digest }
+        function threadActivity(scope) { callCounts.threadActivity += 1; return [] }
         function refreshThreadFollowing() {}
         property string lastOpenedEvent: ""
         function openEvent(r, e, t) { lastOpenedEvent = r + "|" + e + "|" + t }
@@ -1243,15 +1242,18 @@ private Q_SLOTS:
         QVERIFY(make(f, false));
         f.activity->setProperty("filter", QStringLiteral("threads"));
         settle();
-        const int catchUps = f.activity->property("catchUpCalls").toInt();
-        const int threadRows = f.activity->property("threadActivityCalls").toInt();
+        const auto calls = [&f](const QString &name) {
+            return f.activity->property("callCounts").value<QVariantMap>().value(name).toInt();
+        };
+        const int catchUps = calls(QStringLiteral("catchUp"));
+        const int threadRows = calls(QStringLiteral("threadActivity"));
         f.activity->setProperty("threadActivityRevision", 41);
         settle();
-        QCOMPARE(f.activity->property("catchUpCalls").toInt(), catchUps);
-        QCOMPARE(f.activity->property("threadActivityCalls").toInt(), threadRows);
+        QCOMPARE(calls(QStringLiteral("catchUp")), catchUps);
+        QCOMPARE(calls(QStringLiteral("threadActivity")), threadRows);
         QMetaObject::invokeMethod(f.panel, "openThreads");
         settle();
-        QVERIFY(f.activity->property("threadActivityCalls").toInt() > threadRows);
+        QVERIFY(calls(QStringLiteral("threadActivity")) > threadRows);
         QVERIFY2(f.warnings.isEmpty(), qPrintable(f.warnings.join('\n')));
     }
 

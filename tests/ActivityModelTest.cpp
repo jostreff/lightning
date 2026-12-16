@@ -3032,7 +3032,7 @@ private Q_SLOTS:
         QElapsedTimer timer;
         timer.start();
         const QVariantList rows = h.model.threadActivity(QStringLiteral("all"));
-        qInfo() << "threadActivity(all) rows=" << rows.size()
+        qWarning() << "threadActivity(all) rows=" << rows.size()
                 << "timelineCalls=" << h.client.timelineCalls
                 << "ms=" << timer.elapsed();
         QCOMPARE(rows.size(), rooms * 3 + 15);
@@ -3103,7 +3103,7 @@ private Q_SLOTS:
         QElapsedTimer timer;
         timer.start();
         h.model.refreshThreadFollowing();
-        qInfo() << "refreshThreadFollowing queries=" << h.client.threadQueries.size()
+        qWarning() << "refreshThreadFollowing queries=" << h.client.threadQueries.size()
                 << "timelineCalls=" << h.client.timelineCalls
                 << "ms=" << timer.elapsed();
         QCOMPARE(h.client.timelineCalls, 0);
@@ -3202,7 +3202,7 @@ private Q_SLOTS:
             QElapsedTimer timer;
             timer.start();
             fn();
-            qInfo() << "perfSweep" << name << "ms=" << timer.elapsed();
+            qWarning() << "perfSweep" << name << "ms=" << timer.elapsed();
             QVERIFY2(timer.elapsed() < 5000, name);
         };
         measure("threadActivity(all)", [&] { h.model.threadActivity(QStringLiteral("all")); });
