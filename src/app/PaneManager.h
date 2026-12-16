@@ -127,6 +127,7 @@ private:
         bool threadFailed = false;
         bool panelOwned = false;
         bool hydrating = false;
+        bool timelineHeld = false;
         QString threadRoot;
         QString membershipLoss;
     };
@@ -136,7 +137,7 @@ private:
     void rebuildVisibility();
     void rebuildBackendViews();
     void syncThread(Entry &entry);
-    void hideEntry(Entry &entry);
+    void hideEntry(Entry &entry, bool keepTimeline = false);
     void showEntry(Entry &entry);
     void coverEntry(Entry &entry);
     void uncoverEntry(Entry &entry);

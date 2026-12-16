@@ -224,6 +224,37 @@ private Q_SLOTS:
                                 .arg(openedAfterMs)));
     }
 
+    void coldFillPresentsRowsAlreadyHereWithoutWaitingForTheFill()
+    {
+        AppController controller(AppController::MockBackend);
+        QVERIFY(login(controller));
+        auto *mock = controller.findChild<MockMatrixClient *>();
+        QVERIFY(mock != nullptr);
+        mock->setPaginationDelayForTest(3000);
+
+        controller.setCurrentRoomId(kRoom);
+        Pane pane;
+        QVERIFY(createPane(controller, pane));
+
+        mock->resetTimelineForTest(
+            kRoom, { makeText(QStringLiteral("@alice:mock.local"),
+                              QStringLiteral("latest one"), 120),
+                     makeText(QStringLiteral("@bob:mock.local"),
+                              QStringLiteral("latest two"), 60) },
+            2);
+        QCOMPARE(pane.timeline->property("presentationReady").toBool(), false);
+
+        QTRY_VERIFY_WITH_TIMEOUT(
+            pane.timeline->property("presentationReady").toBool(), 1000);
+        QCOMPARE(controller.timeline()->rowCount(), 2);
+        auto *loading = pane.root->findChild<QQuickItem *>(
+            QStringLiteral("timelineLoadingSurface"));
+        QVERIFY(loading != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT(!loading->isVisible(), 1000);
+        QTRY_COMPARE_WITH_TIMEOUT(pane.timeline->opacity(), 1.0, 1000);
+        QCOMPARE(pane.warnings, QStringList{});
+    }
+
     void offlineCachedRoomPresentsWithoutWaitingForFill()
     {
         AppController controller(AppController::MockBackend);

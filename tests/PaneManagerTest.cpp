@@ -1315,6 +1315,31 @@ private Q_SLOTS:
         QVERIFY(mock->openRoomViews().contains(kRoomA));
     }
 
+    void settingsCoverKeepsTheBoundTimeline()
+    {
+        AppController app(AppController::MockBackend, false,
+                          inMemoryKeyring());
+        QVERIFY(signIn(app, kAlice));
+        auto *mock = app.findChild<MockMatrixClient *>();
+        QVERIFY(mock);
+        app.setCurrentRoomId(kRoomA);
+        ConversationPane *pane = app.focusedPane();
+        QVERIFY(pane);
+        QTRY_VERIFY_WITH_TIMEOUT(pane->timeline()->rowCount() > 0, 3000);
+        const int rows = pane->timeline()->rowCount();
+        QCOMPARE(pane->timeline()->roomId(), kRoomA);
+
+        app.showSettings();
+        QVERIFY(!pane->isVisible());
+        QCOMPARE(pane->timeline()->roomId(), kRoomA);
+        QCOMPARE(pane->timeline()->rowCount(), rows);
+
+        QVERIFY(app.showMain());
+        QVERIFY(pane->isVisible());
+        QCOMPARE(pane->timeline()->roomId(), kRoomA);
+        QCOMPARE(pane->timeline()->rowCount(), rows);
+    }
+
     void settingsHiddenPaneIsNotVisibleAtLatest()
     {
         AppController app(AppController::MockBackend, false, inMemoryKeyring());
