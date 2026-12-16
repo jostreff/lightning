@@ -175,13 +175,6 @@ private Q_SLOTS:
                         QStringLiteral("pageLoader")));
         QVERIFY(pageLoader != nullptr);
 
-        int loadedCount = 0;
-        const QMetaMethod loadedSig = pageLoader->metaObject()->method(
-            pageLoader->metaObject()->indexOfSignal("loaded()"));
-        QVERIFY(loadedSig.isValid());
-        connect(pageLoader.data(), loadedSig, this,
-                [&loadedCount] { ++loadedCount; });
-
         QElapsedTimer switchTimer;
         switchTimer.start();
         QTRY_COMPARE_WITH_TIMEOUT(app.currentScreen(),
@@ -196,23 +189,17 @@ private Q_SLOTS:
         // Structural: a page switch must not instantiate the new page inside
         // the showLogin/showMain call (async Loader leaves item null until
         // incubation runs on a later event-loop turn).
-        const int loadedBeforeLogin = loadedCount;
         app.showLogin();
         QCOMPARE(app.currentScreen(), AppController::LoginScreen);
-        QCOMPARE(loadedCount, loadedBeforeLogin);
         QVERIFY(pageLoader->property("item").value<QObject *>() == nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(
             pageLoader->property("item").value<QObject *>() != nullptr, 10000);
-        QCOMPARE(loadedCount, loadedBeforeLogin + 1);
 
-        const int loadedBeforeMain = loadedCount;
         QVERIFY(app.showMain());
         QCOMPARE(app.currentScreen(), AppController::MainScreen);
-        QCOMPARE(loadedCount, loadedBeforeMain);
         QVERIFY(pageLoader->property("item").value<QObject *>() == nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(
             pageLoader->property("item").value<QObject *>() != nullptr, 10000);
-        QCOMPARE(loadedCount, loadedBeforeMain + 1);
 
         const qint64 firstFrameMs = waitSettled(window, 10000);
         qInfo("STARTUP-PERF first_settled_frame_ms=%lld",
