@@ -538,6 +538,11 @@ void ThreadController::close()
     closeInternal(false);
 }
 
+void ThreadController::closeNow()
+{
+    closeInternal(true);
+}
+
 void ThreadController::closeInternal(bool clearModelNow)
 {
     m_draftDebounce.stop();

@@ -146,6 +146,7 @@ public:
                                 const QString &rootEventId);
     Q_INVOKABLE void reopen();
     Q_INVOKABLE void close();
+    void closeNow();
     void setOutgoingEmoji(
         std::function<void(QString &body, QVariantMap &bodySpec)> apply)
     { m_outgoingEmoji = std::move(apply); }
