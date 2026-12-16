@@ -77,13 +77,15 @@ ColumnLayout {
         d.failMessage = ""
     }
 
-    onVisibleChanged: {
-        if (!visible && !d.running) {
+    function wipeSecrets() {
+        if (!d.running) {
             d.outcome = ""
             d.failMessage = ""
             field.text = ""
         }
     }
+
+    onVisibleChanged: if (!visible) wipeSecrets()
 
     Label {
         objectName: root.fieldObjectName + "Interrupted"

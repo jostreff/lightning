@@ -18,6 +18,22 @@ Item {
             app.backup.dismissRecoveryKey()
         if (root.backupCardRef)
             root.backupCardRef.pendingConfirm = ""
+        if (root.changePasswordRef)
+            root.changePasswordRef.wipe()
+        if (root.crossSigningRef)
+            root.crossSigningRef.wipeSecrets()
+        if (root.roomKeyExportRef)
+            root.roomKeyExportRef.wipe()
+        if (root.recoveryEntryRef)
+            root.recoveryEntryRef.wipeSecrets()
+        if (root.healthRecoveryEntryRef)
+            root.healthRecoveryEntryRef.wipeSecrets()
+        if (root.sessionsRecoveryEntryRef)
+            root.sessionsRecoveryEntryRef.wipeSecrets()
+        if (root.plainVerifyRecoveryEntryRef)
+            root.plainVerifyRecoveryEntryRef.wipeSecrets()
+        if (root.deactivateRef)
+            root.deactivateRef.wipe()
     }
     readonly property string storeProtectionState:
         (typeof app !== "undefined" && app && app.storeProtectionState)
@@ -78,7 +94,6 @@ Item {
     onVisibleChanged: {
         if (!visible) {
             root.forgetTransientBackupState()
-            root.keptSections = []
             root.anchorCache = ({})
             if (settingsSearchField)
                 settingsSearchField.text = ""
@@ -1228,6 +1243,9 @@ Item {
             return node
         var kids = node.children
         for (var i = 0; i < kids.length; ++i) {
+            // setSource marks a Loader; a hidden one's kept section holds no shown anchor.
+            if (!kids[i].visible && typeof kids[i].setSource === "function")
+                continue
             var hit = root.findInPane(kids[i], name)
             if (hit)
                 return hit
@@ -1244,7 +1262,7 @@ Item {
         // Repeat until the pane holds still: a section change relayouts the
         // pane in the polish pass before the next frame, so the first y read
         // can be stale. One frame apart, stopping when two passes agree,
-        // bounded at twelve.
+        // bounded at sixty-four so a late-incubated section is found.
         searchRevealSettle.ticks = 0
         searchRevealSettle.lastTop = -1
         searchRevealSettle.restart()
@@ -1650,15 +1668,20 @@ Item {
         property real lastTop: -1
         onTriggered: {
             var top = root.applySearchReveal(false)
-            if (top < 0 || (lastTop >= 0 && Math.abs(top - lastTop) < 0.5)
-                || ++ticks >= 12) {
+            if (top >= 0 && lastTop < 0)
+                root.applySearchReveal(true)
+            var settled = top >= 0 && lastTop >= 0
+                          && Math.abs(top - lastTop) < 0.5
+            ++ticks
+            if (settled || ticks >= 64) {
                 root.outlinePinnedY = contentFlick.contentY
                 running = false
                 ticks = 0
                 lastTop = -1
                 return
             }
-            lastTop = top
+            if (top >= 0)
+                lastTop = top
         }
     }
 
@@ -2008,6 +2031,7 @@ Item {
     }
 
     property string section: "account"
+    // Kept across closes: clearing on hide destroys every visited section on the close frame and rebuilds it on the next visit.
     property var keptSections: []
     function sectionLive(key) {
         return root.section === key || root.keptSections.indexOf(key) >= 0
@@ -2016,6 +2040,14 @@ Item {
     property var nameColorPickerRef: null
     property var backupCardRef: null
     property var storeUnlockDialogRef: null
+    property var changePasswordRef: null
+    property var crossSigningRef: null
+    property var roomKeyExportRef: null
+    property var recoveryEntryRef: null
+    property var healthRecoveryEntryRef: null
+    property var sessionsRecoveryEntryRef: null
+    property var plainVerifyRecoveryEntryRef: null
+    property var deactivateRef: null
 
     readonly property bool navNarrow: root.width < 720
     property bool navOpenAtNarrow: false
@@ -3221,6 +3253,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("appearance")
+                        asynchronous: true
                         visible: root.section === "appearance"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -3669,6 +3702,7 @@ Item {
                             id: themeEditorLoader
                             objectName: "themeEditorLoader"
                             active: false
+                            // Synchronous: async incubation breaks the preview-walk cases (~250 ms to open).
                             sourceComponent: ThemeEditorDialog {
                                 initialRole: root.themeEditorStartRole
                             }
@@ -4424,6 +4458,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("appearance")
+                        asynchronous: true
                         visible: root.section === "appearance"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -4493,6 +4528,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("appearance")
+                        asynchronous: true
                         visible: root.section === "appearance"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -4763,6 +4799,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("layout")
+                        asynchronous: true
                         visible: root.section === "layout"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -5444,6 +5481,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("chat")
+                        asynchronous: true
                         visible: root.section === "chat"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -6431,6 +6469,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("shortcuts")
+                        asynchronous: true
                         visible: root.section === "shortcuts"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -6767,7 +6806,7 @@ Item {
                                             active: model.shortcutCategory
                                                     === shortcutCategoryCard.modelData.label
                                             visible: active
-                                            asynchronous: root.section !== "shortcuts"
+                                            asynchronous: true
                                             Layout.fillWidth: true
                                             sourceComponent: ShortcutRow {
                                                 // ShortcutRegistry::roleNames prefixes
@@ -6837,6 +6876,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("privacy")
+                        asynchronous: true
                         visible: root.section === "privacy"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -8411,6 +8451,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("notifications")
+                        asynchronous: true
                         visible: root.section === "notifications"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -8900,6 +8941,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("sound")
+                        asynchronous: true
                         visible: root.section === "sound"
                         sourceComponent: ColumnLayout {
                         NoiseSuppressionSelector {
@@ -9427,6 +9469,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("account")
+                        asynchronous: true
                         visible: root.section === "account"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -10481,7 +10524,10 @@ Item {
                             visible: !!app.passwordChange
                                      && app.passwordChange.available
                             ChangePasswordSection {
+                                id: changePasswordSectionItem
                                 width: parent.width
+                                Component.onCompleted: root.changePasswordRef = changePasswordSectionItem
+                                Component.onDestruction: root.changePasswordRef = null
                             }
                         }
 
@@ -10499,7 +10545,10 @@ Item {
                             visible: !!app.accountManagement
                                      && app.accountManagement.available
                             DeactivateAccountSection {
+                                id: deactivateSectionItem
                                 width: parent.width
+                                Component.onCompleted: root.deactivateRef = deactivateSectionItem
+                                Component.onDestruction: root.deactivateRef = null
                             }
                         }
 
@@ -10571,6 +10620,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("privacy")
+                        asynchronous: true
                         visible: root.section === "privacy"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -11254,6 +11304,8 @@ Item {
                                     visible: false
                                     fieldObjectName: "healthRecoveryField"
                                     buttonText: qsTr("Use recovery key")
+                                    Component.onCompleted: root.healthRecoveryEntryRef = healthRecoveryEntry
+                                    Component.onDestruction: root.healthRecoveryEntryRef = null
                                 }
                                 Label {
                                     font.pixelSize: AppTheme.textBody
@@ -11464,6 +11516,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("sessions")
+                        asynchronous: true
                         visible: root.section === "sessions"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -11950,6 +12003,8 @@ Item {
                                     Layout.fillWidth: true
                                     fieldObjectName: "sessionsRecoveryField"
                                     buttonText: qsTr("Use recovery key")
+                                    Component.onCompleted: root.sessionsRecoveryEntryRef = sessionsRecoveryEntry
+                                    Component.onDestruction: root.sessionsRecoveryEntryRef = null
                                 }
                             }
                         }
@@ -12455,6 +12510,8 @@ Item {
                                     visible: false
                                     fieldObjectName: "plainVerifyRecoveryField"
                                     buttonText: qsTr("Use recovery key")
+                                    Component.onCompleted: root.plainVerifyRecoveryEntryRef = plainVerifyRecoveryEntry
+                                    Component.onDestruction: root.plainVerifyRecoveryEntryRef = null
                                 }
 
                                 Pane {
@@ -12529,13 +12586,17 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("privacy")
+                        asynchronous: true
                         visible: root.section === "privacy"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
                         spacing: AppTheme.spacing12
 
                         CrossSigningSetupCard {
+                            id: crossSigningCardItem
                             Layout.fillWidth: true
+                            Component.onCompleted: root.crossSigningRef = crossSigningCardItem
+                            Component.onDestruction: root.crossSigningRef = null
                         }
 
                         SettingsCard {
@@ -12575,14 +12636,19 @@ Item {
                                     Layout.fillWidth: true
                                     fieldObjectName: "recoveryInputField"
                                     buttonText: qsTr("Restore keys")
+                                    Component.onCompleted: root.recoveryEntryRef = recoveryEntry
+                                    Component.onDestruction: root.recoveryEntryRef = null
                                 }
 
                                 RoomKeyImportPanel {
                                     Layout.fillWidth: true
                                 }
                                 RoomKeyExportSection {
+                                    id: roomKeyExportItem
                                     Layout.fillWidth: true
                                     Layout.topMargin: AppTheme.spacing8
+                                    Component.onCompleted: root.roomKeyExportRef = roomKeyExportItem
+                                    Component.onDestruction: root.roomKeyExportRef = null
                                 }
 
                                 Label {
@@ -12861,6 +12927,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("labs")
+                        asynchronous: true
                         visible: root.section === "labs"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -13252,6 +13319,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("about")
+                        asynchronous: true
                         visible: root.section === "about"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true

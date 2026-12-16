@@ -20,6 +20,22 @@ ColumnLayout {
         selectedFileName = ""
         importPassphraseField.text = ""
     }
+    // Only the section Loader and the Settings screen gate this.
+    readonly property bool shown: {
+        if (!root.visible)
+            return false
+        var node = root.parent
+        while (node) {
+            if (node.objectName === "settingsScreenRoot")
+                return node.visible && (!Window.window || Window.window.visible)
+            if (typeof node.setSource === "function" && !node.visible)
+                return false
+            node = node.parent
+        }
+        return !Window.window || Window.window.visible
+    }
+    onShownChanged: if (!shown && !root.running)
+        root.clearSelection()
 
     Label {
         font.pixelSize: AppTheme.textBody
@@ -71,6 +87,7 @@ ColumnLayout {
         AppTextField {
             storm: true
             id: importPassphraseField
+            objectName: "roomKeyImportPassphraseField"
             Layout.fillWidth: true
             echoMode: TextInput.Password
             placeholderText: qsTr("Export passphrase")
