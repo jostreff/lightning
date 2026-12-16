@@ -42,8 +42,19 @@ BuildRequires:  ninja
 BuildRequires:  gcc-c++
 BuildRequires:  cargo
 BuildRequires:  rust
+# OpenSSL's Configure, run by openssl-src for the SQLCipher feature.
+BuildRequires:  perl(FindBin)
+BuildRequires:  perl(IPC::Cmd)
+BuildRequires:  perl(File::Compare)
+BuildRequires:  perl(File::Copy)
+BuildRequires:  perl(Getopt::Std)
+BuildRequires:  perl(File::Path)
+BuildRequires:  perl(Pod::Usage)
+BuildRequires:  perl(POSIX)
+BuildRequires:  perl(lib)
 BuildRequires:  pkgconfig
 BuildRequires:  cmake(Qt6Core) >= 6.5
+BuildRequires:  cmake(Qt6Concurrent)
 BuildRequires:  cmake(Qt6DBus)
 BuildRequires:  cmake(Qt6Gui)
 BuildRequires:  cmake(Qt6LinguistTools)
@@ -77,6 +88,16 @@ BuildRequires:  ninja-build
 BuildRequires:  gcc-c++
 BuildRequires:  cargo
 BuildRequires:  rust
+# OpenSSL's Configure, run by openssl-src for the SQLCipher feature.
+BuildRequires:  perl(FindBin)
+BuildRequires:  perl(IPC::Cmd)
+BuildRequires:  perl(File::Compare)
+BuildRequires:  perl(File::Copy)
+BuildRequires:  perl(Getopt::Std)
+BuildRequires:  perl(File::Path)
+BuildRequires:  perl(Pod::Usage)
+BuildRequires:  perl(POSIX)
+BuildRequires:  perl(lib)
 BuildRequires:  pkgconf-pkg-config
 BuildRequires:  qt6-qtbase-devel >= 6.5
 BuildRequires:  qt6-qtbase-private-devel

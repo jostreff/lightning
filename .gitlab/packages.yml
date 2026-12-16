@@ -102,6 +102,8 @@ variables:
     qt6-qtsvg-devel qt6-qttools-devel rpm-build sqlite-devel zstd
     gstreamer1-devel gstreamer1-plugins-base-devel
     gstreamer1-plugins-bad-free-devel
+  # OpenSSL's Configure, run by openssl-src for the SQLCipher feature.
+  - dnf install -y perl-FindBin perl-IPC-Cmd perl-File-Compare perl-File-Copy perl-Getopt-Std perl-File-Path perl-Pod-Usage perl-POSIX perl-lib
 
 .pkg-appimage-build-deps: &pkg-appimage-build-deps
   - apt-get update
