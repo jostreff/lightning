@@ -1258,8 +1258,6 @@ Popup {
             id: thumbStrip
             objectName: "viewerThumbnailStrip"
             orientation: ListView.Horizontal
-            // Pool delegates the strip scrolls out instead of recreating them on the way back.
-            reuseItems: true
             model: viewer.entries
             spacing: 4
             clip: true
