@@ -3224,6 +3224,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("appearance")
+                        asynchronous: true
                         visible: root.section === "appearance"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -3672,6 +3673,7 @@ Item {
                             id: themeEditorLoader
                             objectName: "themeEditorLoader"
                             active: false
+                            asynchronous: true
                             sourceComponent: ThemeEditorDialog {
                                 initialRole: root.themeEditorStartRole
                             }
@@ -4427,6 +4429,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("appearance")
+                        asynchronous: true
                         visible: root.section === "appearance"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -4496,6 +4499,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("appearance")
+                        asynchronous: true
                         visible: root.section === "appearance"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -4766,6 +4770,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("layout")
+                        asynchronous: true
                         visible: root.section === "layout"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -5447,6 +5452,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("chat")
+                        asynchronous: true
                         visible: root.section === "chat"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -6434,6 +6440,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("shortcuts")
+                        asynchronous: true
                         visible: root.section === "shortcuts"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -6770,7 +6777,7 @@ Item {
                                             active: model.shortcutCategory
                                                     === shortcutCategoryCard.modelData.label
                                             visible: active
-                                            asynchronous: root.section !== "shortcuts"
+                                            asynchronous: true
                                             Layout.fillWidth: true
                                             sourceComponent: ShortcutRow {
                                                 // ShortcutRegistry::roleNames prefixes
@@ -6840,6 +6847,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("privacy")
+                        asynchronous: true
                         visible: root.section === "privacy"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -8414,6 +8422,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("notifications")
+                        asynchronous: true
                         visible: root.section === "notifications"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -8903,6 +8912,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("sound")
+                        asynchronous: true
                         visible: root.section === "sound"
                         sourceComponent: ColumnLayout {
                         NoiseSuppressionSelector {
@@ -9430,6 +9440,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("account")
+                        asynchronous: true
                         visible: root.section === "account"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -10574,6 +10585,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("privacy")
+                        asynchronous: true
                         visible: root.section === "privacy"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -11467,6 +11479,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("sessions")
+                        asynchronous: true
                         visible: root.section === "sessions"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -12532,6 +12545,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("privacy")
+                        asynchronous: true
                         visible: root.section === "privacy"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -12864,6 +12878,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("labs")
+                        asynchronous: true
                         visible: root.section === "labs"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true
@@ -13255,6 +13270,7 @@ Item {
                     Loader {
                         Layout.fillWidth: true
                         active: root.sectionLive("about")
+                        asynchronous: true
                         visible: root.section === "about"
                         sourceComponent: ColumnLayout {
                         Layout.fillWidth: true

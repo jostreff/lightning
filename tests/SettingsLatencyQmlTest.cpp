@@ -163,11 +163,20 @@ private slots:
 
         timer.start();
         m_controller->showSettings();
-        const qint64 openMs = settleMs(timer);
-        logMs("open-first", openMs);
+        settleMs(timer);
         QTRY_VERIFY_WITH_TIMEOUT(screen(), 5000);
+        logMs("open-first", timer.elapsed());
         QCOMPARE(int(m_controller->currentScreen()),
                  int(AppController::SettingsScreen));
+
+        QVERIFY2(!item("noiseSuppressionCard"),
+                 "the Labs section was already built before its first visit");
+        timer.start();
+        m_controller->showSettingsSection(QStringLiteral("labs"));
+        QVERIFY2(!item("noiseSuppressionCard"),
+                 "switching to Labs built its section synchronously");
+        QTRY_VERIFY_WITH_TIMEOUT(item("noiseSuppressionCard"), 5000);
+        logMs("visit-labs-async", timer.elapsed());
 
         struct SectionCase {
             const char *key;
@@ -191,15 +200,15 @@ private slots:
             timer.start();
             m_controller->showSettingsSection(
                 QString::fromLatin1(section.key));
-            const qint64 ms = settleMs(timer);
-            logMs(qPrintable(QStringLiteral("visit-%1").arg(
-                                 QLatin1String(section.key))),
-                  ms);
-            QTRY_VERIFY_WITH_TIMEOUT(item(section.marker), 3000);
+            settleMs(timer);
+            QTRY_VERIFY_WITH_TIMEOUT(item(section.marker), 5000);
             if (QLatin1String(section.key) == QLatin1String("shortcuts")) {
                 QTRY_VERIFY_WITH_TIMEOUT(
-                    item("shortcutRow_dialog.previousItem"), 3000);
+                    item("shortcutRow_dialog.previousItem"), 5000);
             }
+            logMs(qPrintable(QStringLiteral("visit-%1").arg(
+                                 QLatin1String(section.key))),
+                  timer.elapsed());
         }
 
         QPointer<QQuickItem> privacyItem = item("videoPrefetchCheck");
@@ -235,6 +244,7 @@ private slots:
         timer.start();
         QTest::qWait(120);
         QCoreApplication::processEvents();
+        QCOMPARE(screen()->property("outlineActive").toInt(), 0);
         logMs(invoked ? "outline-settle-after-switch"
                       : "outline-settle (refreshOutlineActive not invokable)",
               timer.elapsed());
@@ -285,6 +295,63 @@ private slots:
         m_controller->showMain();
         QCoreApplication::processEvents();
         writeLatencyFile();
+    }
+
+    void closingSettingsWipesSectionSecrets()
+    {
+        m_controller->showSettingsSection(QStringLiteral("privacy"));
+        QTRY_VERIFY_WITH_TIMEOUT(item("appLockSettingsSection"), 5000);
+        auto *appLock = item("appLockSettingsSection");
+        QVERIFY(appLock);
+        QVERIFY(QMetaObject::invokeMethod(
+            appLock, "begin", Q_ARG(QVariant, QStringLiteral("enable"))));
+        QTRY_VERIFY_WITH_TIMEOUT(item("appLockNewField"), 5000);
+        item("appLockNewField")->setProperty(
+            QStringLiteral("text"), QStringLiteral("secret-new-passcode"));
+        QCOMPARE(item("appLockSettingsSection")->property("editorMode").toString(),
+                 QStringLiteral("enable"));
+
+        m_controller->showSettingsSection(QStringLiteral("account"));
+        QTRY_VERIFY_WITH_TIMEOUT(item("networkRoutePasswordField"), 5000);
+        item("networkRoutePasswordField")->setProperty(
+            QStringLiteral("text"), QStringLiteral("proxy-secret"));
+
+        m_controller->showSettingsSection(QStringLiteral("privacy"));
+        QTRY_VERIFY_WITH_TIMEOUT(item("roomKeyImportPanel"), 5000);
+        auto *importPanel = item("roomKeyImportPanel");
+        QVERIFY(importPanel);
+        importPanel->setProperty(
+            QStringLiteral("selectedFileUrl"),
+            QUrl(QStringLiteral("file:///tmp/keys.lightning-export")));
+        QCoreApplication::processEvents();
+        QTRY_VERIFY_WITH_TIMEOUT(item("roomKeyImportPassphraseField"), 5000);
+        item("roomKeyImportPassphraseField")->setProperty(
+            QStringLiteral("text"), QStringLiteral("import-secret"));
+
+        auto *closeButton = item("settingsCloseButton");
+        QVERIFY(closeButton);
+        clickItem(closeButton);
+        QTRY_COMPARE_WITH_TIMEOUT(int(m_controller->currentScreen()),
+                                  int(AppController::MainScreen), 3000);
+
+        m_controller->showSettingsSection(QStringLiteral("privacy"));
+        QTRY_VERIFY_WITH_TIMEOUT(item("appLockSettingsSection"), 5000);
+        QCOMPARE(item("appLockSettingsSection")->property("editorMode").toString(),
+                 QStringLiteral(""));
+        QCOMPARE(item("appLockNewField")->property("text").toString(),
+                 QStringLiteral(""));
+        QCOMPARE(item("roomKeyImportPassphraseField")->property("text").toString(),
+                 QStringLiteral(""));
+        QCOMPARE(item("roomKeyImportPanel")->property("selectedFileUrl").toString(),
+                 QStringLiteral(""));
+
+        m_controller->showSettingsSection(QStringLiteral("account"));
+        QTRY_VERIFY_WITH_TIMEOUT(item("networkRoutePasswordField"), 5000);
+        QCOMPARE(item("networkRoutePasswordField")->property("text").toString(),
+                 QStringLiteral(""));
+
+        m_controller->showMain();
+        QCoreApplication::processEvents();
     }
 };
 

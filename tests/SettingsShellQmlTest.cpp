@@ -405,7 +405,9 @@ private slots:
         m_controller->showSettings();
         m_controller->showSettingsSection(QStringLiteral("privacy"));
         QCoreApplication::processEvents();
-        auto *autoplay = item("gifAutoplayCombo");
+        QQuickItem *autoplay = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((autoplay = item("gifAutoplayCombo")) != nullptr,
+                                 5000);
         auto *rating = item("gifRatingCombo");
         auto *provider = item("gifProviderCombo");
         QVERIFY(autoplay && rating && provider);
@@ -435,7 +437,8 @@ private slots:
         const Case privacy[] = { { "readReceiptModeCombo", 1 } };
         int checked = 0;
         for (const Case &c : privacy) {
-            auto *combo = item(c.name);
+            QQuickItem *combo = nullptr;
+            QTRY_VERIFY_WITH_TIMEOUT((combo = item(c.name)) != nullptr, 5000);
             QVERIFY2(combo, c.name);
             QTRY_COMPARE_WITH_TIMEOUT(combo->property("currentIndex").toInt(),
                                       c.expected, 3000);
@@ -444,7 +447,8 @@ private slots:
         QCoreApplication::processEvents();
         const Case notif[] = { { "notificationPreviewCombo", 2 } };
         for (const Case &c : notif) {
-            auto *combo = item(c.name);
+            QQuickItem *combo = nullptr;
+            QTRY_VERIFY_WITH_TIMEOUT((combo = item(c.name)) != nullptr, 5000);
             QVERIFY2(combo, c.name);
             QTRY_COMPARE_WITH_TIMEOUT(combo->property("currentIndex").toInt(),
                                       c.expected, 3000);
@@ -454,7 +458,8 @@ private slots:
         const Case retranslated[] = { { "readReceiptModeCombo", 1 },
                                       { "notificationPreviewCombo", 2 } };
         for (const Case &c : retranslated) {
-            auto *combo = item(c.name);
+            QQuickItem *combo = nullptr;
+            QTRY_VERIFY_WITH_TIMEOUT((combo = item(c.name)) != nullptr, 5000);
             QVERIFY2(combo, c.name);
             QTRY_COMPARE_WITH_TIMEOUT(combo->property("currentIndex").toInt(),
                                       c.expected, 3000);
@@ -1956,7 +1961,9 @@ private slots:
         m_controller->showSettingsSection(QStringLiteral("sound"));
         QCoreApplication::processEvents();
 
-        auto *devices = item("callDeviceSettings");
+        QQuickItem *devices = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((devices = item("callDeviceSettings")) != nullptr,
+                                 5000);
         QVERIFY2(devices, "there is no callDeviceSettings anywhere in Settings");
         QTRY_VERIFY2(devices->isVisible(),
                      "the call device pickers are not shown by the sound "
@@ -3155,7 +3162,9 @@ private slots:
         QVERIFY2(title, "the shortcut search result has no title item");
 
         clickItem(title);
-        auto *row = item("shortcutRow_nav.historyBack");
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            (row = item("shortcutRow_nav.historyBack")) != nullptr, 5000);
         auto *halo = item("settingsSearchRevealHalo");
         QVERIFY(row && halo);
         for (int i = 0; i < 200; ++i) {
@@ -4272,10 +4281,15 @@ private slots:
             return nullptr;
         auto *loader = item("themeEditorLoader");
         loader->setProperty("active", true);
-        QTest::qWait(50);
-        QObject *dialog = popup("themeEditorDialog");
-        if (!dialog)
+        QObject *dialog = nullptr;
+        if (!QTest::qWaitFor(
+                [this, &dialog] {
+                    dialog = popup("themeEditorDialog");
+                    return dialog != nullptr;
+                },
+                5000))
             return nullptr;
+        QTest::qWait(50);
         if (!QTest::qWaitFor([dialog] { return dialog->property("opened").toBool(); },
                              5000))
             return nullptr;
@@ -5793,6 +5807,40 @@ private slots:
         if (auto *flick = item("settingsContentFlick"))
             flick->setProperty("contentY", 0.0);
         QCoreApplication::processEvents();
+        const char *marker = nullptr;
+        if (section == QLatin1String("appearance"))
+            marker = "matchSystemSwitch";
+        else if (section == QLatin1String("layout"))
+            marker = "layoutPresetControl";
+        else if (section == QLatin1String("chat"))
+            marker = "showRoomActivityCheck";
+        else if (section == QLatin1String("shortcuts"))
+            marker = "shortcutsHeading";
+        else if (section == QLatin1String("privacy"))
+            marker = "videoPrefetchCheck";
+        else if (section == QLatin1String("notifications"))
+            marker = "notificationsEnabledCheck";
+        else if (section == QLatin1String("sound"))
+            marker = "callDeviceSettings";
+        else if (section == QLatin1String("account"))
+            marker = "accountIdentityCard";
+        else if (section == QLatin1String("sessions"))
+            marker = "sessionsHeading";
+        else if (section == QLatin1String("labs"))
+            marker = "noiseSuppressionCard";
+        else if (section == QLatin1String("about"))
+            marker = "aboutAppLogo";
+        else if (section == QLatin1String("updates"))
+            marker = "updatesSection";
+        if (marker) {
+            QTest::qWaitFor(
+                [this, marker] {
+                    return findItem(m_window->contentItem(),
+                                    QLatin1String(marker)) != nullptr;
+                },
+                5000);
+            QCoreApplication::processEvents();
+        }
     }
 
     QVariant themeValue(const QString &expression) const

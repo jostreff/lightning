@@ -66,6 +66,22 @@ ColumnLayout {
         }
     }
 
+    // Local visible misses ancestor hides (closed Settings, switched section).
+    readonly property bool effectivelyVisible: {
+        var node = section
+        while (node) {
+            if (!node.visible)
+                return false
+            node = node.parent
+        }
+        return !Window.window || Window.window.visible
+    }
+    onEffectivelyVisibleChanged: if (!effectivelyVisible) {
+        passwordField.text = ""
+        section.result = ""
+        section.saved = false
+    }
+
     Component.onCompleted: load()
     Connections {
         target: section.ctl

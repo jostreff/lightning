@@ -33,6 +33,17 @@ ColumnLayout {
         newField.text = ""
         confirmField.text = ""
     }
+    // Local visible misses ancestor hides (closed Settings, switched section).
+    readonly property bool effectivelyVisible: {
+        var node = section
+        while (node) {
+            if (!node.visible)
+                return false
+            node = node.parent
+        }
+        return !Window.window || Window.window.visible
+    }
+    onEffectivelyVisibleChanged: if (!effectivelyVisible) section.end()
     function errorFor(error) {
         if (error === "wrong")
             return qsTr("That passcode is not correct.")

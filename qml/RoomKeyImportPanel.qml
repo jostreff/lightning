@@ -20,6 +20,18 @@ ColumnLayout {
         selectedFileName = ""
         importPassphraseField.text = ""
     }
+    // Local visible misses ancestor hides (closed Settings, switched section).
+    readonly property bool effectivelyVisible: {
+        var node = root
+        while (node) {
+            if (!node.visible)
+                return false
+            node = node.parent
+        }
+        return !Window.window || Window.window.visible
+    }
+    onEffectivelyVisibleChanged: if (!effectivelyVisible && !root.running)
+        root.clearSelection()
 
     Label {
         font.pixelSize: AppTheme.textBody
@@ -71,6 +83,7 @@ ColumnLayout {
         AppTextField {
             storm: true
             id: importPassphraseField
+            objectName: "roomKeyImportPassphraseField"
             Layout.fillWidth: true
             echoMode: TextInput.Password
             placeholderText: qsTr("Export passphrase")
