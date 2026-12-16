@@ -1,0 +1,6 @@
+GLib is bundled in Lightning's packages (as a Homebrew dependency of the Qt
+or GStreamer runtime), and a Homebrew keg cannot be relied on to ship its
+licence text from share/, so the text is vendored HERE, in this repository,
+and staged by the macOS build from here.
+
+LICENSE.txt in this directory is GNOME/glib's own LICENSES/LGPL-2.1-or-later.txt (its COPYING names that file) verbatim. Taken from https://raw.githubusercontent.com/GNOME/glib/main/LICENSES/LGPL-2.1-or-later.txt

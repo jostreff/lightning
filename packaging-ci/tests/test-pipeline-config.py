@@ -1161,6 +1161,114 @@ check("Lightning-GPL-3.0.txt" in _macos_validator,
       "the macOS validator asserts the GPL-3 text is in the BUNDLE")
 check("gst-plugins-good-1.0" in _macos_validator,
       "the macOS validator asserts the gst-plugins-good licence is in the BUNDLE")
+_qt_license = os.path.join(HERE, "..", "packaging", "common", "licenses",
+                           "qt-6", "LGPL-3.0.txt")
+check(os.path.isfile(_qt_license),
+      "the Qt LGPL-3.0 licence text is vendored in the repository")
+_qt_text = ""
+if os.path.isfile(_qt_license):
+    with open(_qt_license, encoding="utf-8") as handle:
+        _qt_text = handle.read()
+check("GNU LESSER GENERAL PUBLIC LICENSE" in _qt_text
+      and "Version 3, 29 June 2007" in _qt_text,
+      "the vendored text is the LGPL 3.0")
+check('"$QT_PREFIX/share"' in _macos_build,
+      "the macOS build sweeps licence-shaped files from $QT_PREFIX/share")
+check('"$BREW_PREFIX/share/qt"' in _macos_build,
+      "the macOS build sweeps licence-shaped files from the brew Qt share")
+check("qt/LGPL-3.0.txt" in _macos_build,
+      "the macOS build stages the vendored Qt LGPL-3.0 text")
+check("licenses/qt/LGPL-3.0.txt" in _macos_validator,
+      "the macOS validator asserts the Qt LGPL-3.0 text is in the BUNDLE")
+check("GNU LESSER GENERAL PUBLIC LICENSE" in _macos_validator,
+      "the macOS validator checks the staged Qt text is the LGPL, not just a file")
+check("licence_count" in _macos_validator and "-ge 38" in _macos_validator,
+      "the macOS validator asserts a staged licence-file COUNT")
+check("swept_licence_count" in _macos_validator,
+      "the macOS validator asserts the swept third-party licence COUNT")
+check("brew-licence-formulae.txt" in _macos_build,
+      "the macOS build records each bundled dylib's origin formula during "
+      "the load-command repair pass, before the rewrite erases its path")
+check('"$BREW_PREFIX/opt/$formula/share"' in _macos_build,
+      "the macOS build sweeps licence-shaped files from the derived origin "
+      "formulae unioned with the known dependency formulae (derivation "
+      "alone misses deps macdeployqt already rewrote)")
+for _prefix in ("/opt/homebrew/opt/", "/usr/local/opt/", "/opt/homebrew/Cellar/",
+                "/usr/local/Cellar/"):
+    check(_prefix in _macos_build,
+          f"the macOS build records origin formulae from {_prefix} deps")
+check("freetype harfbuzz hunspell icu4c glib libpng jpeg-turbo" in _macos_build
+      and "brotli" in _macos_build,
+      "the macOS build unions the derived formulae with the known brew "
+      "dependency formulae before sweeping")
+_openssl_license = os.path.join(HERE, "..", "packaging", "common", "licenses",
+                                "openssl", "LICENSE.txt")
+check(os.path.isfile(_openssl_license),
+      "the OpenSSL licence text is vendored in the repository")
+_openssl_text = ""
+if os.path.isfile(_openssl_license):
+    with open(_openssl_license, encoding="utf-8") as handle:
+        _openssl_text = handle.read()
+check("Apache License" in _openssl_text and "Version 2.0" in _openssl_text,
+      "the vendored text is the Apache-2.0")
+check("openssl/LICENSE.txt" in _macos_build,
+      "the macOS build stages the vendored OpenSSL licence (statically linked)")
+check('"$OPENSSL_PREFIX/share"' in _macos_build,
+      "the macOS build sweeps licence-shaped files from $OPENSSL_PREFIX/share")
+check('"$BREW_PREFIX"/Cellar/' in _macos_build,
+      "the macOS build derives origin formulae from Cellar paths too, not "
+      "only from opt/ links")
+check("licenses/openssl/LICENSE.txt" in _macos_validator,
+      "the macOS validator asserts the OpenSSL licence is in the BUNDLE")
+check("Apache License" in _macos_validator,
+      "the macOS validator checks the staged OpenSSL text is the Apache-2.0, "
+      "not just a file")
+for _lib, _header in (
+        ("freetype", "The FreeType Project LICENSE"),
+        ("harfbuzz", "Old MIT"),
+        ("hunspell", "GNU LESSER GENERAL PUBLIC LICENSE"),
+        ("icu4c", "UNICODE LICENSE V3"),
+        ("pcre2", "PCRE2 Licence"),
+        ("glib", "GNU LESSER GENERAL PUBLIC LICENSE"),
+        ("libpng", "COPYRIGHT NOTICE, DISCLAIMER, and LICENSE"),
+        ("jpeg-turbo", "libjpeg-turbo Licenses"),
+        ("libtiff", "LibTIFF license"),
+        ("sqlite", "public domain"),
+        ("webp", "Copyright (c) 2010, Google Inc"),
+        ("zstd", "For Zstandard software"),
+        ("expat", "Expat maintainers"),
+        ("brotli", "Brotli Authors")):
+    _lib_path = os.path.join(HERE, "..", "packaging", "common", "licenses",
+                             _lib, "LICENSE.txt")
+    check(os.path.isfile(_lib_path),
+          f"the {_lib} licence text is vendored in the repository")
+    _lib_text = ""
+    if os.path.isfile(_lib_path):
+        with open(_lib_path, encoding="utf-8") as handle:
+            _lib_text = handle.read()
+    check(_header in _lib_text,
+          f"the vendored {_lib} text carries its licence header ({_header})")
+    check(f"licenses/{_lib}/LICENSE.txt" in _macos_validator,
+          f"the macOS validator asserts the {_lib} licence is in the BUNDLE")
+    check(_header in _macos_validator,
+          f"the macOS validator checks the staged {_lib} text, not just a file")
+_gettext_license = os.path.join(HERE, "..", "packaging", "common", "licenses",
+                                "gettext", "COPYING.LIB")
+check(os.path.isfile(_gettext_license),
+      "the libintl LGPL licence text is vendored in the repository")
+_gettext_text = ""
+if os.path.isfile(_gettext_license):
+    with open(_gettext_license, encoding="utf-8") as handle:
+        _gettext_text = handle.read()
+check("GNU LESSER GENERAL PUBLIC LICENSE" in _gettext_text
+      and "Version 2.1, February 1999" in _gettext_text,
+      "the vendored libintl text is the LGPL-2.1")
+check("gettext/COPYING.LIB" in _macos_build,
+      "the macOS build stages the vendored libintl LGPL text")
+check("licenses/gettext/COPYING.LIB" in _macos_validator,
+      "the macOS validator asserts the libintl LGPL text is in the BUNDLE")
+check("packaging/common/licenses/$vendored_lib" in _macos_build,
+      "the macOS build stages each vendored brew-dependency licence")
 for _needle in ("LSMinimumSystemVersion", "macos_floor_audit_bundle"):
     check(_needle in _macos_validator,
           f"the macOS validator lost part of the bundled-minos audit ({_needle})")
