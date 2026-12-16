@@ -2103,6 +2103,9 @@ private Q_SLOTS:
 
     void roomSwitchLatencySweep()
     {
+        QStringList sweepLines;
+        QStringList warnings;
+        {
         LogCapture logs;
         AppController controller(AppController::MockBackend);
         const QString roomA = loginAndRoomIdAt(controller, 0);
@@ -2156,11 +2159,15 @@ private Q_SLOTS:
                 },
                 30000);
             out.settleMs = t.elapsed();
-            qInfo("room-switch-sweep label=%s syncMs=%lld settleMs=%lld "
-                  "exposed=%d source=%d settled=%d",
-                  label, static_cast<long long>(out.syncMs),
-                  static_cast<long long>(out.settleMs), out.exposed,
-                  out.source, out.settled ? 1 : 0);
+            sweepLines << QStringLiteral("room-switch-sweep label=%1 "
+                                         "syncMs=%2 settleMs=%3 exposed=%4 "
+                                         "source=%5 settled=%6")
+                              .arg(QLatin1String(label))
+                              .arg(out.syncMs)
+                              .arg(out.settleMs)
+                              .arg(out.exposed)
+                              .arg(out.source)
+                              .arg(out.settled ? 1 : 0);
             return out;
         };
 
@@ -2182,11 +2189,16 @@ private Q_SLOTS:
         QVERIFY(s.settled);
         QCOMPARE(proxy->rowCount(), eventsA.size());
 
-        // Historical-anchor reopen: park on an old row, leave, come back.
+        // Historical-anchor reopen: park the view on an old row (leaving at
+        // the live edge would overwrite the saved anchor as following-latest),
+        // leave, and come back.
         TimelineModel *model = controller.timeline();
         const QString anchorId = eventsA.at(300).eventId;
         QCOMPARE(model->rowForStableId(anchorId), 300);
-        controller.pagination()->saveScrollAnchor(roomA, anchorId, 4.0, false);
+        QVERIFY(timeline->setProperty("stickToBottom", false));
+        QVERIFY(positionAtSourceRow(timeline, 300));
+        QCoreApplication::processEvents();
+        QTest::qWait(100);
         QVERIFY(controller.pagination()->hasHistoricalScrollAnchor(roomA));
         s = measureSwitch("A-to-B-anchorSaved", roomB, false);
         QVERIFY(s.settled);
@@ -2214,14 +2226,18 @@ private Q_SLOTS:
                     > jumpLandings;
             },
             30000);
-        qInfo("room-switch-sweep label=jump-oldest syncMs=%lld settleMs=%lld "
-              "landed=%d",
-              static_cast<long long>(jumpSyncMs),
-              static_cast<long long>(jumpTimer.elapsed()),
-              jumpLanded ? 1 : 0);
+        sweepLines << QStringLiteral("room-switch-sweep label=jump-oldest "
+                                     "syncMs=%1 settleMs=%2 landed=%3")
+                          .arg(jumpSyncMs)
+                          .arg(jumpTimer.elapsed())
+                          .arg(jumpLanded ? 1 : 0);
         QVERIFY(jumpLanded);
 
-        QCOMPARE(realWarnings(logs.messages()), QStringList{});
+        warnings = logs.messages();
+        }
+        for (const QString &line : std::as_const(sweepLines))
+            qInfo("%s", qPrintable(line));
+        QCOMPARE(realWarnings(warnings), QStringList{});
     }
 
     void pointerDeliveryCostDoesNotGrowWithLoadedRows()
