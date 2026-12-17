@@ -2207,6 +2207,12 @@ if(ENABLE_RUST_SDK_BACKEND)
         IMPORTED_LOCATION ${_rust_staticlib}
         INTERFACE_INCLUDE_DIRECTORIES "${_rust_dir}/include"
     )
+    if(WIN32)
+        # Must follow the archive on the link line: SQLCipher in it uses the
+        # system libcrypto, and Rust 1.98's std imports NtCreateNamedPipeFile.
+        set_target_properties(matrix-client-rust PROPERTIES
+            INTERFACE_LINK_LIBRARIES "OpenSSL::Crypto;ntdll")
+    endif()
 
     message(STATUS "Rust SDK backend enabled (cargo profile: ${_cargo_profile}); initial E2EE gate open")
 else()
@@ -2312,7 +2318,8 @@ if(BUILD_TESTING)
                 combined-workload-sampler
                 followup-app-sources
                 followup-qml-contracts
-                gui5c-regressions)
+                gui5c-regressions
+                rust-toolchain-pins)
             string(REPLACE "-" "_" _py_contract_file "${_py_contract}")
             add_test(NAME py-${_py_contract}
                 COMMAND "${Python3_EXECUTABLE}" -B

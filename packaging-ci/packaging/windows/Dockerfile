@@ -1,10 +1,10 @@
 FROM fedora@sha256:6c75d5bf57cb0fa5aa4b92c6a83c86c791644496d9ac230de7711f5b8ec3b898
 
-ARG RUST_TOOLCHAIN=1.95.0
-ARG QT_MULTIMEDIA_VERSION=6.11.2
+ARG RUST_TOOLCHAIN=1.98.1
+ARG QT_MULTIMEDIA_VERSION=6.11.3
 # ENV, not ARG: a --build-arg must not be able to replace the digest of a
 # download that is executed.
-ENV QT_MULTIMEDIA_SHA256=967b5e02ec6b793cdb360622cd6e703132836af983208d678dae4b50f109cd9f
+ENV QT_MULTIMEDIA_SHA256=3d172de9bdd137686c3871762a4adff988a1ec0faec15df0c4560cfc417288e6
 ARG FFMPEG_VERSION=7.1.1
 # ENV, not ARG (see above).
 ENV FFMPEG_SHA256=733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1
@@ -14,7 +14,7 @@ LABEL org.opencontainers.image.title="Lightning Windows cross-package builder" \
       org.opencontainers.image.source="https://gitlab.smetonis.net/Mizerd/lightning-deploy" \
       net.smetonis.lightning.builder-kind="linux-cross" \
       net.smetonis.lightning.target="x86_64-pc-windows-gnu" \
-      net.smetonis.lightning.qt="6.11.2" \
+      net.smetonis.lightning.qt="6.11.3" \
       net.smetonis.lightning.ffmpeg="7.1.1" \
       net.smetonis.lightning.rust="${RUST_TOOLCHAIN}"
 
@@ -26,8 +26,8 @@ LABEL org.opencontainers.image.title="Lightning Windows cross-package builder" \
 # any change here (build-host tools and the Qt stack have both needed bumps).
 # Check with `dnf repoquery` inside the base image, and validate the probe
 # against a package known to exist and one known not to before trusting it.
-# Release numbers are not uniform (qtmultimedia is -2, the rest -1), so copy
-# them from `dnf repoquery` rather than editing the version string.
+# Release numbers are not uniform, so copy them from `dnf repoquery`
+# rather than editing the version string.
 RUN dnf install -y --setopt=install_weak_deps=False \
         bash \
         ca-certificates \
@@ -37,33 +37,52 @@ RUN dnf install -y --setopt=install_weak_deps=False \
         diffutils \
         file \
         findutils \
-        gcc-16.2.1-2.fc44 \
+        gcc-16.2.1-3.fc44 \
         git \
         grep \
         gzip \
-        ImageMagick-7.1.2.27-1.fc44 \
+        ImageMagick-7.1.2.36-1.fc44 \
         jq-1.8.1-3.fc44 \
         make \
         mingw64-binutils-2.46.0-1.fc44 \
-        mingw64-gcc-c++-16.1.1-1.fc44 \
+        mingw64-gcc-c++-16.2.1-3.fc44 \
         mingw32-nsis-3.11-3.fc44 \
         mingw64-nsis-3.11-3.fc44 \
         mingw64-openssl-3.2.4-4.fc44 \
-        mingw64-qt6-qtbase-6.11.2-1.fc44 \
-        mingw64-qt6-qtdeclarative-6.11.2-1.fc44 \
-        mingw64-qt6-qtimageformats-6.11.2-1.fc44 \
-        mingw64-qt6-qtmultimedia-6.11.2-2.fc44 \
-        mingw64-qt6-qtsvg-6.11.2-1.fc44 \
-        mingw64-qt6-qttools-6.11.2-1.fc44 \
-        mingw64-qt6-qttranslations-6.11.2-1.fc44 \
+        mingw64-qt6-qtbase-6.11.3-1.fc44 \
+        mingw64-qt6-qtdeclarative-6.11.3-1.fc44 \
+        mingw64-qt6-qtimageformats-6.11.3-1.fc44 \
+        mingw64-qt6-qtmultimedia-6.11.3-1.fc44 \
+        mingw64-qt6-qtsvg-6.11.3-1.fc44 \
+        mingw64-qt6-qttools-6.11.3-1.fc44 \
+        mingw64-qt6-qttranslations-6.11.3-1.fc44 \
         mingw64-sqlite-3.51.3-1.fc44 \
         mingw64-zlib-1.3.2-1.fc44 \
         msitools-0.106.58-1.fc44 \
         nasm-3.02-1.fc44 \
         ninja-build-1.13.2-2.fc44 \
-        python3-3.14.7-1.fc44 \
+        perl-Carp-1.54-521.fc44 \
+        perl-Exporter-5.79-521.fc44 \
+        perl-Fcntl-1.20-523.fc44 \
+        perl-File-Basename-2.86-523.fc44 \
+        perl-File-Compare-1.100.800-523.fc44 \
+        perl-File-Copy-2.41-523.fc44 \
+        perl-File-Path-2.18-522.fc44 \
+        perl-FindBin-1.54-523.fc44 \
+        perl-Getopt-Long-2.58-521.fc44 \
+        perl-Getopt-Std-1.14-523.fc44 \
+        perl-IO-1.55-523.fc44 \
+        perl-IPC-Cmd-1.04-522.fc44 \
+        perl-POSIX-2.23-523.fc44 \
+        perl-PathTools-3.94-521.fc44 \
+        perl-Pod-Usage-2.05-521.fc44 \
+        perl-Scalar-List-Utils-1.70-2.fc44 \
+        perl-Time-Piece-1.3600-523.fc44 \
+        perl-constant-1.33-522.fc44 \
+        perl-lib-0.65-523.fc44 \
+        python3-3.14.10-2.fc44 \
         python3-pyyaml-6.0.3-3.fc44 \
-        rustup-1.29.0-7.fc44 \
+        rustup-1.29.3-1.fc44 \
         sed \
         tar \
         unzip \
@@ -71,7 +90,7 @@ RUN dnf install -y --setopt=install_weak_deps=False \
         wine-common-11.0-3.fc44 \
         wine-core-11.0-3.fc44.x86_64 \
         wine-desktop-11.0-3.fc44 \
-        xorg-x11-server-Xvfb-21.1.24-1.fc44 \
+        xorg-x11-server-Xvfb-21.1.26-1.fc44 \
         xz \
         zip-3.0-45.fc44 \
     && dnf clean all \
@@ -149,7 +168,7 @@ RUN set -eu; \
 # plugin's PCH find <D3d11.h>. Host ShaderTools supplies qsb.
 RUN set -eu; \
     dnf install -y --setopt=install_weak_deps=False \
-        qt6-qtshadertools-devel-6.11.2-1.fc44.x86_64; \
+        qt6-qtshadertools-devel-6.11.3-1.fc44.x86_64; \
     dnf clean all; \
     rm -rf /var/cache/dnf; \
     ln -sf d3d11.h /usr/x86_64-w64-mingw32/sys-root/mingw/include/D3d11.h; \
@@ -258,7 +277,7 @@ RUN set -eu; \
         libgstplayback.dll libgsttypefindfunctions.dll \
         libgstaudioparsers.dll libgstogg.dll libgstvorbis.dll \
         libgstwavparse.dll libgstwavenc.dll libgstflac.dll \
-        libgstisomp4.dll libgstmpg123.dll libgstfaad.dll \
+        libgstisomp4.dll libgstmpg123.dll libgstlibav.dll \
         libgstaiff.dll libgstid3demux.dll \
         libgstsctp.dll \
         libgstjpeg.dll \
@@ -287,19 +306,25 @@ RUN set -eu; \
         fi; \
         install -m 0755 "$src/bin/$runtime" "$sysroot/bin/$runtime"; \
     done; \
+    # Transitively: libgstlibav's SDK FFmpeg DLLs import further SDK DLLs.
+    pending=""; \
     for codec_plugin in libgstplayback.dll libgsttypefindfunctions.dll \
         libgstaudioparsers.dll libgstogg.dll libgstvorbis.dll \
         libgstwavparse.dll libgstwavenc.dll libgstflac.dll \
-        libgstisomp4.dll libgstmpg123.dll libgstfaad.dll \
+        libgstisomp4.dll libgstmpg123.dll libgstlibav.dll \
         libgstaiff.dll libgstid3demux.dll; do \
-        for codec_dep in $(x86_64-w64-mingw32-objdump -p \
-            "$sysroot/lib/gstreamer-1.0/$codec_plugin" \
+        pending="$pending $sysroot/lib/gstreamer-1.0/$codec_plugin"; \
+    done; \
+    while [ -n "$pending" ]; do \
+        set -- $pending; scan="$1"; shift; pending="$*"; \
+        for codec_dep in $(x86_64-w64-mingw32-objdump -p "$scan" \
             | sed -n 's/^[[:space:]]*DLL Name: //p'); do \
             if [ -e "$sysroot/bin/$codec_dep" ]; then \
                 continue; \
             fi; \
             if [ -e "$src/bin/$codec_dep" ]; then \
                 install -m 0755 "$src/bin/$codec_dep" "$sysroot/bin/$codec_dep"; \
+                pending="$pending $sysroot/bin/$codec_dep"; \
             fi; \
         done; \
     done; \
@@ -345,7 +370,7 @@ RUN set -eu; \
     for licensed in \
         gstreamer-1.0 gst-plugins-base-1.0 gst-plugins-bad-1.0 gst-plugins-rs \
         libnice opus libvpx libsrtp orc zlib webrtc-audio-processing \
-        mingw-runtime; do \
+        mingw-runtime ffmpeg bzip2; do \
         cp -a "$src/share/licenses/$licensed" /usr/share/licenses/lightning-gstreamer/; \
     done; \
     x86_64-w64-mingw32-gcc \
@@ -377,7 +402,7 @@ RUN chmod 0755 /usr/local/libexec/lightning-windows/cargo \
          gstreamer-app-1.0 gstreamer-video-1.0 gstreamer-rtp-1.0 \
     && test "$(x86_64-w64-mingw32-pkg-config --modversion gstreamer-webrtc-1.0)" \
          = "${GSTREAMER_VERSION}" \
-    && { expected=43; \
+    && { expected=44; \
          staged="$(ls /usr/x86_64-w64-mingw32/sys-root/mingw/lib/gstreamer-1.0/*.dll | wc -l)"; \
          test "$staged" = "$expected" \
            || { echo "staged plugin count is $staged, expected $expected -- the install loop above and this literal are ONE fact in two places" >&2; \
@@ -400,7 +425,7 @@ RUN chmod 0755 /usr/local/libexec/lightning-windows/cargo \
          decodebin:libgstplayback wavparse:libgstwavparse \
          wavenc:libgstwavenc mpg123audiodec:libgstmpg123 \
          flacdec:libgstflac oggdemux:libgstogg vorbisdec:libgstvorbis \
-         qtdemux:libgstisomp4 faad:libgstfaad aiffparse:libgstaiff \
+         qtdemux:libgstisomp4 aiffparse:libgstaiff \
          aacparse:libgstaudioparsers id3demux:libgstid3demux \
          glupload:libgstopengl glcolorconvert:libgstopengl \
          glcolorscale:libgstopengl gldownload:libgstopengl; do \

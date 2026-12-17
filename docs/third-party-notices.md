@@ -74,7 +74,7 @@ gst-plugins-good while the published 0.9.8 macOS bundle carries none at all.
 |---|---|
 | **deb / rpm** | `/usr/share/doc/lightning/copyright` and `LICENSE` (the rpm, package `lightning-matrix`, uses `doc/lightning-matrix`). Nothing third-party is bundled — GStreamer and Qt are declared dependencies, so the distribution already ships their licences |
 | **Flatpak** | Lightning's own; GStreamer and Qt come from the KDE runtime |
-| **Windows** | `Lightning/licenses/`: Lightning's GPL-3, seven Qt directories, and thirteen under `lightning-gstreamer` (gstreamer-1.0, `-base`, `-good`, `-bad`, gst-plugins-rs, libnice, libsrtp, libvpx, opus, orc, zlib, webrtc-audio-processing, mingw-runtime). Plus `runtime-dependencies.json`, recording the exact set of PE files staged and their import graph |
+| **Windows** | `Lightning/licenses/`: Lightning's GPL-3, seven Qt directories, and fifteen under `lightning-gstreamer` (gstreamer-1.0, `-base`, `-good`, `-bad`, gst-plugins-rs, libnice, libsrtp, libvpx, opus, orc, zlib, webrtc-audio-processing, mingw-runtime, ffmpeg, bzip2). Plus `runtime-dependencies.json`, recording the exact set of PE files staged and their import graph |
 | **AppImage / snap** | Lightning's GPL-3; `usr/share/doc/<pkg>/copyright` for ~235 packages, deployed by **linuxdeploy's own** `dpkg-query` pass and present since long before this round; and `usr/share/licenses/third-party/<pkg>.copyright`, a second pass derived from the payload that additionally covers the ten packages hand-staged past linuxdeploy's excludelist |
 | **snap only** | Data files core24 lacks, staged from Debian: the **shared-mime-info** MIME database (GPL-2.0-or-later), **xkb-data** keymaps and **fontconfig-config** rules, each with its Debian copyright file at `usr/share/licenses/third-party/<pkg>.copyright` (build-snap.sh refuses to build without them) |
 | **macOS** | `Contents/Resources/licenses/`: Lightning's GPL-3 and the **vendored** gst-plugins-good text from this repository. Whatever the upstream GStreamer framework itself carries is REPORTED in the job log and not yet asserted — nobody has listed that tree, and the build succeeds with a count of zero |
@@ -82,9 +82,11 @@ gst-plugins-good while the published 0.9.8 macOS bundle carries none at all.
 **Known gaps, stated rather than glossed.** The AppImage's FFmpeg closure
 (`libavcodec`, `libavformat`, `libavutil` and the codec libraries they use) is
 built from Debian's GPL-enabled FFmpeg and is therefore **GPL-2-or-later**, not
-LGPL. The Windows package does not yet carry licence text for FFmpeg or for the
-Qt/GStreamer support libraries listed above, and the macOS bundle carries only
-part of its set. Both are tracked in
+LGPL. The Windows package carries FFmpeg's LGPL texts for both FFmpeg builds it
+ships: the GStreamer SDK's (`lightning-gstreamer/ffmpeg`, for gst-libav) and the
+builder image's own (`lightning-ffmpeg`, for the Qt Multimedia backend). It does
+not yet carry licence text for the Qt/GStreamer support libraries, and the macOS
+bundle carries only part of its set. Both are tracked in
 [`docs/open-items.md`](open-items.md); the corresponding-source offer those
 GPL libraries require is an open decision recorded there.
 

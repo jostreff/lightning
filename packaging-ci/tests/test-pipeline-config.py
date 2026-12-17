@@ -518,7 +518,7 @@ for fmt in all_fmts:
 windows = resolve_extends("windows-package-test")
 check(set(windows.get("tags", [])) == {"windows-cross", "windows-package"},
       "Windows job uses only the dedicated cross-package runner tags")
-WINDOWS_IMAGE = "lightning-windows-builder:fedora44-qt6.11.2-ffmpeg7.1.1-gst1.28.5-rust1.95.0-v8"
+WINDOWS_IMAGE = "lightning-windows-builder:fedora44-qt6.11.3-ffmpeg7.1.1-gst1.28.5-rust1.98.1-v9"
 image = windows.get("image", {})
 check(isinstance(image, dict)
       and image.get("name") == WINDOWS_IMAGE
@@ -535,6 +535,15 @@ check(windows.get("artifacts", {}).get("expire_in") == "7 days",
       "Windows test artifacts expire in seven days")
 check(windows.get("artifacts", {}).get("access") == "developer",
       "Windows test artifacts are limited to developers")
+with open(os.path.join(HERE, "..", "infrastructure", "windows-runner",
+                       "config.example.toml"), encoding="utf-8") as _f:
+    _win_runner_cfg = _f.read()
+check(f'image = "{WINDOWS_IMAGE}"' in _win_runner_cfg,
+      "the example runner config runs the pinned Windows builder image")
+_allowed_images = _win_runner_cfg.split("allowed_images", 1)[1] \
+    if "allowed_images" in _win_runner_cfg else ""
+check(f'"{WINDOWS_IMAGE}"' in _allowed_images,
+      "the example runner config allowlists the pinned Windows builder image")
 
 windows_gate = windows["rules"]
 windows_vars = {
@@ -841,11 +850,13 @@ check(not any("org.mpris.MediaPlayer2" in arg for arg in _root_flatpak_args),
 # to the watcher is not enough, the sandbox must also grant owning that name.
 check("--talk-name=org.kde.StatusNotifierWatcher" in _flatpak_args,
       "the packaging Flatpak manifest talks to the StatusNotifierWatcher")
-check("--own-name=org.kde.StatusNotifierItem-*" in _flatpak_args,
+check("--own-name=org.kde.StatusNotifierItem-2-1" in _flatpak_args
+      and not any(a.startswith("--own-name=") and a.endswith("-*") for a in _flatpak_args),
       "the packaging Flatpak manifest owns the StatusNotifierItem name")
 check("--talk-name=org.kde.StatusNotifierWatcher" in _root_flatpak_args,
       "the root (Flathub) manifest talks to the StatusNotifierWatcher")
-check("--own-name=org.kde.StatusNotifierItem-*" in _root_flatpak_args,
+check("--own-name=org.kde.StatusNotifierItem-2-1" in _root_flatpak_args
+      and not any(a.startswith("--own-name=") and a.endswith("-*") for a in _root_flatpak_args),
       "the root (Flathub) manifest owns the StatusNotifierItem name")
 check(len(_flatpak_args) >= 5 and len(_root_flatpak_args) >= 5,
       "both Flatpak manifests still list their other finish-args")
@@ -914,6 +925,24 @@ for element in ("audiomixer", "jpegdec", "jpegenc", "level", "sctpenc",
                 "sctpdec"):
     check(element in (_win_elements or []),
           f"the Windows element probe covers {element}")
+# AAC on Windows goes through libgstlibav's avdec_aac: the MinGW SDK ships no
+# libgstfaad.dll, so faad must not be staged, required or probed there.
+check("avdec_aac" in (_win_elements or []),
+      "the Windows element probe covers avdec_aac (AAC via libgstlibav)")
+check("faad" not in (_win_elements or []),
+      "the Windows element probe does not ask for faad, which the SDK does not ship")
+check("libgstlibav.dll" in win_dockerfile and "libgstfaad" not in win_dockerfile,
+      "the Windows builder stages libgstlibav.dll and not libgstfaad.dll")
+check('"libgstlibav.dll"' in win_stage_src and '"libgstfaad.dll"' not in win_stage_src,
+      "the Windows runtime staging requires libgstlibav.dll and not libgstfaad.dll")
+with open(os.path.join(HERE, "..", "..", "src", "calls", "SoundRegistry.cpp"),
+          encoding="utf-8") as _f:
+    _sound_registry_src = _f.read()
+check("#ifdef Q_OS_WIN" in _sound_registry_src
+      and 'QStringLiteral("avdec_aac")' in _sound_registry_src,
+      "SoundRegistry probes avdec_aac on Windows")
+check('QStringLiteral("faad")' in _sound_registry_src,
+      "SoundRegistry still probes the real faad off Windows")
 
 # ---------------------------------------------------------------------------
 # The call media engine must be built into every Linux package.

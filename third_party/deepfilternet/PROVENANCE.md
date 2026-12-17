@@ -132,7 +132,7 @@ pins `libm = "=0.2.11"`, so the lock's existing `libm` moves from 0.2.16 to
 0.2.11 (only reachable through `num-traits`, which uses `std` float functions
 when built with `std`, as it is here). The full list of new crates, their
 versions and licences is in `docs/third-party-notices.md`. All of them declare
-a `rust-version` at or below the CI toolchain (1.93) or none at all.
+a `rust-version` at or below the CI toolchain (1.98.1) or none at all.
 
 ## How to update
 

@@ -42,8 +42,29 @@ BuildRequires:  ninja
 BuildRequires:  gcc-c++
 BuildRequires:  cargo
 BuildRequires:  rust
+# OpenSSL's Configure, run by openssl-src for the SQLCipher feature.
+BuildRequires:  perl(Carp)
+BuildRequires:  perl(Exporter)
+BuildRequires:  perl(Fcntl)
+BuildRequires:  perl(File::Basename)
+BuildRequires:  perl(File::Compare)
+BuildRequires:  perl(File::Copy)
+BuildRequires:  perl(File::Path)
+BuildRequires:  perl(File::Spec)
+BuildRequires:  perl(FindBin)
+BuildRequires:  perl(Getopt::Long)
+BuildRequires:  perl(Getopt::Std)
+BuildRequires:  perl(IO::Handle)
+BuildRequires:  perl(IPC::Cmd)
+BuildRequires:  perl(POSIX)
+BuildRequires:  perl(Pod::Usage)
+BuildRequires:  perl(Scalar::Util)
+BuildRequires:  perl(Time::Piece)
+BuildRequires:  perl(constant)
+BuildRequires:  perl(lib)
 BuildRequires:  pkgconfig
 BuildRequires:  cmake(Qt6Core) >= 6.5
+BuildRequires:  cmake(Qt6Concurrent)
 BuildRequires:  cmake(Qt6DBus)
 BuildRequires:  cmake(Qt6Gui)
 BuildRequires:  cmake(Qt6LinguistTools)
@@ -77,6 +98,26 @@ BuildRequires:  ninja-build
 BuildRequires:  gcc-c++
 BuildRequires:  cargo
 BuildRequires:  rust
+# OpenSSL's Configure, run by openssl-src for the SQLCipher feature.
+BuildRequires:  perl(Carp)
+BuildRequires:  perl(Exporter)
+BuildRequires:  perl(Fcntl)
+BuildRequires:  perl(File::Basename)
+BuildRequires:  perl(File::Compare)
+BuildRequires:  perl(File::Copy)
+BuildRequires:  perl(File::Path)
+BuildRequires:  perl(File::Spec)
+BuildRequires:  perl(FindBin)
+BuildRequires:  perl(Getopt::Long)
+BuildRequires:  perl(Getopt::Std)
+BuildRequires:  perl(IO::Handle)
+BuildRequires:  perl(IPC::Cmd)
+BuildRequires:  perl(POSIX)
+BuildRequires:  perl(Pod::Usage)
+BuildRequires:  perl(Scalar::Util)
+BuildRequires:  perl(Time::Piece)
+BuildRequires:  perl(constant)
+BuildRequires:  perl(lib)
 BuildRequires:  pkgconf-pkg-config
 BuildRequires:  qt6-qtbase-devel >= 6.5
 BuildRequires:  qt6-qtbase-private-devel
@@ -276,6 +317,7 @@ grep -qE '[(]Qt_6[.][0-9]+[)][[:space:]]+qt_version_tag$' dynsym.txt
 %doc README.md
 %{_bindir}/lightning-matrix
 %{_bindir}/lightning-updater
+%{_bindir}/lightning-doc-worker
 %{_datadir}/applications/lightning.desktop
 %{_datadir}/icons/hicolor/*/apps/lightning.png
 %{_datadir}/icons/hicolor/scalable/apps/lightning.svg

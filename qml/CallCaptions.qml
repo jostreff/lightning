@@ -188,7 +188,7 @@ Rectangle {
                     model: root.segments
                     delegate: Item {
                         required property string text
-                        required property bool final
+                        required property bool segmentFinal
                         required property int index
                         objectName: "callCaptionSegmentRow"
                         width: rowColumn.width
@@ -201,10 +201,10 @@ Rectangle {
                             width: parent.width
                             text: parent.text
                             textFormat: root.plainTextFormat
-                            color: parent.final ? AppTheme.stormText
+                            color: parent.segmentFinal ? AppTheme.stormText
                                                 : AppTheme.stormTextMuted
                             font.pixelSize: AppTheme.scaled(13)
-                            font.italic: !parent.final
+                            font.italic: !parent.segmentFinal
                             wrapMode: Text.WordWrap
                             horizontalAlignment: Text.AlignLeft
                             LayoutMirroring.enabled: root.textIsRtl(parent.text)

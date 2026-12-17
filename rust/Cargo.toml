@@ -108,7 +108,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # dependency, never a git or registry fetch of DeepFilterNet itself. Only its
 # streaming tract inference path is enabled; its crates.io dependencies (tract
 # 0.21 and friends) are pinned in Cargo.lock like every other crate, at
-# versions whose rust-version allows the CI toolchain (1.93).
+# versions whose rust-version allows the CI toolchain (1.98.1).
 deep_filter = { path = "../third_party/deepfilternet/libDF", default-features = false, features = ["tract"], optional = true }
 
 [dev-dependencies]
@@ -119,15 +119,17 @@ flate2 = "=1.1.9"
 wiremock = "=0.6.5"
 
 [features]
-# `deepfilternet` is on by default; CMake passes
-# `--no-default-features --features sqlcipher` when configured with
-# -DLIGHTNING_ENABLE_DEEPFILTERNET=OFF, and every mx_df_* entry point then
-# reports the backend as unavailable.
-default = ["deepfilternet", "sqlcipher"]
+# `deepfilternet` is on by default; with -DLIGHTNING_ENABLE_DEEPFILTERNET=OFF
+# CMake drops it (see cmake/ThirdPartyDeepFilterNet.cmake), and every mx_df_*
+# entry point then reports the backend as unavailable.
+default = ["deepfilternet", "sqlcipher", "vendored-openssl"]
 deepfilternet = ["dep:deep_filter"]
-# SQLCipher 4.19.0 on SQLite 3.53.4 via libsqlite3-sys, with vendored OpenSSL.
+# SQLCipher 4.19.0 on SQLite 3.53.4 via libsqlite3-sys.
 # This selects the single bundled amalgamation shared by Lightning and the SDK.
-sqlcipher = ["rusqlite/bundled-sqlcipher-vendored-openssl"]
+sqlcipher = ["rusqlite/bundled-sqlcipher"]
+# SQLCipher's OpenSSL compiled in. Windows builds without it and link the
+# libcrypto DLL the package already ships for the app and Qt.
+vendored-openssl = ["sqlcipher", "rusqlite/bundled-sqlcipher-vendored-openssl"]
 test-loopback-foci = ["dep:rustls-native-certs", "tokio-tungstenite/rustls-tls-native-roots"]
 
 [lints.rust]

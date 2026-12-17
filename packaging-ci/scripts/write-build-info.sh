@@ -43,7 +43,7 @@ deb_payload_json() {
     (cd "$INV/x" && find . -type f -print0 | sort -z | while IFS= read -r -d '' f; do
         [[ "$(head -c4 "$f" | od -An -tx1 | tr -d ' \n')" == 7f454c46 ]] || continue
         case "$f" in
-            ./usr/bin/lightning-matrix|./usr/bin/lightning-updater) component=lightning ;;
+            ./usr/bin/lightning-matrix|./usr/bin/lightning-updater|./usr/bin/lightning-doc-worker) component=lightning ;;
             *) component=unknown ;;
         esac
         jq -n --arg path "${f#.}" --arg sha256 "$(sha256sum "$f" | cut -d' ' -f1)" \

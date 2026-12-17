@@ -108,7 +108,7 @@ GSTREAMER_PLUGINS = (
     "libgstflac.dll",              # flacdec
     "libgstisomp4.dll",            # qtdemux (M4A)
     "libgstmpg123.dll",            # mpg123audiodec
-    "libgstfaad.dll",              # faad (AAC)
+    "libgstlibav.dll",             # avdec_aac (AAC)
     "libgstaiff.dll",              # aiffparse
     "libgstid3demux.dll",          # MP3 tags
     "libgstrtp.dll",               # rtpopuspay/depay, rtpvp8pay/depay
@@ -150,7 +150,7 @@ GSTREAMER_ELEMENTS = (
     "appsink",
     # Custom sound file import: the decoder chain and every advertised codec.
     "aacparse", "aiffparse", "audioconvert", "audioresample", "capsfilter",
-    "decodebin", "faad", "filesrc", "flacdec", "mpg123audiodec",
+    "decodebin", "avdec_aac", "filesrc", "flacdec", "mpg123audiodec",
     "oggdemux", "opusdec",
     "qtdemux", "vorbisdec", "wavenc", "wavparse",
     # Per-application share audio. Element and plugin share a name, so the

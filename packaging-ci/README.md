@@ -179,7 +179,7 @@ main GitLab VM and never uses these Linux package pools.
 native Windows job. Its dedicated runner has only the tags `windows-cross` and
 `windows-package`, resides on `10.195.35.2`, and accepts no untagged or
 unprotected work. Build tools remain inside the pinned
-`lightning-windows-builder:fedora44-qt6.11.2-ffmpeg7.1.1-gst1.28.5-rust1.95.0-v8`
+`lightning-windows-builder:fedora44-qt6.11.3-ffmpeg7.1.1-gst1.28.5-rust1.98.1-v9`
 image; the job does not receive the host Docker socket.
 
 The runner manager uses GitLab's host-internal coordinator endpoint for polling
@@ -223,7 +223,7 @@ release, release-link, or tag action. It builds the project-6 source with the
 real Rust backend for `x86_64-pc-windows-gnu`, producing a **GUI-subsystem**
 `Lightning.exe` that **defaults to the Rust (E2EE) backend** and uses the
 **Windows Credential Manager** for token storage. It stages a dependency-closed
-Qt 6.11.1 runtime, creates a per-user NSIS installer and x64 MSI, inspects every
+Qt 6.11.3 runtime, creates a per-user NSIS installer and x64 MSI, inspects every
 PE and the MSI tables (asserting the GUI subsystem), scans for
 credentials/private build paths, and runs portable plus silent install/uninstall
 tests in disposable Wine prefixes — including a `--build-info` check that the
@@ -257,7 +257,9 @@ Linux container. It is therefore the only job in this project that uses a
 
 That has consequences the pipeline is explicit about. The toolchain is installed
 on the host (Homebrew Qt 6.11.1, CMake, Ninja; rustup 1.93.0 in the `runner`
-account; clang and the macOS SDK from Xcode/CLT), so it is not pinned by an
+account — raising it to the pinned 1.98.1 is pending and required, as
+matrix-sdk 0.20 needs rustc ≥ 1.96; clang and the macOS SDK from Xcode/CLT),
+so it is not pinned by an
 image digest — `build-macos.sh` therefore *records* the versions it actually
 used into `build-info.json`. The working directory persists between jobs, so
 every output path is explicitly removed rather than assumed clean. The `runner`

@@ -58,6 +58,8 @@ SOURCE_TIME="$(json_value "$ROOT/dist/source-info.json" commit_time)"
 SOURCE_DATE_EPOCH="$(date -u -d "$SOURCE_TIME" +%s)"
 export SOURCE_DATE_EPOCH
 export CARGO_HOME="${CARGO_HOME:-/cache/cargo-windows}"
+# SQLCipher links the MinGW libcrypto the package ships (no vendored OpenSSL).
+export X86_64_PC_WINDOWS_GNU_OPENSSL_DIR=/usr/x86_64-w64-mingw32/sys-root/mingw
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$SOURCE_DIR=/usr/src/lightning --remap-path-prefix=$ROOT=/usr/src/lightning-deploy"
 mkdir -p "$CARGO_HOME"
 
@@ -210,7 +212,7 @@ jq -n \
     '{version:$version, source_commit:$source_commit,
       packaging_commit:$packaging_commit, target:"x86_64-pc-windows-gnu",
       build_kind:$build_kind, runner_kind:"linux-cross", signed:$signed,
-      qt_version:"6.11.1", rust_version:"1.95.0", build_timestamp:$timestamp,
+      qt_version:"6.11.3", rust_version:"1.98.1", build_timestamp:$timestamp,
       gif_keys_embedded:$gif_keys_embedded, native_windows_tested:false}' \
     >"$STAGE_DIR/build-info.json"
 cp /usr/local/share/lightning-windows-rpms.txt "$REPORT_DIR/builder-rpms.txt"

@@ -27,7 +27,7 @@ mkdir -p "$tmp_dir/qt"
 cat >"$tmp_dir/qt/CMakeLists.txt" <<'EOF'
 cmake_minimum_required(VERSION 3.21)
 project(qt_windows_smoke LANGUAGES CXX)
-find_package(Qt6 6.11.1 EXACT REQUIRED COMPONENTS Core)
+find_package(Qt6 6.11.3 EXACT REQUIRED COMPONENTS Core)
 qt_add_executable(qt-windows-smoke main.cpp)
 target_link_libraries(qt-windows-smoke PRIVATE Qt6::Core)
 EOF

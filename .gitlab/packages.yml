@@ -37,7 +37,7 @@ variables:
   stage: build
   timeout: 3h
   variables:
-    RUST_TOOLCHAIN: "1.93.0"
+    RUST_TOOLCHAIN: "1.98.1"
     RUSTUP_VERSION: "1.29.1"
   # configure-build.sh keeps cargo, its target dir and ccache under /cache.
   cache:
@@ -102,6 +102,8 @@ variables:
     qt6-qtsvg-devel qt6-qttools-devel rpm-build sqlite-devel zstd
     gstreamer1-devel gstreamer1-plugins-base-devel
     gstreamer1-plugins-bad-free-devel
+  # OpenSSL's Configure, run by openssl-src for the SQLCipher feature.
+  - dnf install -y perl-Carp perl-Exporter perl-Fcntl perl-File-Basename perl-File-Compare perl-File-Copy perl-File-Path perl-FindBin perl-Getopt-Long perl-Getopt-Std perl-IO perl-IPC-Cmd perl-POSIX perl-PathTools perl-Pod-Usage perl-Scalar-List-Utils perl-Time-Piece perl-constant perl-lib
 
 .pkg-appimage-build-deps: &pkg-appimage-build-deps
   - apt-get update
@@ -725,7 +727,7 @@ build-windows-amd64:
   extends: .pkg-build
   rules:
     - if: '$PACKAGE_LANE == "1" && $PACKAGE_ARCH =~ /^(all|amd64)$/ && $PACKAGE_FORMATS =~ /^all$|(^|,)windows(,|$)/'
-  image: registry.gitlab.com/lightning-matrix/lightning/windows-builder@sha256:84a86df5eb3087350cd26ca4412797d2e17f9fc8d4d09f4013e810f63d3b36d6 # fedora44-qt6.11.2-ffmpeg7.1.1-gst1.28.5-rust1.95.0-v8
+  image: registry.gitlab.com/lightning-matrix/lightning/windows-builder@sha256:3ebc44193e0c6980eb14759b01d0aaf2f7942f220eb856202a7fbc69c42a2012 # fedora44-qt6.11.3-ffmpeg7.1.1-gst1.28.5-rust1.98.1-v9
   tags: [saas-linux-2xlarge-amd64]
   timeout: 2h
   variables:
@@ -773,7 +775,7 @@ build-macos:
     HOMEBREW_NO_AUTO_UPDATE: "1"
     HOMEBREW_NO_INSTALL_CLEANUP: "1"
     HOMEBREW_NO_ANALYTICS: "1"
-    RUST_TOOLCHAIN: "1.93.0"
+    RUST_TOOLCHAIN: "1.98.1"
     RUSTUP_VERSION: "1.29.1"
     RUSTUP_INIT_SHA256: "ec1b9233e7f72990ecd8e62063fa7f6c3dfc2bec8e97f88bff165f9100ac696a"
     CARGO_HOME: "$CI_PROJECT_DIR/.ci-macos/cargo"
