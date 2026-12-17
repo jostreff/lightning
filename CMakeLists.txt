@@ -2071,9 +2071,6 @@ function(_lightning_configure_qml_module target _scope)
         if(UNIX AND NOT APPLE)
             # Rust static libraries commonly need libdl/libpthread/libm.
             target_link_libraries(${target} ${_scope} dl pthread m)
-        elseif(WIN32)
-            # Rust 1.98 std imports NtCreateNamedPipeFile from ntdll.
-            target_link_libraries(${target} ${_scope} ntdll)
         endif()
 
         target_compile_definitions(${target} ${_scope} ENABLE_RUST_SDK_BACKEND=1)
@@ -2210,6 +2207,12 @@ if(ENABLE_RUST_SDK_BACKEND)
         IMPORTED_LOCATION ${_rust_staticlib}
         INTERFACE_INCLUDE_DIRECTORIES "${_rust_dir}/include"
     )
+    if(WIN32)
+        # Must follow the archive on the link line: SQLCipher in it uses the
+        # system libcrypto, and Rust 1.98's std imports NtCreateNamedPipeFile.
+        set_target_properties(matrix-client-rust PROPERTIES
+            INTERFACE_LINK_LIBRARIES "OpenSSL::Crypto;ntdll")
+    endif()
 
     message(STATUS "Rust SDK backend enabled (cargo profile: ${_cargo_profile}); initial E2EE gate open")
 else()
