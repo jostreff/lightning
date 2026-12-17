@@ -339,14 +339,21 @@ QStringList SoundRegistry::missingDecoderElements()
 #ifdef HAVE_LIGHTNING_WEBRTC
     if (!lightning::gst::ensureInitialised())
         return decoderElements();
-    QStringList missing;
-    for (const QString &name : decoderElements()) {
+    const auto present = [](const QString &name) {
         GstElementFactory *factory =
             gst_element_factory_find(name.toUtf8().constData());
         if (factory)
             gst_object_unref(factory);
-        else
-            missing << name;
+        return factory != nullptr;
+    };
+    QStringList missing;
+    for (const QString &name : decoderElements()) {
+        if (present(name))
+            continue;
+        // decodebin plugs whichever AAC decoder is registered (the KDE Flatpak runtime has only libav's).
+        if (name == QLatin1String("faad") && present(QStringLiteral("avdec_aac")))
+            continue;
+        missing << name;
     }
     return missing;
 #else
