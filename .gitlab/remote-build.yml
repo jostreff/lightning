@@ -272,3 +272,68 @@ test-nonrust:
     when: always
     paths: [out/]
     expire_in: 1 week
+
+build-ai-runtimes:
+  image: nixos/nix:latest
+  tags: [saas-linux-2xlarge-amd64]
+  timeout: 2h 50m
+  rules:
+    - if: $PACKAGE_LANE == "1"
+      when: never
+    - if: $AI_RUNTIMES == "1"
+    - when: never
+  variables:
+    NIX_CONFIG: "experimental-features = nix-command flakes"
+  cache:
+    - key:
+        files:
+          - flake.lock
+          - nix/*.nix
+        prefix: nix-closure
+      paths: [.ci-nix/]
+      when: always
+  script:
+    - !reference [.nix-cache-restore, script]
+    - !reference [.nix-cache-populate, script]
+    - |
+      pkg=$(nix build --no-link --print-out-paths ".#lightning-matrix-client")
+      echo "lightning package: $pkg"
+      sys=$(nix eval --raw --impure --expr 'builtins.currentSystem')
+      engines="whisper tesseract llama"
+      if [ "$sys" = "x86_64-linux" ]; then engines="$engines bergamot"; fi
+      mkdir -p out/ai-runtimes
+      for engine in $engines; do
+        src="$pkg/libexec/lightning/lightning-ai-$engine"
+        test -x "$src"
+        # The Qt wrapper only execs the wrapped ELF by its store path, so ship the ELF itself.
+        if [ -x "$pkg/libexec/lightning/.lightning-ai-$engine-wrapped" ]; then src="$pkg/libexec/lightning/.lightning-ai-$engine-wrapped"; fi
+        cp "$src" out/ai-runtimes/lightning-ai-$engine
+        test -x "out/ai-runtimes/lightning-ai-$engine"
+        echo "== lightning-ai-$engine"
+        timeout 5 "out/ai-runtimes/lightning-ai-$engine" </dev/null >"out/$engine-startup.stdout" 2>"out/$engine-startup.stderr" || true
+        echo "lightning-ai-$engine startup stderr:"
+        cat "out/$engine-startup.stderr"
+        test ! -s "out/$engine-startup.stderr"
+      done
+      union=""
+      for engine in $engines; do
+        readelf_out=$(nix develop -c readelf -d "out/ai-runtimes/lightning-ai-$engine")
+        printf '%s\n' "$readelf_out" | grep -E '\((NEEDED|RUNPATH|RPATH)\)'
+        roots=$(for p in $(grep -aoE '/nix/store/[a-z0-9]{32}-[^/[:space:]:"]+' "out/ai-runtimes/lightning-ai-$engine" | sort -u); do if [ -e "$p" ]; then echo "$p"; fi; done)
+        test -n "$roots"
+        echo "lightning-ai-$engine closure roots: $roots"
+        union="$union $roots"
+      done
+      test -n "$union"
+      if printf '%s\n' $union | grep -qxF "$pkg"; then echo "a runtime references the whole client package"; exit 1; fi
+      nix path-info -Sh $union
+      nix-store --export $(nix-store -qR $union | sort -u) | nix shell --inputs-from . nixpkgs#zstd -c zstd -19 -T0 -q -o out/ai-runtimes.closure.zst
+      test -s out/ai-runtimes.closure.zst
+      ls -lh out/ai-runtimes.closure.zst out/ai-runtimes
+      QT_QPA_PLATFORM=offscreen LIGHTNING_AI_RUNTIME_DIR="$PWD/out/ai-runtimes" "$pkg/bin/lightning-matrix" --ai-status > out/ai-status.txt
+      cat out/ai-status.txt
+      for engine in $engines; do grep -q "^engine=$engine installed=yes" out/ai-status.txt; done
+  artifacts:
+    when: always
+    paths: [out/ai-runtimes/, out/ai-runtimes.closure.zst, out/ai-status.txt]
+    expire_in: 1 week

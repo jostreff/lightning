@@ -6,6 +6,7 @@ outcomes the gates accept. No build happens.
 Usage: test-ci-test-gates.py [path/to/remote-build.yml]
 """
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -159,6 +160,73 @@ for job, log in (("test-nixos", "ctest"), ("test-nonrust", "ctest-nonrust")):
     check(code != 0, "a nonzero ctest exit is refused despite a passing summary")
     code, _, _ = run([], [], 0, registered=0, total=1)
     check(code != 0, "a run with nothing registered is refused")
+
+print("== build-ai-runtimes: opt-in only, runtimes + closure + status ==")
+_ai = doc.get("build-ai-runtimes")
+check(isinstance(_ai, dict), "build-ai-runtimes job is defined")
+_ai_rules = (_ai or {}).get("rules") or []
+_ai_ifs = [r.get("if") for r in _ai_rules if isinstance(r, dict)]
+check('$AI_RUNTIMES == "1"' in _ai_ifs, "build-ai-runtimes requires AI_RUNTIMES==1")
+check(all(r.get("when") == "never" or r.get("if") == '$AI_RUNTIMES == "1"'
+          or r.get("if") == '$PACKAGE_LANE == "1"' for r in _ai_rules if isinstance(r, dict)),
+      "build-ai-runtimes runs on no other condition (never on by default, never part of FULL)")
+
+
+def _ai_runs(variables):
+    for rule in _ai_rules:
+        if not isinstance(rule, dict):
+            continue
+        expr = rule.get("if")
+        if expr is None:
+            return rule.get("when", "on_success") != "never"
+        def _val(tok):
+            tok = tok.strip()
+            return variables.get(tok[1:], "") if tok.startswith("$") else tok.strip('"')
+        matched = True
+        for clause in expr.split("&&"):
+            m = re.match(r"\s*(\S+)\s*(==|!=)\s*(\S+)\s*$", clause)
+            if not m:
+                matched = False
+                break
+            _l, _op, _r = _val(m.group(1)), m.group(2), _val(m.group(3))
+            if (_op == "==" and _l != _r) or (_op == "!=" and _l == _r):
+                matched = False
+                break
+        if matched:
+            return rule.get("when", "on_success") != "never"
+    return False
+
+
+check(_ai_runs({"AI_RUNTIMES": "1"}), "build-ai-runtimes runs for AI_RUNTIMES=1")
+check(not _ai_runs({}), "build-ai-runtimes does not run by default")
+check(not _ai_runs({"PACKAGE_LANE": "1", "AI_RUNTIMES": "1"}),
+      "build-ai-runtimes does not run in the package lane")
+_ai_paths = ((_ai or {}).get("artifacts") or {}).get("paths") or []
+check(sorted(_ai_paths) == sorted(["out/ai-runtimes/", "out/ai-runtimes.closure.zst", "out/ai-status.txt"]),
+      f"build-ai-runtimes uploads exactly the runtimes, combined closure and status ({_ai_paths})")
+_ai_script = "\n".join(str(x) for x in (_ai or {}).get("script", []))
+for _needle in ('".#lightning-matrix-client"', "nix-store --export", "nix-store -qR",
+                "zstd -19 -T0", "out/ai-runtimes.closure.zst",
+                "nix develop -c readelf -d", "out/$engine-startup.stderr",
+                'test ! -s "out/$engine-startup.stderr"',
+                'test -n "$roots"', 'test -n "$union"',
+                "test -s out/ai-runtimes.closure.zst",
+                "LIGHTNING_AI_RUNTIME_DIR", "--ai-status",
+                "out/ai-status.txt", "installed=yes",
+                'engines="whisper tesseract llama"',
+                'if [ "$sys" = "x86_64-linux" ]; then engines="$engines bergamot"; fi',
+                'src="$pkg/libexec/lightning/lightning-ai-$engine"',
+                'cp "$src" out/ai-runtimes/',
+                'test -x "out/ai-runtimes/lightning-ai-$engine"'):
+    check(_needle in _ai_script, f"build-ai-runtimes script uses {_needle}")
+_ai_expanded = "\n".join(str(x) for x in script_of("build-ai-runtimes")) if isinstance(_ai, dict) else ""
+check(".ci-nix/nix-cache-info" in _ai_expanded and "populating .ci-nix" in _ai_expanded,
+      "build-ai-runtimes reuses the .ci-nix cache restore/populate scripts")
+_ai_cache = (_ai or {}).get("cache") or []
+check(any(c.get("paths") == [".ci-nix/"] and c.get("key", {}).get("prefix") == "nix-closure"
+          and "flake.lock" in c["key"].get("files", []) and "nix/*.nix" in c["key"].get("files", [])
+          for c in _ai_cache if isinstance(c, dict)),
+      "build-ai-runtimes reuses the .ci-nix cache keyed on flake inputs")
 
 if errors:
     print(f"CI test-gate tests FAILED ({len(errors)})", file=sys.stderr)
