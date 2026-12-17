@@ -4,29 +4,85 @@ id = "CVE-2026-55093"
 component = "cargo:tract-nnef"
 version = "0.21.14"
 decision = "not_affected"
-reason = "The advisory requires loading a hostile NNEF tensor archive. rust/src/denoise.rs embeds the tracked DeepFilterNet3 ONNX model. DfTract::new in third_party/deepfilternet/libDF/src/tract.rs passes its encoder and decoder bytes to the ONNX readers. The microphone FFI accepts samples and exposes no model input."
-expiry = 2026-12-22
+reason = "Requires loading a crafted NNEF tensor archive (read_tensor/DatLoader). Lightning loads no NNEF: rust/src/denoise.rs builds DfParams::from_bytes over the include_bytes! DeepFilterNet3 ONNX tarball, and DfTract::new in third_party/deepfilternet/libDF/src/tract.rs feeds Cursors over those bytes to tract_onnx model_for_read only; no tract_nnef call exists in rust/src or libDF, and the model_for_path loaders have no caller. The microphone FFI takes samples, never a model. Fixed in 0.21.16; upgrading tract is a dependency change. Re-reviewed 2026-12-16 against trivy-db 2026-12-16."
+expiry = 2027-02-16
 
 [[triage]]
 id = "CVE-2026-55832"
 component = "cargo:tract-onnx"
 version = "0.21.14"
 decision = "not_affected"
-reason = "The advisory requires an untrusted ONNX model with an external_data location. create in rust/src/denoise.rs supplies include_bytes! through DfParams::from_bytes. DfTract::new passes Cursors over the embedded models to model_for_read in third_party/deepfilternet/libDF/src/tract.rs. Revisit if model selection or loading changes."
-expiry = 2026-12-22
+reason = "Requires an attacker-supplied ONNX model whose tensors name an external_data location. The only model Lightning loads is the tracked DeepFilterNet3 tarball embedded with include_bytes! in rust/src/denoise.rs; DfTract::new reads it through model_for_read on in-memory Cursors, and the path-based loaders in libDF/src/tract.rs have no caller. No user, room or network input selects or supplies a model. Fixed in 0.21.17; revisit if model selection or loading changes. Re-reviewed 2026-12-16 against trivy-db 2026-12-16."
+expiry = 2027-02-16
 
 [[triage]]
 id = "CVE-2025-53549"
 component = "cargo:matrix-sdk"
 version = "0.20.0"
 decision = "not_affected"
-reason = "Fixed in 0.13.0. rust/patched/matrix-sdk-0.20.0-lightning is the crates.io 0.20.0 source plus the local \"known page after its gap\" pagination change (rust/patched/README.md); a path crate has no registry checksum, so the gate cannot match its version itself."
-expiry = 2026-12-22
+reason = "Affects >=0.11.0, <0.13.0 (SQL injection in EventCache::find_event_with_relations). rust/patched/matrix-sdk-0.20.0-lightning is the crates.io 0.20.0 source plus the local changes listed in rust/patched/README.md; diffed against the published 0.20.0 crate on 2026-12-16, none touches find_event_with_relations. It is a path crate, so the gate cannot match its version against the range itself."
+expiry = 2027-02-16
 
 [[triage]]
 id = "GHSA-fc4h-xcf3-qj5f"
 component = "cargo:matrix-sdk"
 version = "0.20.0"
 decision = "not_affected"
-reason = "Fixed in 0.6.2. rust/patched/matrix-sdk-0.20.0-lightning is the crates.io 0.20.0 source plus the local \"known page after its gap\" pagination change (rust/patched/README.md); a path crate has no registry checksum, so the gate cannot match its version itself."
-expiry = 2026-12-22
+reason = "Affects >=0.6.0, <0.6.2 (access token in tracing span fields). The patched 0.20.0 path crate's http_client changes (diffed against crates.io 0.20.0 on 2026-12-16) add a retry hook whose RetryNotice carries only the rate-limit flag and delays, and add no span or log field; the request instrumentation is upstream 0.20.0's."
+expiry = 2027-02-16
+
+[[triage]]
+id = "CVE-2025-53549"
+component = "cargo:matrix-sdk-sqlite"
+version = "0.20.0"
+decision = "not_affected"
+reason = "Affects >=0.11.0, <0.13.0. rust/patched/matrix-sdk-sqlite-0.20.0-lightning is crates.io 0.20.0 plus the SQLCipher connection key and plaintext-to-encrypted migration (rust/patched/README.md, PROVENANCE.md); diffed on 2026-12-16, event_cache_store.rs only gains the retained connection key and find_event_with_relations is the published 0.20.0 code. Path crate, so the gate cannot compare its version."
+expiry = 2027-02-16
+
+[[triage]]
+id = "CVE-2022-39252"
+component = "cargo:matrix-sdk-crypto"
+version = "0.20.0"
+decision = "not_affected"
+reason = "Affects <0.6.0 (forwarded room key accepted from a device other than the one asked). rust/patched/matrix-sdk-crypto-0.20.0-lightning is crates.io 0.20.0 plus the call-key receipt hook (rust/patched/README.md); diffed on 2026-12-16 it only adds call_key_receipts.rs, an error variant, the refusal classification in olm/account.rs and its consumption in machine/mod.rs, and keeps next_batch_token unchanged on syncs without to-device events. Forwarded-key handling is upstream 0.20.0's. Path crate, so the gate cannot compare its version."
+expiry = 2027-02-16
+
+[[triage]]
+id = "CVE-2024-34353"
+component = "cargo:matrix-sdk-crypto"
+version = "0.20.0"
+decision = "not_affected"
+reason = "Affects =0.7.0 only (backup private key logged). The patched 0.20.0 crypto path crate (diffed against crates.io 0.20.0 on 2026-12-16) adds no logging and does not touch the backup code; the refusal receipt carries room, sender and device only, never key material."
+expiry = 2027-02-16
+
+[[triage]]
+id = "CVE-2024-40648"
+component = "cargo:matrix-sdk-crypto"
+version = "0.20.0"
+decision = "not_affected"
+reason = "Affects <0.7.2 (UserIdentity::is_verified ignored our own identity's state). The patched 0.20.0 crypto path crate leaves identities/ untouched (diffed against crates.io 0.20.0 on 2026-12-16); the local change is limited to the call-key refusal receipt."
+expiry = 2027-02-16
+
+[[triage]]
+id = "CVE-2024-52813"
+component = "cargo:matrix-sdk-crypto"
+version = "0.20.0"
+decision = "not_affected"
+reason = "Affects <0.8.0 (no signal for a verified identity becoming unverified). 0.20.0 carries the verification-violation signalling added in 0.8.0 (SenderDataType::VerificationViolation in the crypto crate) and the patched path crate does not modify verification or identity code (diffed against crates.io 0.20.0 on 2026-12-16)."
+expiry = 2027-02-16
+
+[[triage]]
+id = "CVE-2025-48937"
+component = "cargo:matrix-sdk-crypto"
+version = "0.20.0"
+decision = "not_affected"
+reason = "Affects >=0.8.0, <0.11.1 (Megolm event sender not checked against the session). The patched 0.20.0 crypto path crate's machine/mod.rs changes (diffed against crates.io 0.20.0 on 2026-12-16) are confined to to-device receive: the receipt scope and the refusal-to-reason mapping. Room-event decryption and its sender check are upstream 0.20.0's."
+expiry = 2027-02-16
+
+[[triage]]
+id = "CVE-2026-45056"
+component = "cargo:matrix-sdk-crypto"
+version = "0.20.0"
+decision = "not_affected"
+reason = "Affects >=0.12.0, <0.16.1 (sender user id not checked for sender_device_keys in Olm to-device messages; fixed upstream in PR 6553). In the patched 0.20.0 crypto path crate (diffed against crates.io 0.20.0 on 2026-12-16) olm/account.rs only replaces the UnverifiedSenderDevice return with a call-key variant after the existing trust check, so the event is still refused and the sender checks before it are upstream 0.20.0's."
+expiry = 2027-02-16
