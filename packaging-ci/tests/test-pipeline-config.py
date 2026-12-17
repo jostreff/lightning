@@ -916,8 +916,8 @@ for _node in ast.walk(ast.parse(win_stage_src)):
         ]
 check(_win_elements is not None,
       "GSTREAMER_ELEMENTS is a parseable literal in stage-windows-runtime.py")
-check(len(_win_elements or []) == 44,
-      f"the Windows element probe asks for 44 elements (found "
+check(len(_win_elements or []) == 61,
+      f"the Windows element probe asks for 61 elements (found "
       f"{len(_win_elements or [])})")
 # audiomixer: per-application share audio (ShareAudioSources.cpp's Windows
 # probe); without it the feature reports unavailable and nothing else fails.
