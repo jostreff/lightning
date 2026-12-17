@@ -306,19 +306,25 @@ RUN set -eu; \
         fi; \
         install -m 0755 "$src/bin/$runtime" "$sysroot/bin/$runtime"; \
     done; \
+    # Transitively: libgstlibav's SDK FFmpeg DLLs import further SDK DLLs.
+    pending=""; \
     for codec_plugin in libgstplayback.dll libgsttypefindfunctions.dll \
         libgstaudioparsers.dll libgstogg.dll libgstvorbis.dll \
         libgstwavparse.dll libgstwavenc.dll libgstflac.dll \
         libgstisomp4.dll libgstmpg123.dll libgstlibav.dll \
         libgstaiff.dll libgstid3demux.dll; do \
-        for codec_dep in $(x86_64-w64-mingw32-objdump -p \
-            "$sysroot/lib/gstreamer-1.0/$codec_plugin" \
+        pending="$pending $sysroot/lib/gstreamer-1.0/$codec_plugin"; \
+    done; \
+    while [ -n "$pending" ]; do \
+        set -- $pending; scan="$1"; shift; pending="$*"; \
+        for codec_dep in $(x86_64-w64-mingw32-objdump -p "$scan" \
             | sed -n 's/^[[:space:]]*DLL Name: //p'); do \
             if [ -e "$sysroot/bin/$codec_dep" ]; then \
                 continue; \
             fi; \
             if [ -e "$src/bin/$codec_dep" ]; then \
                 install -m 0755 "$src/bin/$codec_dep" "$sysroot/bin/$codec_dep"; \
+                pending="$pending $sysroot/bin/$codec_dep"; \
             fi; \
         done; \
     done; \
@@ -364,7 +370,7 @@ RUN set -eu; \
     for licensed in \
         gstreamer-1.0 gst-plugins-base-1.0 gst-plugins-bad-1.0 gst-plugins-rs \
         libnice opus libvpx libsrtp orc zlib webrtc-audio-processing \
-        mingw-runtime ffmpeg; do \
+        mingw-runtime ffmpeg bzip2; do \
         cp -a "$src/share/licenses/$licensed" /usr/share/licenses/lightning-gstreamer/; \
     done; \
     x86_64-w64-mingw32-gcc \
