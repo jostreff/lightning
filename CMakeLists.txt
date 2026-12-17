@@ -1962,8 +1962,15 @@ function(_lightning_configure_qml_module target _scope)
         Qt6::Widgets
         Qt6::Multimedia
         Qt6::Concurrent
-        OpenSSL::Crypto
     )
+    if(WIN32 AND ENABLE_RUST_SDK_BACKEND)
+        # The Rust archive already carries SQLCipher's vendored libcrypto; PE
+        # import libraries make a second libcrypto a duplicate-symbol link error.
+        target_include_directories(${target} ${_scope} ${OPENSSL_INCLUDE_DIR})
+        target_link_libraries(${target} ${_scope} crypt32 ws2_32)
+    else()
+        target_link_libraries(${target} ${_scope} OpenSSL::Crypto)
+    endif()
     # Importing a sticker pack reads a user-supplied ZIP with the updater's
     # hardened extractor, which inflates with zlib when it is available.
     if(TARGET ZLIB::ZLIB)
