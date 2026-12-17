@@ -58,6 +58,8 @@ SOURCE_TIME="$(json_value "$ROOT/dist/source-info.json" commit_time)"
 SOURCE_DATE_EPOCH="$(date -u -d "$SOURCE_TIME" +%s)"
 export SOURCE_DATE_EPOCH
 export CARGO_HOME="${CARGO_HOME:-/cache/cargo-windows}"
+# SQLCipher links the MinGW libcrypto the package ships (no vendored OpenSSL).
+export X86_64_PC_WINDOWS_GNU_OPENSSL_DIR=/usr/x86_64-w64-mingw32/sys-root/mingw
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$SOURCE_DIR=/usr/src/lightning --remap-path-prefix=$ROOT=/usr/src/lightning-deploy"
 mkdir -p "$CARGO_HOME"
 

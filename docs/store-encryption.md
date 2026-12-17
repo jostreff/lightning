@@ -422,7 +422,11 @@ system SQLite.
 
 - `bundled-sqlcipher` with the host OpenSSL: adds a runtime `libcrypto`
   dependency and a final C++ link flag; the package would have to ship or
-  resolve OpenSSL on every lane.
+  resolve OpenSSL on every lane. **Windows is the exception**: its package
+  already ships and links the MinGW `libcrypto` DLL, and a vendored copy
+  collided with that import library at link time and embedded build-tree
+  `OPENSSLDIR`/`ENGINESDIR` paths, so Windows builds `sqlcipher` without the
+  `vendored-openssl` feature (`cmake/ThirdPartyDeepFilterNet.cmake`).
 - A second `libsqlite3-sys` version or a second SQLite in the package: two
   providers in one process, the failure the acceptance criteria exclude.
 - Upgrading `rusqlite`/the SDK to reach a newer SQLCipher: an unrelated
