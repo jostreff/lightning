@@ -7856,18 +7856,30 @@ ApplicationWindow {
         QQuickItem *target = nullptr;
         const int rows = menu->property("count").toInt();
         QVERIFY2(rows > 0, "the menu reports no rows at all");
+        QStringList order;
         for (int i = 0; i < rows; ++i) {
             QQuickItem *item = nullptr;
             QMetaObject::invokeMethod(menu, "itemAt",
                                       Q_RETURN_ARG(QQuickItem *, item),
                                       Q_ARG(int, i));
-            if (item
+            order << (item ? item->property("text").toString() : QString());
+            if (item && !target
                 && item->property("text").toString() == QStringLiteral("720p")) {
                 target = item;
-                break;
             }
         }
         QVERIFY2(target != nullptr, "no 720p row found in the menu");
+        const auto at = [&order](const char *text) {
+            return order.indexOf(QString::fromUtf8(text));
+        };
+        QVERIFY2(at("Resolution") >= 0 && at("Resolution") < at("720p")
+                     && at("720p") < at("Frame rate")
+                     && at("Frame rate") < at("30 fps")
+                     && at("30 fps") < at("Bitrate limit")
+                     && at("Bitrate limit") < at("2 Mbps")
+                     && at("Entire system") < at("Resolution"),
+                 qPrintable(QStringLiteral("rows are not under their labels: ")
+                                + order.join(QStringLiteral(" | "))));
         QMetaObject::invokeMethod(target, "triggered");
         QCoreApplication::processEvents();
 

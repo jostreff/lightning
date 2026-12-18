@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQml.Models
 import MatrixClient
 
 AppMenu {
@@ -23,6 +24,16 @@ AppMenu {
     }
 
     signal chooseAppsRequested()
+
+    // Rows are inserted explicitly after their label: a Repeater inside a Menu
+    // places its rows at one wrong index on Qt 6.8, under every label.
+    function _indexAfter(label) {
+        for (let i = 0; i < root.count; ++i) {
+            if (root.itemAt(i) === label)
+                return i + 1;
+        }
+        return root.count;
+    }
 
     readonly property bool _soundSupported:
         !!app.groupCall && app.groupCall.shareAudioSupported
@@ -121,9 +132,9 @@ AppMenu {
         height: visible ? implicitHeight : 0
     }
 
-    MenuSectionLabel { text: qsTr("Resolution") }
+    MenuSectionLabel { id: resolutionLabel; text: qsTr("Resolution") }
 
-    Repeater {
+    Instantiator {
         model: [
             { label: qsTr("Auto"), value: 0 },
             { label: qsTr("720p"), value: 720 },
@@ -140,13 +151,16 @@ AppMenu {
                 app.settings.shareMaxHeight = modelData.value;
             })
         }
+        onObjectAdded: (index, object) => root.insertItem(
+            root._indexAfter(resolutionLabel) + index, object)
+        onObjectRemoved: (index, object) => root.removeItem(object)
     }
 
     AppMenuSeparator {}
 
-    MenuSectionLabel { text: qsTr("Frame rate") }
+    MenuSectionLabel { id: frameRateLabel; text: qsTr("Frame rate") }
 
-    Repeater {
+    Instantiator {
         model: [
             { label: qsTr("Auto"), value: 0 },
             { label: qsTr("15 fps"), value: 15 },
@@ -166,14 +180,16 @@ AppMenu {
                 app.settings.shareFps = modelData.value;
             })
         }
+        onObjectAdded: (index, object) => root.insertItem(
+            root._indexAfter(frameRateLabel) + index, object)
+        onObjectRemoved: (index, object) => root.removeItem(object)
     }
 
     AppMenuSeparator {}
 
-    MenuSectionLabel { text: qsTr("Bitrate limit") }
+    MenuSectionLabel { id: bitrateLabel; text: qsTr("Bitrate limit") }
 
-    Repeater {
-        objectName: "shareBitrateRows"
+    Instantiator {
         model: [
             { label: qsTr("Auto"), value: 0 },
             { label: qsTr("0.5 Mbps"), value: 500 },
@@ -192,5 +208,8 @@ AppMenu {
                 app.settings.shareBitrateCapKbps = modelData.value;
             })
         }
+        onObjectAdded: (index, object) => root.insertItem(
+            root._indexAfter(bitrateLabel) + index, object)
+        onObjectRemoved: (index, object) => root.removeItem(object)
     }
 }
