@@ -16,11 +16,11 @@
 #include <QRunnable>
 #include <QSaveFile>
 #include <QStandardPaths>
-#include <QTemporaryFile>
 #include <QThread>
 #include <QThreadPool>
 #include <QtEndian>
 
+#include <algorithm>
 #include <atomic>
 #include <functional>
 
@@ -28,6 +28,7 @@
 #include "calls/GstBootstrap.h"
 
 #include <gst/app/gstappsink.h>
+#include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
 #endif
 
@@ -129,14 +130,49 @@ Decoded decodeWavBytes(const QByteArray &raw, int maxMs)
 }
 
 #ifdef HAVE_LIGHTNING_WEBRTC
-Decoded transcodeWithGStreamer(const QString &path, int maxMs)
+// Feeds the bytes from memory: filesrc passes a GLib (msvcrt) fd to the UCRT
+// GStreamer SDK on Windows, and the CRT aborts the process on the first read.
+struct MemorySource {
+    const QByteArray *bytes = nullptr;
+    std::atomic<qint64> offset{0};
+};
+
+void memorySourceNeedData(GstAppSrc *appsrc, guint length, gpointer user)
+{
+    auto *source = static_cast<MemorySource *>(user);
+    const qint64 size = source->bytes->size();
+    const qint64 offset = source->offset.load();
+    if (offset >= size) {
+        gst_app_src_end_of_stream(appsrc);
+        return;
+    }
+    constexpr qint64 kChunk = 64 * 1024;
+    const qint64 want = length > 0 && length != guint(-1) ? qint64(length) : kChunk;
+    const qint64 n = std::min({ want, kChunk, size - offset });
+    GstBuffer *buffer =
+        gst_buffer_new_memdup(source->bytes->constData() + offset, gsize(n));
+    GST_BUFFER_OFFSET(buffer) = guint64(offset);
+    source->offset.store(offset + n);
+    gst_app_src_push_buffer(appsrc, buffer);
+}
+
+gboolean memorySourceSeekData(GstAppSrc *, guint64 offset, gpointer user)
+{
+    auto *source = static_cast<MemorySource *>(user);
+    if (offset > guint64(source->bytes->size()))
+        return FALSE;
+    source->offset.store(qint64(offset));
+    return TRUE;
+}
+
+Decoded transcodeWithGStreamer(const QByteArray &bytes, int maxMs)
 {
     if (!lightning::gst::ensureInitialised())
         return {};
 
     GError *error = nullptr;
     GstElement *pipeline = gst_parse_launch(
-        "filesrc name=src ! decodebin ! audioconvert ! audioresample ! "
+        "appsrc name=src ! decodebin ! audioconvert ! audioresample ! "
         "audio/x-raw,format=S16LE,channels=2,rate=48000 ! "
         "appsink name=sink sync=false emit-signals=false",
         &error);
@@ -158,8 +194,15 @@ Decoded transcodeWithGStreamer(const QString &path, int maxMs)
         gst_object_unref(pipeline);
         return {};
     }
-    const QByteArray encoded = QFile::encodeName(path);
-    g_object_set(src, "location", encoded.constData(), nullptr);
+    MemorySource memory;
+    memory.bytes = &bytes;
+    GstAppSrc *appsrc = GST_APP_SRC(src);
+    gst_app_src_set_stream_type(appsrc, GST_APP_STREAM_TYPE_RANDOM_ACCESS);
+    gst_app_src_set_size(appsrc, gint64(bytes.size()));
+    GstAppSrcCallbacks callbacks = {};
+    callbacks.need_data = memorySourceNeedData;
+    callbacks.seek_data = memorySourceSeekData;
+    gst_app_src_set_callbacks(appsrc, &callbacks, &memory, nullptr);
     GstAppSink *sink = GST_APP_SINK(sinkElement);
     gst_app_sink_set_drop(sink, FALSE);
     gst_app_sink_set_max_buffers(sink, kSinkMaxBuffers);
@@ -238,17 +281,9 @@ Decoded decodeBytes(const QByteArray &bytes, int maxMs)
         return {};
 #ifdef HAVE_LIGHTNING_WEBRTC
     if (!g_forceFallback.load()) {
-        QTemporaryFile temp;
-        if (temp.open()) {
-            if (temp.write(bytes) == qint64(bytes.size())) {
-                const QString path = temp.fileName();
-                temp.flush();
-                temp.close();
-                const Decoded gst = transcodeWithGStreamer(path, maxMs);
-                if (gst.error != SoundRegistry::ImportError::Undecodable)
-                    return gst;
-            }
-        }
+        const Decoded gst = transcodeWithGStreamer(bytes, maxMs);
+        if (gst.error != SoundRegistry::ImportError::Undecodable)
+            return gst;
     }
 #endif
     return decodeWavBytes(bytes, maxMs);
@@ -318,7 +353,7 @@ QString SoundRegistry::builtinPath(const QString &event)
 QStringList SoundRegistry::decoderElements()
 {
     return {
-        QStringLiteral("filesrc"),        QStringLiteral("decodebin"),
+        QStringLiteral("appsrc"),         QStringLiteral("decodebin"),
         QStringLiteral("audioconvert"),   QStringLiteral("audioresample"),
         QStringLiteral("capsfilter"),     QStringLiteral("appsink"),
         QStringLiteral("wavparse"),       QStringLiteral("wavenc"),

@@ -415,6 +415,7 @@ private slots:
     {
         const QStringList missing = SoundRegistry::missingDecoderElements();
         QVERIFY2(missing.isEmpty(), qPrintable(missing.join(QStringLiteral(", "))));
+        QVERIFY(!SoundRegistry::decoderElements().contains(QStringLiteral("filesrc")));
     }
 
     void commonAudioFormatsDecodeAndResolve()

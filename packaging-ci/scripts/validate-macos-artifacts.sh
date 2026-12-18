@@ -360,7 +360,7 @@ else
             videotestsrc videorate identity tee funnel level appsink appsrc \
             autovideosrc avfvideosrc osxaudiosrc osxaudiosink \
             sctpenc sctpdec \
-            decodebin filesrc wavparse wavenc mpg123audiodec flacdec \
+            decodebin wavparse wavenc mpg123audiodec flacdec \
             oggdemux vorbisdec opusdec qtdemux faad aiffparse
         do
             if ! run_bounded 60 "${gst_probe_env[@]}" "$probe" "$element" >/dev/null 2>&1; then
