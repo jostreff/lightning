@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQml.Models
 import MatrixClient
 
 AppMenu {
@@ -24,16 +23,6 @@ AppMenu {
     }
 
     signal chooseAppsRequested()
-
-    // Rows are inserted explicitly after their label: a Repeater inside a Menu
-    // places its rows at one wrong index on Qt 6.8, under every label.
-    function _indexAfter(label) {
-        for (let i = 0; i < root.count; ++i) {
-            if (root.itemAt(i) === label)
-                return i + 1;
-        }
-        return root.count;
-    }
 
     readonly property bool _soundSupported:
         !!app.groupCall && app.groupCall.shareAudioSupported
@@ -132,84 +121,53 @@ AppMenu {
         height: visible ? implicitHeight : 0
     }
 
-    MenuSectionLabel { id: resolutionLabel; text: qsTr("Resolution") }
-
-    Instantiator {
-        model: [
-            { label: qsTr("Auto"), value: 0 },
-            { label: qsTr("720p"), value: 720 },
-            { label: qsTr("1080p"), value: 1080 },
-            { label: qsTr("1440p"), value: 1440 },
-            { label: qsTr("4K"), value: 2160 }
-        ]
-        delegate: AppMenuItem {
-            required property var modelData
-            text: modelData.label
-            radio: true
-            radioSelected: app.settings.shareMaxHeight === modelData.value
-            onTriggered: root.actAndStayOpen(function () {
-                app.settings.shareMaxHeight = modelData.value;
-            })
-        }
-        onObjectAdded: (index, object) => root.insertItem(
-            root._indexAfter(resolutionLabel) + index, object)
-        onObjectRemoved: (index, object) => root.removeItem(object)
+    // Declared rows, never inserted at runtime: a Repeater, or an Instantiator
+    // inserting with insertItem, scatters rows between groups on Qt 6.8.
+    component HeightRow: AppMenuItem {
+        property int value: 0
+        radio: true
+        radioSelected: app.settings.shareMaxHeight === value
+        onTriggered: menu.actAndStayOpen(() => { app.settings.shareMaxHeight = value; })
     }
+    component FpsRow: AppMenuItem {
+        property int value: 0
+        property string label
+        readonly property bool slow:
+            app.settings.shareQualityDemandingAt(app.settings.shareMaxHeight, value)
+        text: slow ? qsTr("%1 — slow").arg(label) : label
+        radio: true
+        radioSelected: app.settings.shareFps === value
+        onTriggered: menu.actAndStayOpen(() => { app.settings.shareFps = value; })
+    }
+    component BitrateRow: AppMenuItem {
+        property int value: 0
+        radio: true
+        radioSelected: app.settings.shareBitrateCapKbps === value
+        onTriggered: menu.actAndStayOpen(() => { app.settings.shareBitrateCapKbps = value; })
+    }
+
+    MenuSectionLabel { text: qsTr("Resolution") }
+    HeightRow { text: qsTr("Auto"); value: 0 }
+    HeightRow { text: qsTr("720p"); value: 720 }
+    HeightRow { text: qsTr("1080p"); value: 1080 }
+    HeightRow { text: qsTr("1440p"); value: 1440 }
+    HeightRow { text: qsTr("4K"); value: 2160 }
 
     AppMenuSeparator {}
 
-    MenuSectionLabel { id: frameRateLabel; text: qsTr("Frame rate") }
-
-    Instantiator {
-        model: [
-            { label: qsTr("Auto"), value: 0 },
-            { label: qsTr("15 fps"), value: 15 },
-            { label: qsTr("30 fps"), value: 30 },
-            { label: qsTr("60 fps"), value: 60 }
-        ]
-        delegate: AppMenuItem {
-            required property var modelData
-            readonly property bool slow:
-                app.settings.shareQualityDemandingAt(
-                    app.settings.shareMaxHeight, modelData.value)
-            text: slow ? qsTr("%1 — slow").arg(modelData.label)
-                       : modelData.label
-            radio: true
-            radioSelected: app.settings.shareFps === modelData.value
-            onTriggered: root.actAndStayOpen(function () {
-                app.settings.shareFps = modelData.value;
-            })
-        }
-        onObjectAdded: (index, object) => root.insertItem(
-            root._indexAfter(frameRateLabel) + index, object)
-        onObjectRemoved: (index, object) => root.removeItem(object)
-    }
+    MenuSectionLabel { text: qsTr("Frame rate") }
+    FpsRow { label: qsTr("Auto"); value: 0 }
+    FpsRow { label: qsTr("15 fps"); value: 15 }
+    FpsRow { label: qsTr("30 fps"); value: 30 }
+    FpsRow { label: qsTr("60 fps"); value: 60 }
 
     AppMenuSeparator {}
 
-    MenuSectionLabel { id: bitrateLabel; text: qsTr("Bitrate limit") }
-
-    Instantiator {
-        model: [
-            { label: qsTr("Auto"), value: 0 },
-            { label: qsTr("0.5 Mbps"), value: 500 },
-            { label: qsTr("1 Mbps"), value: 1000 },
-            { label: qsTr("2 Mbps"), value: 2000 },
-            { label: qsTr("3 Mbps"), value: 3000 },
-            { label: qsTr("4.5 Mbps"), value: 4500 }
-        ]
-        delegate: AppMenuItem {
-            required property var modelData
-            text: modelData.label
-            radio: true
-            radioSelected:
-                app.settings.shareBitrateCapKbps === modelData.value
-            onTriggered: root.actAndStayOpen(function () {
-                app.settings.shareBitrateCapKbps = modelData.value;
-            })
-        }
-        onObjectAdded: (index, object) => root.insertItem(
-            root._indexAfter(bitrateLabel) + index, object)
-        onObjectRemoved: (index, object) => root.removeItem(object)
-    }
+    MenuSectionLabel { text: qsTr("Bitrate limit") }
+    BitrateRow { text: qsTr("Auto"); value: 0 }
+    BitrateRow { text: qsTr("0.5 Mbps"); value: 500 }
+    BitrateRow { text: qsTr("1 Mbps"); value: 1000 }
+    BitrateRow { text: qsTr("2 Mbps"); value: 2000 }
+    BitrateRow { text: qsTr("3 Mbps"); value: 3000 }
+    BitrateRow { text: qsTr("4.5 Mbps"); value: 4500 }
 }
