@@ -555,10 +555,10 @@ Rectangle {
                 Connections {
                     target: callHeaderRow
                     function onWidthChanged() {
-                        controlsHost.reassessControlRoom();
+                        Qt.callLater(controlsHost.reassessControlRoom);
                     }
                     function onImplicitWidthChanged() {
-                        controlsHost.reassessControlRoom();
+                        Qt.callLater(controlsHost.reassessControlRoom);
                     }
                 }
 
@@ -575,8 +575,10 @@ Rectangle {
                         cramped = false;
                     }
                 }
-                onWidthChanged: reassessControlRoom()
-                onImplicitWidthChanged: reassessControlRoom()
+                // Deferred: cramped flips compact, which moves the implicit width
+                // this handler is reacting to.
+                onWidthChanged: Qt.callLater(reassessControlRoom)
+                onImplicitWidthChanged: Qt.callLater(reassessControlRoom)
                 Component.onCompleted: reassessControlRoom()
                 sourceComponent: CallHeaderBar {
                     objectName: "callStageControls"
