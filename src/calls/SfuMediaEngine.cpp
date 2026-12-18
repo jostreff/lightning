@@ -112,6 +112,14 @@ int captureRetryStamp(GObject *bin)
         g_object_get_data(bin, kCaptureRetryKey));
     return retry && *retry ? (*retry)->stamp() : 0;
 }
+
+void noteCaptureFormatFailure(GObject *bin)
+{
+    const auto *retry = static_cast<std::shared_ptr<ShareCaptureRetry> *>(
+        g_object_get_data(bin, kCaptureRetryKey));
+    if (retry && *retry)
+        (*retry)->noteFormatFailure();
+}
 const QLatin1String kShareBackupSuffix("-vp8");
 
 Q_LOGGING_CATEGORY(lcSfuMedia, "lightning.calls.sfu")
@@ -1872,6 +1880,8 @@ GstBusSyncReply onBusMessage(GstBus *, GstMessage *message, void *userData)
                 publishCid = QString::fromUtf8(name ? name : "");
                 g_free(name);
                 captureEpoch = captureRetryStamp(G_OBJECT(walk));
+                if (captureFormatError)
+                    noteCaptureFormatFailure(G_OBJECT(walk));
                 if (GST_IS_ELEMENT(walk))
                     engine->isolateFailedReceiveBin(GST_ELEMENT(walk));
                 gst_object_unref(parent);
@@ -6336,10 +6346,11 @@ void SfuMediaEngine::publishVideo(const QString &cid, bool screenShare,
                     },
                     nullptr, nullptr);
             }
-            if (GstElement *entry = screenShare
-                    ? gst_bin_get_by_name(GST_BIN(bin), "capentry")
-                    : nullptr) {
-                gst_object_unref(entry);
+            if (screenShare) {
+                GstElement *entry = gst_bin_get_by_name(GST_BIN(bin), "capentry");
+                const bool restartableEntry = entry != nullptr;
+                if (entry)
+                    gst_object_unref(entry);
                 auto retry = std::make_shared<ShareCaptureRetry>();
                 m_publishWatch[cid].retry = retry;
                 g_object_set_data_full(
@@ -6349,21 +6360,38 @@ void SfuMediaEngine::publishVideo(const QString &cid, bool screenShare,
                         delete static_cast<std::shared_ptr<ShareCaptureRetry> *>(
                             data);
                     });
-                // An EOS before the first buffer must not reach webrtcbin: the
+                // An EOS that follows a format error, or one before the first
+                // buffer of a restartable entry, must not reach webrtcbin: the
                 // capture may still be restarted in place.
                 struct EosGuard {
                     std::shared_ptr<PublishProbeState> state;
                     std::shared_ptr<ShareCaptureRetry> retry;
                     SfuMediaEngine *engine;
                     QString cid;
+                    bool restartableEntry;
                 };
                 gst_pad_add_probe(
                     srcPad, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM,
                     [](GstPad *, GstPadProbeInfo *info, gpointer data) {
                         GstEvent *event = GST_PAD_PROBE_INFO_EVENT(info);
                         const auto *guard = static_cast<EosGuard *>(data);
-                        if (!event || GST_EVENT_TYPE(event) != GST_EVENT_EOS
-                            || guard->state->captured.load() > 0)
+                        if (event && GST_EVENT_TYPE(event) == GST_EVENT_CAPS
+                            && guard->state->captured.load() > 0) {
+                            GstCaps *caps = nullptr;
+                            gst_event_parse_caps(event, &caps);
+                            gchar *text = caps ? gst_caps_to_string(caps) : nullptr;
+                            qCInfo(lcSfuMedia) << "capture caps changed caps="
+                                               << (text ? text : "?");
+                            g_free(text);
+                            return GST_PAD_PROBE_OK;
+                        }
+                        if (!event || GST_EVENT_TYPE(event) != GST_EVENT_EOS)
+                            return GST_PAD_PROBE_OK;
+                        if (guard->state->captured.load() > 0)
+                            return guard->retry->formatFailed()
+                                ? GST_PAD_PROBE_DROP
+                                : GST_PAD_PROBE_OK;
+                        if (!guard->restartableEntry)
                             return GST_PAD_PROBE_OK;
                         const int epoch = guard->retry->stamp();
                         SfuMediaEngine *engine = guard->engine;
@@ -6373,7 +6401,7 @@ void SfuMediaEngine::publishVideo(const QString &cid, bool screenShare,
                         });
                         return GST_PAD_PROBE_DROP;
                     },
-                    new EosGuard{probeState, retry, this, cid},
+                    new EosGuard{probeState, retry, this, cid, restartableEntry},
                     [](gpointer data) { delete static_cast<EosGuard *>(data); });
             }
             auto *held = new std::shared_ptr<PublishProbeState>(probeState);
@@ -9945,6 +9973,8 @@ void SfuMediaEngine::handlePublishError(const QString &cid,
         return;
     const bool screenShare = watch->state->screenShare;
     if (watch->state->captured.load() > 0) {
+        if (screenShare && captureFormatError && renegotiateShareCapture(cid))
+            return;
         // Otherwise the track stays published on its last picture for ever.
         if (sourceError) {
             m_publishWatch[cid].reported = true;
@@ -10076,6 +10106,56 @@ bool SfuMediaEngine::restartShareCaptureOnNode(GstElement *bin,
     gst_element_set_state(source, GST_STATE_NULL);
     const QByteArray node = QByteArray::number(nodeId);
     g_object_set(source, "target-object", nullptr, "path", node.constData(), nullptr);
+    retry.publish();
+    gst_element_sync_state_with_parent(source);
+    gst_object_unref(source);
+    GST_STATE_UNLOCK(bin);
+    return true;
+}
+
+bool SfuMediaEngine::renegotiateShareCapture(const QString &cid)
+{
+    const auto watch = m_publishWatch.constFind(cid);
+    GstElement *bin = m_publishedBins.value(cid, nullptr);
+    if (watch == m_publishWatch.cend() || !watch->retry || !watch->state
+        || !bin || !GST_IS_BIN(bin)
+        || !watch->retry->beginRenegotiation(watch->state->captured.load()))
+        return false;
+    qCWarning(lcSfuMedia) << "screen share capture lost its format mid-stream "
+                             "(the source changed size?); restarting it to "
+                             "negotiate again";
+    gst_element_call_async(
+        bin,
+        [](GstElement *element, gpointer data) {
+            auto &retry =
+                *static_cast<std::shared_ptr<ShareCaptureRetry> *>(data);
+            if (!restartShareSource(element, *retry))
+                qCInfo(lcSfuMedia) << "screen share capture renegotiation "
+                                      "abandoned: the share was torn down";
+        },
+        new std::shared_ptr<ShareCaptureRetry>(watch->retry),
+        [](gpointer data) {
+            delete static_cast<std::shared_ptr<ShareCaptureRetry> *>(data);
+        });
+    return true;
+}
+
+bool SfuMediaEngine::restartShareSource(GstElement *bin,
+                                        ShareCaptureRetry &retry)
+{
+    GST_STATE_LOCK(bin);
+    GstObject *parent = gst_object_get_parent(GST_OBJECT(bin));
+    const bool live = ShareCaptureRetry::mayRestart(
+        GST_STATE_TARGET(bin) == GST_STATE_PLAYING, parent != nullptr);
+    if (parent)
+        gst_object_unref(parent);
+    GstElement *source =
+        live ? gst_bin_get_by_name(GST_BIN(bin), "capsrc") : nullptr;
+    if (!source) {
+        GST_STATE_UNLOCK(bin);
+        return false;
+    }
+    gst_element_set_state(source, GST_STATE_NULL);
     retry.publish();
     gst_element_sync_state_with_parent(source);
     gst_object_unref(source);
