@@ -1556,6 +1556,12 @@ static int printDesktopStatus()
     out << "launcher entry: " << report.outcome << "\n";
     out << "matrix: link handler: " << report.schemeDefault << "\n";
 
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    out << "\nRESULT: launcher entries and the Wayland app id are Linux "
+           "desktop concepts; nothing to resolve on this platform.\n";
+    return 0;
+#endif
+
     QString visibleEntry;
     QString visibleIcon;
     const QStringList dirs = xdgDataDirs();
