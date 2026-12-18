@@ -20640,8 +20640,21 @@ async fn room_payload(room: &Room) -> serde_json::Value {
     // matrix-sdk does not keep an ignored user's event out of `latest_event`;
     // the room keeps its place and the backfill finds it an older line.
     let latest_ts = room_ordering_timestamp_ms(&latest_event, edited_ts);
+    let local_echo = matches!(
+        &latest_event,
+        matrix_sdk_base::latest_event::LatestEventValue::LocalIsSending(_)
+            | matrix_sdk_base::latest_event::LatestEventValue::LocalCannotBeSent(_)
+            | matrix_sdk_base::latest_event::LatestEventValue::LocalHasBeenSent { .. }
+    );
     let latest_line = if latest_sender_ignored(room, &latest_event) {
         String::new()
+    } else if local_echo {
+        // An own send in flight has no remote line yet: keep the one on screen
+        // rather than letting an older backfilled line stand in for it.
+        previewbackfill::snapshot_or_shown(None, room.own_user_id(), room.room_id())
+            .0
+            .map(|shown| shown.preview)
+            .unwrap_or_default()
     } else {
         room_preview_line(&latest_event, edited_original.as_ref(), room_known_plain(room))
     };
