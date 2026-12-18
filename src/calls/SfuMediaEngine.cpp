@@ -10391,15 +10391,40 @@ QString SfuMediaEngine::offerIdentity(const QString &sdp)
     // An inactive section carries no media, yet webrtcbin may stamp it with a
     // fresh ssrc/msid on every offer; counting those made a retired transceiver
     // renegotiate forever.
+    // webrtcbin also draws a fresh RTX ssrc (the second FID member) for every
+    // video section on every offer, so only the primary ssrc may count.
     const auto flush = [&kept, &section] {
         const bool inactive = section.contains(QStringLiteral("a=inactive\r"))
             || section.contains(QStringLiteral("a=inactive"));
+        QStringList rtx;
+        for (const QString &line : std::as_const(section)) {
+            if (line.startsWith(QLatin1String("a=ssrc-group:FID "))) {
+                const QStringList parts =
+                    line.trimmed().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+                if (parts.size() >= 3)
+                    rtx << parts.at(2);
+            }
+        }
         for (const QString &line : std::as_const(section)) {
             if (inactive
                 && (line.startsWith(QLatin1String("a=ssrc"))
                     || line.startsWith(QLatin1String("a=msid"))))
                 continue;
-            kept << line;
+            if (line.startsWith(QLatin1String("a=ssrc-group:FID "))) {
+                const QStringList parts =
+                    line.trimmed().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+                kept << parts.mid(0, 2).join(QLatin1Char(' '));
+                continue;
+            }
+            bool rtxLine = false;
+            for (const QString &ssrc : std::as_const(rtx)) {
+                if (line.startsWith(QStringLiteral("a=ssrc:%1 ").arg(ssrc))) {
+                    rtxLine = true;
+                    break;
+                }
+            }
+            if (!rtxLine)
+                kept << line;
         }
         section.clear();
     };
