@@ -31,6 +31,7 @@
 
 #include <gst/app/gstappsrc.h>
 #include <gst/base/gstbasesink.h>
+#include <gst/base/gstpushsrc.h>
 #include <gst/gst.h>
 #define GST_USE_UNSTABLE_API
 #include <gst/webrtc/webrtc.h>
@@ -298,6 +299,106 @@ void raw_only_cam_class_init(RawOnlyCamClass *klass)
     gst_element_class_set_static_metadata(
         GST_ELEMENT_CLASS(klass), "Raw-only camera (test)", "Source/Video",
         "A v4l2src-shaped YUYV-only camera", "Lightning");
+}
+
+// Fails its first run the way pipewiresrc 1.4 does when the compositor
+// re-announces a new size, and comes back larger when restarted.
+struct ResizingShareSrc {
+    GstPushSrc parent;
+    int width;
+    int produced;
+    bool failing;
+};
+struct ResizingShareSrcClass {
+    GstPushSrcClass parent_class;
+};
+G_DEFINE_TYPE(ResizingShareSrc, resizing_share_src, GST_TYPE_PUSH_SRC)
+
+constexpr int kResizingShareFirstWidth = 64;
+constexpr int kResizingShareSecondWidth = 96;
+constexpr int kResizingShareHeight = 48;
+constexpr int kResizingShareFramesBeforeFailure = 5;
+std::atomic<int> g_resizingShareStarts{0};
+std::atomic<int> g_resizingShareFramesAfterRestart{0};
+
+GstStaticPadTemplate resizingShareSrcTemplate = GST_STATIC_PAD_TEMPLATE(
+    "src", GST_PAD_SRC, GST_PAD_ALWAYS,
+    GST_STATIC_CAPS("video/x-raw,format=BGRx"));
+
+gboolean resizingShareSrcStart(GstBaseSrc *src)
+{
+    auto *self = reinterpret_cast<ResizingShareSrc *>(src);
+    const bool first = g_resizingShareStarts.fetch_add(1) == 0;
+    self->width = first ? kResizingShareFirstWidth : kResizingShareSecondWidth;
+    self->failing = first;
+    self->produced = 0;
+    return TRUE;
+}
+
+GstCaps *resizingShareSrcGetCaps(GstBaseSrc *src, GstCaps *filter)
+{
+    auto *self = reinterpret_cast<ResizingShareSrc *>(src);
+    GstCaps *caps = gst_caps_new_simple(
+        "video/x-raw", "format", G_TYPE_STRING, "BGRx", "width", G_TYPE_INT,
+        self->width, "height", G_TYPE_INT, kResizingShareHeight, "framerate",
+        GST_TYPE_FRACTION, 30, 1, "pixel-aspect-ratio", GST_TYPE_FRACTION, 1,
+        1, nullptr);
+    if (filter) {
+        GstCaps *both =
+            gst_caps_intersect_full(filter, caps, GST_CAPS_INTERSECT_FIRST);
+        gst_caps_unref(caps);
+        caps = both;
+    }
+    return caps;
+}
+
+GstFlowReturn resizingShareSrcCreate(GstPushSrc *src, GstBuffer **out)
+{
+    auto *self = reinterpret_cast<ResizingShareSrc *>(src);
+    if (self->failing && self->produced >= kResizingShareFramesBeforeFailure) {
+        GST_ELEMENT_ERROR(self, RESOURCE, FAILED,
+                          ("stream error: unhandled format"), (NULL));
+        return GST_FLOW_ERROR;
+    }
+    g_usleep(20000);
+    const gsize size = gsize(self->width) * kResizingShareHeight * 4;
+    *out = gst_buffer_new_allocate(nullptr, size, nullptr);
+    gst_buffer_memset(*out, 0, 0x40, size);
+    ++self->produced;
+    if (!self->failing)
+        g_resizingShareFramesAfterRestart.fetch_add(1);
+    return GST_FLOW_OK;
+}
+
+void resizing_share_src_init(ResizingShareSrc *self)
+{
+    self->width = kResizingShareFirstWidth;
+    self->produced = 0;
+    self->failing = false;
+    gst_base_src_set_live(GST_BASE_SRC(self), TRUE);
+    gst_base_src_set_format(GST_BASE_SRC(self), GST_FORMAT_TIME);
+    gst_base_src_set_do_timestamp(GST_BASE_SRC(self), TRUE);
+}
+
+void resizing_share_src_class_init(ResizingShareSrcClass *klass)
+{
+    gst_element_class_set_static_metadata(
+        GST_ELEMENT_CLASS(klass), "Resizing share source (test)",
+        "Source/Video", "A screen cast that dies on a size change",
+        "Lightning");
+    gst_element_class_add_static_pad_template(GST_ELEMENT_CLASS(klass),
+                                              &resizingShareSrcTemplate);
+    GST_BASE_SRC_CLASS(klass)->start = resizingShareSrcStart;
+    GST_BASE_SRC_CLASS(klass)->get_caps = resizingShareSrcGetCaps;
+    GST_PUSH_SRC_CLASS(klass)->create = resizingShareSrcCreate;
+}
+
+bool registerResizingShareSrc()
+{
+    static const bool registered = gst_element_register(
+        nullptr, "lightningresizingsharesrc", GST_RANK_NONE,
+        resizing_share_src_get_type());
+    return registered;
 }
 
 struct SlowStartCam {
@@ -4659,6 +4760,56 @@ true,-1, fds[0]);
         QVERIFY2(entry(QStringLiteral("cid-next"))
                      .contains(QLatin1String("DMABuf")),
                  "a later share started in system memory after it had failed");
+        engine.stop();
+    }
+
+    void aShareWhoseSourceChangesSizeMidStreamRenegotiatesInsteadOfDying()
+    {
+        QVERIFY(registerResizingShareSrc());
+        g_resizingShareStarts.store(0);
+        g_resizingShareFramesAfterRestart.store(0);
+        const QString cid = QStringLiteral("cid-share");
+        SfuMediaEngine engine;
+        engine.setTestSourceMode(true);
+        engine.setVideoSourceForTest(
+            QStringLiteral("lightningresizingsharesrc"));
+        QSignalSpy failed(&engine, &SfuMediaEngine::publishFailed);
+        engine.start();
+        engine.setShareQuality(1080, 30, 0);
+        engine.publishVideo(cid, true, 0);
+        GstElement *bin = engine.publishedBinForTest(cid);
+        QVERIFY(bin);
+        GstElement *limits = gst_bin_get_by_name(GST_BIN(bin), "publimits");
+        QVERIFY(limits);
+        GstPad *pad = gst_element_get_static_pad(limits, "src");
+        const auto release = qScopeGuard([pad, limits] {
+            gst_object_unref(pad);
+            gst_object_unref(limits);
+        });
+        const auto publishedWidth = [pad] {
+            int width = 0;
+            if (GstCaps *caps = gst_pad_get_current_caps(pad)) {
+                gst_structure_get_int(gst_caps_get_structure(caps, 0), "width",
+                                      &width);
+                gst_caps_unref(caps);
+            }
+            return width;
+        };
+        const auto failure = [&failed] {
+            return failed.isEmpty() ? QString()
+                                    : failed.at(0).at(1).toString();
+        };
+
+        QTRY_VERIFY_WITH_TIMEOUT(
+            g_resizingShareFramesAfterRestart.load() >= 10 || !failed.isEmpty(),
+            10000);
+        QVERIFY2(failed.isEmpty(), qPrintable(failure()));
+        QCOMPARE(g_resizingShareStarts.load(), 2);
+        QTRY_COMPARE_WITH_TIMEOUT(publishedWidth(), kResizingShareSecondWidth,
+                                  8000);
+        QTest::qWait(300);
+        QVERIFY2(failed.isEmpty(), qPrintable(failure()));
+        QVERIFY(engine.hasPublishedBinForTest(cid));
         engine.stop();
     }
 

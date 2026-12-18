@@ -958,6 +958,7 @@ public Q_SLOTS:
                             bool captureFormatError = false,
                             int captureEpoch = -1, bool sourceError = false);
     bool retryShareCaptureInOtherMemory(const QString &cid);
+    bool renegotiateShareCapture(const QString &cid);
     int shareCaptureEpochForTest(const QString &cid) const
     {
         const auto retry = m_publishWatch.value(cid).retry;
@@ -1169,6 +1170,7 @@ private:
     bool settleShareTarget(const QString &cid);
     static bool restartShareCaptureOnNode(GstElement *bin, ShareCaptureRetry &retry,
                                           int nodeId);
+    static bool restartShareSource(GstElement *bin, ShareCaptureRetry &retry);
     std::unique_ptr<CallFrameCryptor> m_sendCryptor;
     QHash<QString, std::shared_ptr<CallFrameCryptor>> m_recvCryptors;
     mutable QMutex m_recvMutex;
