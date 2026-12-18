@@ -372,6 +372,7 @@ Item {
         }
 
         Loader {
+            id: bareNameLoader
             active: root._label.length > 0 && root.bare && !videoLoader.visible
             visible: active
             anchors.horizontalCenter: parent.horizontalCenter
@@ -391,10 +392,17 @@ Item {
         }
 
         Item {
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
+            // A bare tile has its name under the avatar, where the corner is.
+            anchors.right: root.bare ? undefined : parent.right
+            anchors.bottom: root.bare ? undefined : parent.bottom
             anchors.rightMargin: root.compact ? 6 : 8
             anchors.bottomMargin: root.compact ? 6 : 8
+            anchors.horizontalCenter: root.bare ? parent.horizontalCenter : undefined
+            anchors.top: root.bare
+                         ? (bareNameLoader.visible ? bareNameLoader.bottom
+                                                   : avatarBlock.bottom)
+                         : undefined
+            anchors.topMargin: 4
             width: repairColumn.implicitWidth
             height: repairColumn.implicitHeight
             visible: (root.mediaBlockReason === "missing_key"

@@ -150,7 +150,7 @@ GSTREAMER_ELEMENTS = (
     "appsink",
     # Custom sound file import: the decoder chain and every advertised codec.
     "aacparse", "aiffparse", "audioconvert", "audioresample", "capsfilter",
-    "decodebin", "avdec_aac", "filesrc", "flacdec", "mpg123audiodec",
+    "decodebin", "avdec_aac", "appsrc", "flacdec", "mpg123audiodec",
     "oggdemux", "opusdec",
     "qtdemux", "vorbisdec", "wavenc", "wavparse",
     # Per-application share audio. Element and plugin share a name, so the
