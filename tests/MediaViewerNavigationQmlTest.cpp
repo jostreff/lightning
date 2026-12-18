@@ -1241,15 +1241,13 @@ private Q_SLOTS:
         QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 100);
         QCOMPARE(call("zoomNow").toReal(), 1.0);
 
-        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, centre);
-        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, centre);
+        QTest::mouseDClick(m_window, Qt::LeftButton, Qt::NoModifier, centre);
         QCoreApplication::processEvents();
         QVERIFY(call("isOpen").toBool());
         QTRY_VERIFY2(call("zoomNow").toReal() > 1.0,
                      "double-clicking the picture did not zoom it");
         QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 100);
-        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, centre);
-        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, centre);
+        QTest::mouseDClick(m_window, Qt::LeftButton, Qt::NoModifier, centre);
         QCoreApplication::processEvents();
         QVERIFY(call("isOpen").toBool());
         QTRY_COMPARE(call("zoomNow").toReal(), 1.0);
