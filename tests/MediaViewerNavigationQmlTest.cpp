@@ -7,6 +7,7 @@
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QMimeData>
+#include <QStyleHints>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -1213,7 +1214,7 @@ private Q_SLOTS:
                                 .arg(bottom).arg(stripTop)));
     }
 
-    void clickingThePictureZoomsItRatherThanClosingTheViewer()
+    void doubleClickingThePictureZoomsItRatherThanClosingTheViewer()
     {
         const QVariantList history = { historyEntry(QStringLiteral("$a")),
                                        historyEntry(QStringLiteral("$b")) };
@@ -1234,13 +1235,20 @@ private Q_SLOTS:
         const QPoint centre(m_window->width() / 2, m_window->height() / 2);
         QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, centre);
         QCoreApplication::processEvents();
-
         QVERIFY2(call("isOpen").toBool(),
                  "clicking the picture closed the viewer: the scrim's close "
-                 "handler fired on the same press as imageTap, so the "
-                 "click-to-zoom gesture cannot work at all");
+                 "handler fired on the same press as imageTap");
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 100);
+        QCOMPARE(call("zoomNow").toReal(), 1.0);
+
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, centre);
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, centre);
+        QCoreApplication::processEvents();
+        QVERIFY(call("isOpen").toBool());
         QTRY_VERIFY2(call("zoomNow").toReal() > 1.0,
-                     "clicking the picture did not zoom it");
+                     "double-clicking the picture did not zoom it");
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 100);
+        QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, centre);
         QTest::mouseClick(m_window, Qt::LeftButton, Qt::NoModifier, centre);
         QCoreApplication::processEvents();
         QVERIFY(call("isOpen").toBool());
