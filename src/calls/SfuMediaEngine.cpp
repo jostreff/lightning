@@ -10305,12 +10305,34 @@ void SfuMediaEngine::onOfferCreated(GstPromise *promise, void *userData)
 
 QString SfuMediaEngine::offerIdentity(const QString &sdp)
 {
-    QStringList kept = sdp.split(QLatin1Char('\n'));
-    kept.removeIf([](const QString &line) {
-        return line.startsWith(QLatin1String("o="))
+    const QStringList lines = sdp.split(QLatin1Char('\n'));
+    QStringList kept;
+    QStringList section;
+    // An inactive section carries no media, yet webrtcbin may stamp it with a
+    // fresh ssrc/msid on every offer; counting those made a retired transceiver
+    // renegotiate forever.
+    const auto flush = [&kept, &section] {
+        const bool inactive = section.contains(QStringLiteral("a=inactive\r"))
+            || section.contains(QStringLiteral("a=inactive"));
+        for (const QString &line : std::as_const(section)) {
+            if (inactive
+                && (line.startsWith(QLatin1String("a=ssrc"))
+                    || line.startsWith(QLatin1String("a=msid"))))
+                continue;
+            kept << line;
+        }
+        section.clear();
+    };
+    for (const QString &line : lines) {
+        if (line.startsWith(QLatin1String("o="))
             || line.startsWith(QLatin1String("a=candidate"))
-            || line.startsWith(QLatin1String("a=end-of-candidates"));
-    });
+            || line.startsWith(QLatin1String("a=end-of-candidates")))
+            continue;
+        if (line.startsWith(QLatin1String("m=")))
+            flush();
+        section << line;
+    }
+    flush();
     return kept.join(QLatin1Char('\n'));
 }
 

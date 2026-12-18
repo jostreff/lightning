@@ -10380,6 +10380,22 @@ true);
         const QString grown = offer
             + QStringLiteral("m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\n");
         QVERIFY(identity(grown) != identity(offer));
+
+        const auto retired = [&offer](const char *ssrc) {
+            return offer
+                + QStringLiteral("m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=inactive\r\n"
+                                 "a=ssrc:%1 cname:x\r\na=msid:- %1\r\n")
+                      .arg(QLatin1String(ssrc));
+        };
+        QCOMPARE(identity(retired("1234")), identity(retired("987654321")));
+
+        const auto live = [&offer](const char *ssrc) {
+            return offer
+                + QStringLiteral("m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\n"
+                                 "a=ssrc:%1 cname:x\r\n")
+                      .arg(QLatin1String(ssrc));
+        };
+        QVERIFY(identity(live("1234")) != identity(live("987654321")));
     }
 
     void anErrorOnTheBackupEndsTheShareOnceAndLatchesSoftware()
