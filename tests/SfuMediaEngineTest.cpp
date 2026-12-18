@@ -10547,6 +10547,19 @@ true);
                       .arg(QLatin1String(ssrc));
         };
         QVERIFY(identity(live("1234")) != identity(live("987654321")));
+
+        const auto camera = [&offer](const char *primary, const char *rtx) {
+            return offer
+                + QStringLiteral("m=video 0 UDP/TLS/RTP/SAVPF 96 97\r\na=sendrecv\r\n"
+                                 "a=ssrc-group:FID %1 %2\r\n"
+                                 "a=ssrc:%1 msid:s t\r\na=ssrc:%1 cname:c\r\n"
+                                 "a=ssrc:%2 msid:s t\r\na=ssrc:%2 cname:c\r\n")
+                      .arg(QLatin1String(primary), QLatin1String(rtx));
+        };
+        QCOMPARE(identity(camera("1907591180", "108245111")),
+                 identity(camera("1907591180", "3042506923")));
+        QVERIFY(identity(camera("1907591180", "108245111"))
+                != identity(camera("2001527754", "108245111")));
     }
 
     void anErrorOnTheBackupEndsTheShareOnceAndLatchesSoftware()

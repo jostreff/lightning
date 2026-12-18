@@ -938,6 +938,10 @@ Popup {
                                 viewer.close()
                                 return
                             }
+                            // Double click: a single click starts a drag as often
+                            // as not, and zooming on it threw the reader out.
+                            if (imageTap.tapCount % 2 !== 0)
+                                return
                             var p = imageHolder.mapToItem(flick, x, y)
                             viewer.toggleZoomAt(Qt.point(p.x, p.y))
                         }

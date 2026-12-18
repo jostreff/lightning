@@ -10,6 +10,24 @@ import "VimEditing.js" as VimEditing
 
 Item {
     id: root
+    // The composer's thread picker rows: a fixed pool of declared rows, since
+    // rows inserted into a Menu at runtime overlap when rebuilt on Qt 6.8.
+    component ThreadTargetRow: AppMenuItem {
+        required property int slot
+        property var threads: []
+        property string selectedRootId
+        signal chosen(string rootId)
+        readonly property var entry: slot < threads.length ? threads[slot] : null
+        readonly property string targetRootId: entry ? entry.rootEventId : ""
+        objectName: entry ? "composerThreadTargetEntry" : ""
+        visible: entry !== null
+        height: visible ? implicitHeight : 0
+        text: entry ? qsTr("Thread: %1").arg(entry.rootPreview || targetRootId) : ""
+        radio: true
+        radioSelected: entry !== null && selectedRootId === targetRootId
+        onTriggered: if (entry) chosen(targetRootId)
+    }
+
     property ConversationPane pane: app.focusedPane
     AttachmentImageEditDialog { id: attachmentImageEditor }
     AttachmentRenameDialog { id: attachmentRenameDialog }
@@ -2289,22 +2307,85 @@ Item {
                             Qt.callLater(root.focusEditor)
                     }
                 }
-                Instantiator {
-                    model: pane.thread.threadList.slice(0, 10)
-                    delegate: AppMenuItem {
-                        required property var modelData
-                        readonly property string targetRootId: modelData.rootEventId
-                        objectName: "composerThreadTargetEntry"
-                        text: qsTr("Thread: %1").arg(modelData.rootPreview || targetRootId)
-                        radio: true
-                        radioSelected: pane.composer.sendThreadRootId === targetRootId
-                        onTriggered: {
-                            if (root.chooseThreadTarget(targetRootId, false))
-                                Qt.callLater(root.focusEditor)
-                        }
+                ThreadTargetRow {
+                    slot: 0; threads: pane.thread.threadList
+                    selectedRootId: pane.composer.sendThreadRootId
+                    onChosen: rootId => {
+                        if (root.chooseThreadTarget(rootId, false))
+                            Qt.callLater(root.focusEditor)
                     }
-                    onObjectAdded: (index, object) => composerThreadMenu.insertItem(index + 1, object)
-                    onObjectRemoved: (index, object) => composerThreadMenu.removeItem(object)
+                }
+                ThreadTargetRow {
+                    slot: 1; threads: pane.thread.threadList
+                    selectedRootId: pane.composer.sendThreadRootId
+                    onChosen: rootId => {
+                        if (root.chooseThreadTarget(rootId, false))
+                            Qt.callLater(root.focusEditor)
+                    }
+                }
+                ThreadTargetRow {
+                    slot: 2; threads: pane.thread.threadList
+                    selectedRootId: pane.composer.sendThreadRootId
+                    onChosen: rootId => {
+                        if (root.chooseThreadTarget(rootId, false))
+                            Qt.callLater(root.focusEditor)
+                    }
+                }
+                ThreadTargetRow {
+                    slot: 3; threads: pane.thread.threadList
+                    selectedRootId: pane.composer.sendThreadRootId
+                    onChosen: rootId => {
+                        if (root.chooseThreadTarget(rootId, false))
+                            Qt.callLater(root.focusEditor)
+                    }
+                }
+                ThreadTargetRow {
+                    slot: 4; threads: pane.thread.threadList
+                    selectedRootId: pane.composer.sendThreadRootId
+                    onChosen: rootId => {
+                        if (root.chooseThreadTarget(rootId, false))
+                            Qt.callLater(root.focusEditor)
+                    }
+                }
+                ThreadTargetRow {
+                    slot: 5; threads: pane.thread.threadList
+                    selectedRootId: pane.composer.sendThreadRootId
+                    onChosen: rootId => {
+                        if (root.chooseThreadTarget(rootId, false))
+                            Qt.callLater(root.focusEditor)
+                    }
+                }
+                ThreadTargetRow {
+                    slot: 6; threads: pane.thread.threadList
+                    selectedRootId: pane.composer.sendThreadRootId
+                    onChosen: rootId => {
+                        if (root.chooseThreadTarget(rootId, false))
+                            Qt.callLater(root.focusEditor)
+                    }
+                }
+                ThreadTargetRow {
+                    slot: 7; threads: pane.thread.threadList
+                    selectedRootId: pane.composer.sendThreadRootId
+                    onChosen: rootId => {
+                        if (root.chooseThreadTarget(rootId, false))
+                            Qt.callLater(root.focusEditor)
+                    }
+                }
+                ThreadTargetRow {
+                    slot: 8; threads: pane.thread.threadList
+                    selectedRootId: pane.composer.sendThreadRootId
+                    onChosen: rootId => {
+                        if (root.chooseThreadTarget(rootId, false))
+                            Qt.callLater(root.focusEditor)
+                    }
+                }
+                ThreadTargetRow {
+                    slot: 9; threads: pane.thread.threadList
+                    selectedRootId: pane.composer.sendThreadRootId
+                    onChosen: rootId => {
+                        if (root.chooseThreadTarget(rootId, false))
+                            Qt.callLater(root.focusEditor)
+                    }
                 }
                 AppMenuItem {
                     visible: pane.thread.listLoading || pane.thread.listFailed
