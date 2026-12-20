@@ -39,6 +39,7 @@ constexpr Language kLanguages[] = {
     { "lt",    "Lithuanian",                 "Lietuvių",        false },
     { "de",    "German",                     "Deutsch",         false },
     { "pl",    "Polish",                     "Polski",          false },
+    { "bg",    "Bulgarian",                  "Български",       false },
 };
 
 const Language *lookup(const QString &code)
